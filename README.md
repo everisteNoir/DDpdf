@@ -1,70 +1,176 @@
 # DDpdf (DarkDragon PDF)
 
-**DDpdf** is a lightweight, Rust-first PDF reader inspired by the everyday reading workflow of [SumatraPDF](https://github.com/sumatrapdfreader/sumatrapdf). The project aims to reproduce common reader capabilities with a small native application, while making display-only PDF recoloring its defining feature.
+[![CI](https://github.com/everisteNoir/DDpdf/actions/workflows/ci.yml/badge.svg)](https://github.com/everisteNoir/DDpdf/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/everisteNoir/DDpdf?display_name=tag)](https://github.com/everisteNoir/DDpdf/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-DDpdf is an independent implementation. It does not embed or redistribute SumatraPDF source code, executables, icons, logos, or artwork. SumatraPDF and its contributors are credited in [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md).
+**DDpdf** is a lightweight, Rust-first PDF reader with advanced document navigation, multi-layout viewing, trackpad-friendly zooming, and display-only PDF recoloring.
 
-## Current status
+The project is inspired by the everyday reading workflow of [SumatraPDF](https://www.sumatrapdfreader.org/), while remaining an independent implementation. DDpdf does not embed or redistribute SumatraPDF source code, executables, icons, logos, or artwork. See [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md).
 
-**Version 0.3.2 — M1.6 Rotated Tile Matrix Fix.** At high zoom, DDpdf draws a low-resolution full-page preview, then renders only the 512×512 high-resolution tiles intersecting the reader viewport. Tiles nearest the centre of the visible area are requested first; off-screen page regions remain represented by the preview until they become visible. Tile and preview textures share an estimated 96 MiB cache budget, with a bounded number of pending tile jobs. Pages containing interactive form widgets keep the full-page preview at high zoom because the pinned PDFium matrix+clip API cannot draw form data in partial tiles. The toolbar intentionally has no dragon image beside File, preserving document/tab width; the dragon remains on the empty-document welcome view and as the native window/taskbar icon. The single PDFium worker, Glow renderer and speed-balanced release profile are retained. Version 0.3.2 corrects the 90°/270° tile transform offsets in the visible-tile renderer. This source snapshot requires a fresh Windows build and runtime verification. See [CHANGELOG.md](CHANGELOG.md), [PROGRESS.md](PROGRESS.md) and [M1.6_TEST_CHECKLIST.md](M1.6_TEST_CHECKLIST.md).
+> **Current source version: 0.3.2** — M1.6 Rotated Tile Matrix Fix. The repository's Windows release workflow is configured to build and publish Windows x64 assets when a matching `vMAJOR.MINOR.PATCH` tag is pushed. See [GitHub Releases](https://github.com/everisteNoir/DDpdf/releases) for published builds.
 
-Implemented in source:
+## Features
 
-- Open multiple PDF files from the native file picker, command-line arguments, or drag-and-drop.
-- Tabs, recent files, restore the previous session, and store each document's page, absolute scroll offset, and normalized continuous-row position.
-- Dedicated PDF worker owns PDFium and the active document; only owned RGBA buffers and metadata cross to the UI thread. Visible renders use a bounded priority queue; sidebar thumbnails, next-row prefetch and separately staged on-demand details use a lower-priority bounded queue.
-- Single Page, Facing, Book, continuous scrolling, Manga right-to-left ordering, and Facing step-one-page mode.
-- Previous/next, first/last, page number, Go To, Back/Forward history, and per-tab page memory.
-- Fit Page, Fit Width, Fit Height, fixed zoom levels, manual zoom, trackpad/native pinch with scroll-tail isolation and pointer-anchored zoom, Ctrl+wheel/right-button+wheel zoom, faster Alt+scroll, right-button drag pan, and a left-button Hand Tool (`H`, or temporary `Space` + drag) that pans the entire virtualized document across page boundaries and gaps.
-- Page rotation, mirror, fullscreen, and presentation mode. Page gaps are compacted, with a page counter fixed to the lower-right of the reader viewport independent of zoom and scroll.
-- Virtualized thumbnails, nested PDF outline/bookmarks, favorites, metadata properties, safe external/internal hyperlinks, a Files sidebar for listing/exporting document-level embedded attachments, a Signatures sidebar for metadata-only inspection, and full-document UTF-8 text export to `.txt` on the worker thread.
-- Search across the document with Match Case and Whole Word, per-occurrence results, navigation, page highlight overlays, a dedicated clear (`×`) action (also clears when the query is erased), and `Esc` to clear and close.
-- Left-drag rectangular text-area selection and text copy through PDFium extraction; selections can be dismissed with their on-selection `×`, `Esc`, or an outside click, and clear automatically after extraction.
+### Reading and navigation
+
+- Open multiple PDF files through the native file picker, command-line arguments, or drag-and-drop.
+- Tabs, recent files, session restoration, and per-tab reading-position memory.
+- Single Page, Facing, Book, Continuous, Manga right-to-left ordering, and Facing step-one-page modes.
+- First/last, previous/next, page number, Go To, Back/Forward page history, and per-tab page memory.
+- Page rotation, mirror, automatic rotation of wide pages, fullscreen, and presentation mode.
+- Native PDF outline/bookmark navigation, virtualized thumbnails, favorites, metadata properties, and safe external/internal links.
+
+### Zoom, scrolling, and interaction
+
+- Fit Page, Fit Width, Fit Height, fixed zoom presets, and manual zoom.
+- Native trackpad pinch zoom with pointer-anchored positioning and scroll-tail isolation.
+- `Ctrl` + mouse wheel and right-button + wheel zoom.
+- Faster scrolling with `Alt` + scroll.
+- Right-button drag pan and a left-button Hand Tool (`H`, or temporary `Space` + drag).
+- Virtualized high-zoom rendering: a low-resolution full-page preview is shown while high-resolution 512×512 tiles are rendered for the visible viewport. Visible tiles are prioritized near the viewport centre.
+- Bounded texture caching and bounded background-render queues.
+
+### Search, extraction, and document tools
+
+- Document-wide text search with Match Case and Whole Word, per-occurrence results, navigation, and page highlights.
+- Rectangular text-area selection and text extraction through PDFium.
+- Full-document UTF-8 text export to `.txt`.
+- List and export document-level embedded attachments, individually or in bulk.
 - Save As (copies the source PDF unchanged), Reload, New Window, and print dispatch to the operating system's PDF print handler.
-- Command Palette and standard reader keyboard shortcuts, including palette prefixes for commands, tabs, history, favorites, outline, pages, quick settings and combined search.
-- Original, Smart Dark, Warm Paper, Full Invert, and Custom display-only color modes.
+- Command Palette for commands, tabs, history, favorites, outline, pages, quick settings, and combined search.
+- Metadata-only inspection of PDF signatures.
 
-Some commands are intentionally partial or deferred: Fit Content currently maps to Fit Page; Save As copies the unmodified source because annotation editing is not implemented; Print delegates to the OS-associated print action instead of providing a built-in print preview/dialog; text selection is area-based rather than glyph/word aware; PDF layers, interactive form filling, annotation editing/saving, page-level attachment annotations/open-in-tab and cryptographic signature validation are not complete. Text export currently exports the full document, without a page-range selector. Signature metadata is explicitly marked unverified. Document-level embedded files can be listed and exported individually or in bulk. Do not treat a menu entry or OS dispatch as proof of full feature parity.
+### Display-only color modes
 
-## Technology choices
+DDpdf changes rendered pixels for on-screen viewing. It does **not** rewrite or modify the source PDF when applying colors.
 
-- Rust 2021.
-- `eframe` / `egui` 0.29.1 with Glow renderer (WGPU is not enabled by default).
-- `pdfium-render = 0.8.37`, targeting PDFium API build 7543.
-- `rfd` for native file dialogs.
-- `serde` / `serde_json` and `directories` for persistent settings.
-- One PDFium worker thread owns the library bindings and active document. This avoids passing PDFium handles across threads.
+- **Original** — preserve PDFium's rendered colors.
+- **Smart Dark** — luminance/chroma-based dark rendering, with optional saturated-color preservation.
+- **Warm Paper** — map neutral pixels to a warm palette.
+- **Full Invert** — invert the rendered bitmap.
+- **Custom** — map neutral pixels between selected foreground and background colors.
 
-The PDFium DLL is **not** included. Provide a matching 64-bit `pdfium.dll` compatible with API build 7543 beside `ddpdf.exe` or in the working directory. Obtain PDFium binaries from a trusted distribution such as [pdfium-binaries](https://github.com/bblanchon/pdfium-binaries/releases).
+The current recoloring engine is a bitmap-level prototype, not semantic or PDF-object-aware recoloring. A scanned page is commonly one raster image; a normal PDF can contain text, vector paths, shadings, and image objects. Recoloring these object classes independently remains future work.
+
+## Current limitations
+
+The following behavior is intentional or not yet implemented. Menu entries should not be interpreted as evidence of full feature parity with other PDF readers.
+
+- **Fit Content** currently behaves as Fit Page; content-bound trimming is not implemented.
+- **Save As** copies the original PDF unchanged. Annotation editing and saving are not implemented.
+- **Print** delegates to the operating system's associated PDF print action; DDpdf does not provide its own print preview/dialog.
+- Text selection is rectangular area-based, not glyph- or word-aware.
+- PDF layers, interactive form filling, annotation editing/saving, page-level attachment annotations/open-in-tab, and cryptographic signature validation are not complete.
+- Text export currently exports the entire document; there is no page-range selector.
+- Signature information is metadata-only and explicitly unverified.
+- Pages containing interactive form widgets use a full-page preview at high zoom because the pinned PDFium matrix/clip path cannot draw form data in partial tiles.
+
+## Technology
+
+- Rust 2021; `rust-version = "1.80.1"` in `Cargo.toml`.
+- [`eframe` / `egui`](https://github.com/emilk/egui) 0.29.1 with the Glow renderer. WGPU is not enabled by the current dependency features.
+- [`pdfium-render`](https://github.com/ajrcarey/pdfium-render) 0.8.37 with the `pdfium_7543` feature.
+- [`rfd`](https://github.com/PolyMeilex/rfd) for native file dialogs.
+- `serde`, `serde_json`, and `directories` for settings and persistent application state.
+- One PDFium worker thread owns the PDFium bindings and active document. Owned pixel buffers and metadata are passed to the UI rather than sharing PDFium handles across threads.
+
+### PDFium runtime
+
+DDpdf uses the PDFium API build **7543** through `pdfium-render`'s `pdfium_7543` feature. The Windows x64 application requires a matching 64-bit `pdfium.dll` alongside `ddpdf.exe`.
+
+For local development, provide a compatible DLL yourself. The automated tagged-release workflow downloads the pinned Windows x64 archive from the [`chromium/7543` release of `bblanchon/pdfium-binaries`](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F7543), checks the archive's `VERSION` metadata, and places `pdfium.dll` beside the executable before packaging. It deliberately does not download the latest PDFium build, because the binding feature is pinned to API build 7543.
+
+The release package includes PDFium's license material and records the source URL and SHA-256 values for the downloaded archive and DLL. See `THIRD_PARTY_NOTICES.md`, `licenses/`, and `THIRD_PARTY_LICENSES.html`.
+
+## Download and install
+
+Go to **[GitHub Releases](https://github.com/everisteNoir/DDpdf/releases)** and download the assets attached to the version you want:
+
+| Asset | Description |
+|---|---|
+| `DDpdf-<version>-windows-x64-portable.zip` | Extract the ZIP and run `ddpdf.exe`. Keep `pdfium.dll` beside the executable. |
+| `DDpdf-Setup-<version>-x64.exe` | Windows installer. Creates Start Menu shortcuts and optionally a Desktop shortcut. |
+| `SHA256SUMS.txt` | SHA-256 checksums for the release archives. |
+
+The installer targets Windows x64-compatible systems and installs the application under Program Files. User settings are kept outside the installation directory; uninstalling DDpdf is not intended to remove a user's settings or reading state.
 
 ## Build on Windows
 
-Requirements:
+### Requirements
 
-1. Rust stable toolchain (`rustup`, `cargo`, `rustc`); the crate declares Rust 1.80.1 or later.
-2. Visual Studio Build Tools with MSVC C++ build tools and Windows SDK.
-3. A matching 64-bit PDFium 7543 DLL for runtime.
+1. Windows 10/11 x64 (or a compatible Windows x64 environment).
+2. Rust stable toolchain with `rustup`, `cargo`, and `rustc`.
+3. Visual Studio Build Tools with the MSVC C++ build tools and a Windows SDK.
+4. A 64-bit `pdfium.dll` compatible with PDFium API build 7543 to run the application.
+5. Inno Setup 6.3+ or 7.x only when creating the Windows installer.
 
-From PowerShell in the project directory:
+### Compile and test
+
+Run these commands from the repository root in PowerShell:
 
 ```powershell
-cargo fmt --all
 cargo fmt --all -- --check
-cargo check
-cargo test
-cargo build --release
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all-targets
+cargo build --release --locked --target x86_64-pc-windows-msvc
 ```
 
-Or run `scripts/build-windows.ps1`.
+The executable is created at:
 
-The executable is `target\release\ddpdf.exe`. Cargo will generate `Cargo.lock` at the first dependency resolution; keep it with release source once generated to pin transitive dependencies.
+```text
+target\x86_64-pc-windows-msvc\release\ddpdf.exe
+```
 
-## Run
+For a local Windows validation build, use:
 
 ```powershell
-.\target\release\ddpdf.exe
-.\target\release\ddpdf.exe "C:\path\to\first.pdf" "C:\path\to\second.pdf"
+Set-ExecutionPolicy -Scope Process Bypass -Force
+.\scripts\build-windows.ps1
 ```
+
+The process-scoped execution-policy change applies only to the current PowerShell session. The build script checks formatting, Clippy, tests, builds the release executable, and looks for a compatible `pdfium.dll`. A successful Rust build alone does not mean the PDFium runtime has been packaged.
+
+### Create local distribution packages
+
+After building DDpdf and preparing `THIRD_PARTY_LICENSES.html`, run:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass -Force
+.\scripts\package-release.ps1
+```
+
+The packaging script expects Inno Setup and a compatible PDFium 7543 runtime source. It creates a Portable ZIP, an Inno Setup installer, and `dist/SHA256SUMS.txt`. The script pins the PDFium binary archive to `chromium/7543` and validates its `VERSION` file before packaging.
+
+To generate the Rust dependency license report manually:
+
+```powershell
+cargo install cargo-about --version 0.9.3 --locked --features cli
+cargo about generate about.hbs --config about.toml -o THIRD_PARTY_LICENSES.html
+```
+
+## Automated CI and releases
+
+Two GitHub Actions workflows are included:
+
+- **CI** (`.github/workflows/ci.yml`) runs on pushes to `main`, pull requests targeting `main`, and manual dispatch. It checks formatting, runs Clippy with warnings denied, runs tests, and compiles a Windows x64 release executable.
+- **Release Windows** (`.github/workflows/release-windows.yml`) runs when a version tag matching `vMAJOR.MINOR.PATCH` is pushed. It verifies that the tag matches the `version` in `Cargo.toml`, repeats the quality checks, generates the dependency license report, builds Windows x64, downloads the pinned PDFium runtime, creates both distribution packages, and publishes them to GitHub Releases with checksums.
+
+To publish a new version:
+
+1. Update `version` in `Cargo.toml` and the corresponding release notes/changelog.
+2. Commit and push the changes to `main`.
+3. Wait for the **CI** workflow to pass.
+4. Create and push the matching tag. For example, when `Cargo.toml` says `0.3.3`:
+
+   ```powershell
+   git tag -a v0.3.3 -m "DDpdf 0.3.3"
+   git push origin v0.3.3
+   ```
+
+5. Open the **Actions** tab and monitor **Release Windows**. When it succeeds, the Portable ZIP, Windows installer, and checksum file appear under [GitHub Releases](https://github.com/everisteNoir/DDpdf/releases).
+
+Do not push a release tag until the matching source version has passed CI and has been tested locally. Re-publishing an existing version tag is not the intended update path; increment the package version for a new release.
 
 ## Keyboard shortcuts
 
@@ -72,23 +178,23 @@ The executable is `target\release\ddpdf.exe`. Cargo will generate `Cargo.lock` a
 |---|---|
 | `Ctrl+O` / `Ctrl+T` | Open PDF(s) in tabs |
 | `Ctrl+N` / `Ctrl+Shift+N` | Open a new DDpdf window |
-| `Ctrl+W` / `Ctrl+F4` / `q` | Close current tab |
+| `Ctrl+W` / `Ctrl+F4` / `Q` | Close current tab |
 | `Ctrl+Q` | Quit window |
 | `Ctrl+S` | Save a copy (Save As) |
-| `Ctrl+P` | Send PDF to system print handler |
+| `Ctrl+P` | Send PDF to the system print handler |
 | `R` | Reload current document |
 | `Ctrl+F` | Find text |
 | `F3` / `Shift+F3` | Next / previous match |
 | `Ctrl+G` | Go to page |
 | `Ctrl+B` | Add or remove current page favorite |
 | `Ctrl+D` | Document properties |
-| `Ctrl+C` | Copy selected area text, or current page text |
+| `Ctrl+C` | Copy selected-area text, or current-page text |
 | `Ctrl+A` | Select the whole current page area for copying |
 | `Ctrl+K` | Command Palette |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Ctrl+PageDown` / `Ctrl+PageUp` | Next / previous tab |
 | `Alt+1` … `Alt+8` / `Alt+9` | Select tab 1…8 / last tab |
-| `PageDown` / `PageUp`, arrows, tap `Space` / `Shift+Space` | Navigate pages |
+| `PageDown` / `PageUp`, arrow keys, `Space` / `Shift+Space` | Navigate pages |
 | `H` | Toggle the Hand Tool |
 | Hold `Space` + left-drag | Temporarily pan without changing the selected tool |
 | `Esc` | Clear an active area selection; otherwise clear search and close its bar |
@@ -103,65 +209,36 @@ The executable is `target\release\ddpdf.exe`. Cargo will generate `Cargo.lock` a
 | `Shift+F12` | Show PDF outline |
 | `Alt+Left` / `Alt+Right` | Back / Forward in page history |
 
-`*` Fit Content is currently an alias for Fit Page; content-bound trimming is not implemented yet.
-
-- Command Palette prefixes: `>` commands, `@` tabs, `#` history, `$` favorites, `%` outline, `&` pages, `=` quick settings, `:` combined results.
+`Fit Content` is currently an alias for Fit Page; content-bound trimming is not implemented.
 
 ### Pointer and touchpad
 
-- Two-finger touchpad scroll moves the document; Shift+scroll moves horizontally where supported by egui.
-- Native touchpad pinch zoom is mapped through egui's zoom gesture or the Windows synthetic Ctrl+wheel observer. Zoom preserves the document point below the pointer; when no pointer is over the reader viewport, it falls back to the viewport centre. The scroll tail is consumed so pinch does not also scroll the document.
-- `Ctrl+wheel` or right-button+wheel zooms.
-- `Alt+scroll` increases scroll speed.
-- Right-button drag remains a secondary pan gesture.
-- In Selection mode, left-button drag selects a rectangular page area; release copies its text when extractable. The highlight clears after extraction, on `Esc`, or when clicking outside it.
-- In Hand Tool mode (`H`), left-button drag pans the document viewport across pages and gaps; the cursor changes from open hand to grabbing hand. Holding `Space` temporarily enables the same gesture; a quick Space tap still advances a page.
-- The lower-right page counter stays fixed while the PDF scrolls or zooms. Page-to-page spacing is reduced for a more continuous reading flow.
-- Page textures are cached with a combined limit of eight textures and an estimated 96 MiB RGBA footprint; least-recently-used textures are evicted first. The currently displayed page is retained even if it alone exceeds that estimate.
+- Two-finger touchpad scrolling moves the document. Shift+scroll moves horizontally where supported by egui.
+- Native touchpad pinch zoom uses egui's zoom gesture or the Windows synthetic Ctrl+wheel observer. The document point below the pointer is preserved; if no pointer is over the reader viewport, zoom falls back to the viewport centre. The scroll tail is consumed so pinch does not also scroll the document.
+- `Ctrl` + wheel and right-button + wheel zoom. `Alt` + scroll increases scroll speed.
+- Right-button drag is a secondary pan gesture.
+- In Selection mode, left-button drag selects a rectangular page area; release copies its text when extractable. The selection clears after extraction, on `Esc`, or when clicking outside it.
+- In Hand Tool mode (`H`), left-button drag pans the virtualized document across pages and gaps. Holding `Space` temporarily enables the same gesture; a quick Space tap still advances a page.
 
-## Color behavior and limitations
+## Performance and rendering notes
 
-All color changes are display-only; DDpdf never rewrites the source PDF when recoloring.
-
-- **Original**: preserve PDFium's rendered colors.
-- **Smart Dark**: pixel-based luminance/chroma heuristic; preserve saturated pixels optionally.
-- **Warm Paper**: map neutral pixels to a warm palette.
-- **Full Invert**: invert the rendered bitmap.
-- **Custom**: map neutral pixels between selected foreground and background colors.
-
-The color modes are an initial bitmap prototype, not semantic/object-aware recoloring. A scanned page is often a single raster image, while a normal PDF may contain text, paths, shadings, and image objects. The next color-engine milestone will investigate recoloring text/vector objects independently from embedded images.
+- The UI page-texture cache is bounded to eight entries and an estimated 96 MiB RGBA footprint, with least-recently-used eviction across document tabs. This is a texture-cache estimate, not a hard cap on total process memory; PDFium internals, render buffers, metadata, and driver allocations are outside that budget.
+- At high zoom, DDpdf uses a 960 px-wide full-page preview and requests high-resolution 512×512 tiles for visible regions. Full raster geometry is capped at 16,000 px per dimension and target width at 9,600 px.
+- The zoom preview cache reuses the closest already-rendered bitmap for the same document/page/color/rotation/mirror variant. PDFium renders the final resolution asynchronously after a short settle window.
+- The PDFium worker owns the active PDFium document. Switching tabs releases the previous PDFium document; retained page geometry and cached textures can be reused while a document is reopened.
+- The Release profile uses `opt-level = 3`, thin LTO, one codegen unit, no debug information, and stripped symbols. Actual runtime memory and package size should be measured on the target machine.
 
 ## Project documents
 
-- [PLAN.md](PLAN.md) — milestones and scope.
-- [M1_FEATURE_MATRIX.md](M1_FEATURE_MATRIX.md) — Sumatra-inspired reader feature-by-feature status.
-- [M1.4_TEST_CHECKLIST.md](M1.4_TEST_CHECKLIST.md) — per-tab instant cache reactivation, reading-position restore, staged details loading and performance checklist.
-- [M1.6_TEST_CHECKLIST.md](M1.6_TEST_CHECKLIST.md) — visible high-resolution tiles, low-resolution fallback, tile cache bounds, rotation/mirror/color correctness and logo placement.
-- [M1.5_TEST_CHECKLIST.md](M1.5_TEST_CHECKLIST.md) — multi-resolution zoom preview, final-resolution rendering, cache identity and branding checks.
-- [M1.3_TEST_CHECKLIST.md](M1.3_TEST_CHECKLIST.md) — previous tab-position and priority-queue regression checklist.
+- [PLAN.md](PLAN.md) — milestone plan and scope.
+- [M1_FEATURE_MATRIX.md](M1_FEATURE_MATRIX.md) — feature-by-feature reader status.
 - [PROGRESS.md](PROGRESS.md) — implementation notes and verification record.
-- [CHANGELOG.md](CHANGELOG.md) — release notes.
-- [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) — SumatraPDF attribution and project independence.
-- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — dependency notices.
+- [CHANGELOG.md](CHANGELOG.md) — version history.
+- [M1.1_TEST_CHECKLIST.md](M1.1_TEST_CHECKLIST.md), [M1.3_TEST_CHECKLIST.md](M1.3_TEST_CHECKLIST.md), [M1.4_TEST_CHECKLIST.md](M1.4_TEST_CHECKLIST.md), [M1.5_TEST_CHECKLIST.md](M1.5_TEST_CHECKLIST.md), and [M1.6_TEST_CHECKLIST.md](M1.6_TEST_CHECKLIST.md) — milestone regression checklists.
+- [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) — project acknowledgements and independence statement.
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — third-party notices.
+- [THIRD_PARTY_LICENSES.html](THIRD_PARTY_LICENSES.html) — generated Rust dependency license inventory.
 
-### Page orientation
+## License
 
-- View → Auto-rotate wide pages rotates landscape pages for portrait-oriented reading without modifying the source PDF. Page geometry for links, highlights and area selection follows the same effective rotation. Page dimensions are learned as each page is rendered; unvisited pages initially use the first-page size as a layout estimate. If a newly rendered page is wide, the reader updates its geometry and requests the correctly auto-rotated texture.
-
-## Lightweight runtime notes
-
-- The application keeps one active PDFium document open at a time and uses the Glow renderer; WGPU is not enabled in the default feature set. Switching tabs releases the previous PDFium document, but each in-memory tab retains its page count/geometry and a small path-keyed page-texture cache is retained. When switching back, cached pages can paint immediately while PDFium reopens the document; uncached pages wait for the new document-open confirmation.
-- The UI page-texture cache is bounded to eight entries and an estimated 96 MiB RGBA footprint, with least-recently-used eviction across document tabs. This is a texture-cache estimate, **not** a hard cap on total process RAM: PDFium internals, a page bitmap being rendered/uploaded, metadata and driver allocations are outside that budget.
-- The low-resolution full-page preview uses a 960 px width at high zoom; high-resolution output is tiled in 512×512 buffers, with the full raster geometry capped at 16,000 px per dimension and the target width capped at 9,600 px. This trades a small amount of supersampling headroom for fewer PDFium raster pixels and less temporary RGBA/GPU upload traffic; it does not disable any reader feature. Release builds use speed-balanced optimization (`opt-level = 2`), thin LTO, one codegen unit, no debug info and stripped symbols. This intentionally avoids a size-only optimization setting that could make PDF rendering and color transforms slower.
-- Zoom uses a multi-resolution preview cache. When the zoom target changes, the closest already-rendered bitmap for the same PDF/page/color/rotation/mirror variant is scaled immediately by the GPU. PDFium renders the final resolution asynchronously after a 140 ms settle window; returning to a cached zoom resolution reuses it directly. The final cache remains bounded to eight textures and an estimated 96 MiB RGBA footprint, and speculative next-row prefetch pauses during that settle window.
-- The black dragon-head mark is embedded as a small PNG for the welcome screen; a matching light-backed icon is used for the native window/taskbar. The toolbar intentionally omits the logo beside File to preserve space for document names. The PNG-only `image` feature is used to decode these static assets.
-
-Measure the actual release footprint on the target PC after building:
-
-```powershell
-(Get-Item .\target\release\ddpdf.exe).Length
-if (Test-Path .\target\release\pdfium.dll) { (Get-Item .\target\release\pdfium.dll).Length }
-Get-Process ddpdf | Select-Object ProcessName, WorkingSet64, PrivateMemorySize64
-```
-
-Measure while idle, while scrolling a long PDF, and at high zoom. The separately supplied `pdfium.dll` often dominates the portable package size, so record it separately from `ddpdf.exe`.
+DDpdf is distributed under the [MIT License](LICENSE). Third-party dependencies and the separately distributed PDFium runtime retain their respective licenses; see the notices and license files included in the repository and release packages.

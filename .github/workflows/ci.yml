@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-x64:
+    name: Windows x64 — format, lint, test, build
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies and build outputs
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify locked dependency graph
+        shell: pwsh
+        run: cargo metadata --locked --no-deps --format-version 1 | Out-Null
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Run tests
+        run: cargo test --locked --all-targets
+
+      - name: Build Windows release executable
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc
+
+      - name: Upload release executable for inspection
+        uses: actions/upload-artifact@v7
+        with:
+          name: ddpdf-windows-x64-${{ github.sha }}
+          path: target/x86_64-pc-windows-msvc/release/ddpdf.exe
+          if-no-files-found: error
+          retention-days: 7
