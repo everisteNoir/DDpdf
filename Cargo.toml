@@ -1,0 +1,32 @@
+[package]
+name = "ddpdf"
+version = "0.3.2"
+edition = "2021"
+rust-version = "1.80.1"
+description = "DDpdf (DarkDragon PDF): a lightweight Rust document reader with PDF recoloring"
+license = "MIT"
+readme = "README.md"
+
+[[bin]]
+name = "ddpdf"
+path = "src/main.rs"
+
+[dependencies]
+directories = "5.0"
+image = { version = "=0.25.2", default-features = false, features = ["png"] }
+eframe = { version = "=0.29.1", default-features = false, features = ["default_fonts", "glow"] }
+pdfium-render = { version = "=0.8.37", default-features = false, features = ["pdfium_7543", "image_025"] }
+rfd = "0.15"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Release configuration
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+debug = false
+strip = "symbols"
+
+[profile.dev.package."*"]
+opt-level = 1

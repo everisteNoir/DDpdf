@@ -1,0 +1,150 @@
+# Changelog
+
+## 0.3.2 — M1.6 rotated-tile matrix correction
+
+- Correct the pre-rotation translation vectors used by direct PDFium tile rendering at 90° and 270°. `PdfMatrix` rotates the translation vector as part of composition; the previous offsets moved the page outside the full raster quadrant and caused the all-quarter-turn bounds regression test to fail.
+- Keep 0° and 180° transforms unchanged. Tile clipping, mirroring, form-widget preview fallback, cache identity and visible-tile scheduling are unchanged.
+- Keep the existing `pdfium-render 0.8.37` / PDFium API 7543 dependency combination.
+- Strengthen the rotated-tile regression coverage for all four quarter turns and non-zero tile offsets.
+
+**Verification:** source-level correction and ZIP integrity only in this packaging environment; Rust/Cargo is unavailable here. On Windows run `cargo fmt --all`, `cargo check`, `cargo test`, and `cargo build --release`; then visually inspect rotated PDFs at 400–800% zoom, including mirrored pages.
+
+## 0.3.1 — M1.6 tile-rendering safety and compact toolbar follow-up
+
+- Keep the dragon emblem off the toolbar beside File; preserve the recovered width for document names. The dragon remains on the empty-document welcome screen and as the native window/taskbar icon.
+- Preserve the high-zoom tile path for ordinary pages, but detect interactive form widgets before rendering a clipped tile. PDFium's custom matrix+clip path cannot render form data; pages containing widgets therefore retain the full-page preview rather than being covered by tiles that could hide form controls.
+- Cache unsupported form-widget pages per document generation in the worker, so the annotation scan happens only once per page and remaining queued tile requests are skipped without allocating bitmaps.
+- Let the UI suppress further tile requests for those pages and clear their pending tile keys when the worker reports the fallback. No error toast is shown; the readable preview remains visible.
+- Fix missing explicit imports in the new worker regression-test module for `PdfPoints` and `mpsc`.
+- Keep the pinned `pdfium-render = 0.8.37` / PDFium API 7543 combination; partial tiles still render into tile-sized buffers using the compatible matrix+clip API, with no full-resolution page bitmap allocation.
+
+**Verification:** source and ZIP checks only in this packaging environment; Rust/Cargo is unavailable. On Windows run formatting, check, tests and release build, then test normal pages and AcroForm/XFA pages at 400–800% to confirm widget-bearing pages use the preview fallback without losing their form appearance.
+
+## 0.3.0 — M1.6 visible tile rendering and compact toolbar
+
+- At high zoom (`target_width > 1,600 px`), render a 960 px full-page preview and overlay only 512×512 PDFium tiles intersecting the viewport. The renderer allocates a tile-sized bitmap and uses the complete-page raster size plus a page-to-device matrix and bitmap clipping to crop the requested tile; it does not allocate a full 8,000 px page bitmap for a 512 px region. The matrix/clipping path is compatible with the pinned `pdfium-render 0.8.37` / PDFium API 7543 and avoids the newer `set_origin()` API introduced in 0.9.3.
+- Tile requests are bounded (maximum 16 in flight) and only generated for visible cells. Tiles nearest the centre of the visible page region are requested first; cells beyond the first bounded batch are picked up on subsequent repaints as the queue drains. Off-screen regions keep the low-resolution preview until they enter the viewport.
+- The tile cache is independently bounded to 48 entries and shares the estimated 96 MiB RGBA budget with the existing eight-entry full-page preview cache. Under memory pressure, detail tiles are evicted before page previews. Document path, page, tile geometry, color mode/options, rotation and mirror form the cache identity.
+- Existing page search/highlight, text selection and hyperlink interaction layers remain above the composited preview/tile image. The original full-page renderer remains in use below the 1,600 px threshold and still supplies page link geometry.
+- Remove the dragon image from the toolbar beside File so it no longer consumes document/tab-name width. Keep the dragon on the no-document welcome view and as the native window/taskbar icon.
+- Add tile geometry, viewport intersection, off-screen suppression and centre-priority unit tests. No new runtime dependency or extra PDFium worker is introduced.
+
+**Verification:** static source review and ZIP integrity only in this packaging environment; Rust/Cargo is unavailable here. Run the Windows commands and follow `M1.6_TEST_CHECKLIST.md`, especially tile crop alignment at 400–800%, page rotations, mirror, colors, search highlights and memory pressure.
+
+## 0.2.9 — M1.5 multi-resolution zoom cache and DarkDragon branding
+
+- Reuse the closest cached page raster when the target zoom resolution changes. The currently cached texture is scaled immediately, so zoom interaction does not wait for another PDFium render; after 140 ms without a further target-resolution change, DDpdf queues one sharper render for the settled zoom. Returning to a previously cached resolution uses the exact texture without rerendering.
+- Cache matching is strict across document path, page, color mode/options, rotation and mirror state; a raster from another document or visual variant is never used as a preview. Cache lookups refresh LRU recency and the existing 8-texture / 96 MiB estimate remains in force.
+- Keep speculative next-row prefetch out of the short zoom-settle window so it cannot compete with the final visible-page render.
+- Add a transparent black dragon-head logo, use it in the toolbar and empty-document screen, and set a matching native window/taskbar icon. PNG decoding is enabled explicitly and only for the embedded PNG assets; no new rendering backend or PDF runtime is introduced.
+- Add tests for choosing the nearest cached resolution and preventing cross-document/page cache reuse. The Windows runtime checklist includes immediate preview, final-resolution render, returning to a cached zoom, cache invalidation and logo visibility.
+- Use the public design principles documented by SumatraPDF and Okular as references only: asynchronous page rendering, resolution-keyed cache reuse, requested-size page images, and viewport-aware cache eviction. No upstream source code or artwork is copied.
+
+**Verification:** source and archive structure are statically reviewed in this environment; Rust/Cargo is unavailable here. Run the full Windows checks in `M1.5_TEST_CHECKLIST.md` before treating v0.2.9 as build-verified.
+
+## 0.2.8 — PDF worker idle-lifetime fix
+
+- Fixed a critical worker-lifecycle regression: an 8 ms idle timeout was incorrectly treated as channel disconnection, causing the PDFium worker thread to exit while the application was still running.
+- Added explicit `Request`, `Idle`, and `Disconnected` polling states. The worker now stays alive during normal idle periods and exits only after both work channels are disconnected or it receives the explicit shutdown control message.
+- Added regression tests proving that work submitted after an idle interval is still received and that disconnection is reported only when both work queues are closed.
+- Replaced the deprecated atomic `fetch_update` call in the Windows touchpad hook with a compare-exchange loop, retaining compatibility with the declared Rust 1.80.1 minimum version.
+
+**Verification:** source-level review and ZIP integrity only in this packaging environment. Run `cargo fmt --all`, `cargo check`, `cargo test` and `cargo build --release` on Windows. In particular, verify that opening, rendering, idle waiting, switching documents, and reopening a document all work without `PDF worker is unavailable` errors.
+
+## 0.2.7 — M1.4 fast tab reactivation and progressive background work
+
+- Keep the known page count and per-page geometry in each in-memory tab. When switching back to a recently viewed PDF, DDpdf can immediately paint any path-keyed cached page textures and restore the saved page/scroll position while the single PDFium worker reopens that document. Cache misses are not submitted until the matching document-open event arrives, preventing requests from being consumed by the previous active PDF.
+- Record the active tab's current page, raw ScrollArea offset and normalized Continuous row fraction on every reader frame. Save the outgoing tab state before switching or closing, and persist it to settings; the fraction preserves the page-relative location after window/zoom changes.
+- Split outline, metadata, document attachments and signature inspection into separate bounded background jobs. Queue at most one ancillary job per UI frame, and request each category only when its corresponding UI is opened. Thumbnail renders also use the background queue, so they cannot delay the full-resolution page in the reader viewport.
+- Retain the one-active-PDFium-document architecture to avoid the RAM cost of holding multiple PDFium documents open. The path-keyed 8-texture / estimated 96 MiB LRU still allows recently rendered pages to be reused across tabs.
+- Reduce page raster oversampling from 1.25× to 1.15× and cap the target width at 2,400 pixels. This reduces raster/bitmap/upload work while retaining modest supersampling on high-DPI displays; all reading features remain enabled. The `DocumentOpened` event also carries only the first-page size; the UI creates its fallback geometry array locally, avoiding a duplicate per-page array transfer.
+- Keep bounded priority/background queues, lazy page geometry, Glow renderer, release LTO and existing color/search/link/attachment/export workflows. No dependency was added.
+- Add a document-ready gate: cached textures can be painted during tab reactivation, but uncached render requests wait until the worker confirms the correct document is active. This prevents stale-generation requests from being stranded during fast tab switches.
+
+**Verification:** source-level checks and ZIP integrity only in the packaging environment; Cargo/Rust is not installed here. Run the Windows build and M1.4 runtime checklist before treating this version as build-verified.
+
+## 0.2.6 — M1.3 tab restoration and prioritized rendering
+
+- Persist the active document position into its tab model every reader frame, then save the per-document page index and scroll position when switching tabs, closing a tab, or exiting. This prevents a stale in-memory offset from replacing the last reading position when the visible page has not changed.
+- Store a normalized position within the current continuous row in addition to the absolute scroll offset. Restore from the page/row anchor and fraction so the reading position survives changes in window size, zoom, and page-row geometry. Existing settings files remain compatible through serde defaults.
+- Preserve a small, path-keyed page texture LRU across tab switches. Returning to a recently viewed PDF can reuse its rendered pages without keeping a second PDFium document open. Closing or reloading a document drops its cached textures and link map.
+- Remove the blocking scan of up to 2,048 page dimensions from the document-details request. True page geometry is learned when each page is actually rendered; unknown pages use the first-page estimate until visited. Auto-rotate is corrected after the page's real dimensions arrive and the page is re-rendered when needed.
+- Split the PDF worker into bounded priority and background queues. Visible-page renders, searches and user-triggered work take precedence over one-row-ahead prefetch and document-details collection. Stale generation requests are skipped after tab changes; Open/Close still use the control channel.
+- Keep the one-active-PDFium-document model, Glow renderer, 8-texture / 96 MiB estimated RGBA cache budget, and speed-balanced release profile. No new runtime dependency was added.
+- Avoid cloning all page-geometry arrays every time one page finishes rendering; only the changed page's geometry is copied into its tab state.
+- Add regression tests for backwards-compatible page-state settings, normalized scroll-position persistence and worker queue priority.
+
+**Verification:** source package is statically reviewed and ZIP integrity checked in the packaging environment. Cargo/Rust is not installed here; run the Windows verification checklist before treating this version as build-verified.
+
+
+## 0.2.5 — M1.2 pointer-anchored zoom and memory-bounded rendering cache
+
+- Change zoom anchoring from the top-left/top edge of the current row to the pointer position. The transform preserves the document point beneath the cursor in both axes, accounts for centered pages when they fit the viewport, and retains the fixed top inset and optional page-pan translation in Single/Facing/Book and Continuous layouts.
+- Capture the pointer position at the zoom input event (including Windows Precision Touchpad Ctrl-wheel captured by the native hook), then apply the scroll offset after the new page geometry is calculated. If no pointer is over the reader viewport, use the viewport centre as a predictable fallback.
+- Ctrl/gesture zoom now also exits Fit Height mode, so the zoom factor is not silently ignored by a fit mode.
+- Bound the GPU page-texture cache by both an eight-texture limit and an estimated 96 MiB RGBA budget. Refresh cache recency when a page is requested, so visible pages stay warm while old/high-resolution textures are evicted first. A single current texture is retained even if it alone exceeds the estimate.
+- Keep the speed-balanced release profile (`opt-level = 2`, thin LTO, one codegen unit and stripped symbols); make the no-debug-info release setting explicit. Do not trade PDF rendering responsiveness for a speculative size-only optimization.
+- Add regression tests for mouse-pointer anchoring in Continuous and spread layouts, centered-page margins, fixed page-pan offsets, and invalid geometry. Cargo/build verification must still be performed on Windows.
+
+## 0.2.4 — M1.1 Windows pinch input and document-wide Hand Tool
+
+- Fix the Windows Precision Touchpad path at the input boundary. Windows encodes pinch as `WM_MOUSEWHEEL` with `MK_CONTROL` set, but Winit 0.29.15 derives modifiers from its keyboard layout cache and does not forward that message flag. DDpdf now uses a thread-specific `WH_CALLWNDPROC` observer to retain the original signed wheel delta and route it to zoom instead of page scrolling. The observer does not consume or modify Windows messages; it only records Ctrl-marked wheel deltas.
+- Keep unsafe native interop isolated in `src/windows_touchpad.rs`; unsafe code remains denied project-wide and is allowed only for this small Win32 boundary module.
+- Detect native `egui::Event::Zoom`, modified mouse-wheel zoom events and zoom-factor changes. Lock ScrollArea wheel handling until the raw/smoothed scroll stream is quiet for 15 consecutive frames (about 250 ms at 60 Hz), rather than releasing after only a few frames. Clear both public scroll accumulators on every locked frame.
+- Hold and re-apply the last ScrollArea offset throughout the zoom lock, and reset the ScrollArea identity once at the start of the gesture to clear stale kinetic velocity. This prevents a residual wheel/trackpad tail or old fling from moving the PDF while zooming.
+- Anchor zoom at the top edge of the current page row instead of the viewport centre. In Continuous mode, preserve the same virtual row and relative position within that row; in Single/Facing/Book mode, preserve the page position below the fixed top inset. This avoids changing to a different page row as page geometry changes.
+- Disable ScrollArea's built-in drag-to-scroll path. The Hand Tool converts a viewport-wide left drag into ScrollArea offset changes, so panning traverses virtualized rows across pages and gaps instead of translating one painted page. `Space` + drag uses the same path; ordinary click interactions remain available to PDF links.
+- Add regression tests for top-row preservation, spread top-edge anchoring and hand-drag direction. This snapshot is source-reviewed but not Cargo/build-verified in the packaging environment; use the Windows checklist before treating it as verified.
+
+## 0.2.3 — M1.1 pinch/scroll isolation
+
+- Handle pointer zoom before the keyboard-focus early return, so a focused Search/Go To field does not disable pinch zoom over the PDF. Consume egui's smoothed scroll delta on frames where `zoom_delta` represents a pinch or Ctrl+wheel zoom gesture, preventing the same gesture from also moving the document.
+- Remove the unused `SearchHit::occurrence` counter; each match remains an independent hit in the result vector, so search highlighting and next/previous navigation are unchanged.
+- Mark the remaining page-indicator stroke width as `f32`, removing the final float-literal fallback warning reported by the user.
+- Bump the crate version to 0.2.3. Verify with the Windows build commands and test pinch-in/pinch-out in Continuous, Single and Facing layouts.
+
+## 0.2.2 — M1.1 Reader Interaction & Navigation Polish
+
+- Added an explicit Search clear (`×`) action that clears the query, match list, active match and all search highlight overlays; a stale asynchronous search response is invalidated. Erasing the query also clears results. `Esc` clears and closes Search.
+- Added independent dismissal for rectangular area selection: its small `×`, `Esc`, clicking outside the selected rectangle, navigating away from its page, and completion of PDFium text extraction clear the overlay.
+- Added a selectable Hand Tool on the toolbar and in View, with the `H` shortcut, open/grabbing cursor feedback, left-button drag panning and temporary `Space` + drag panning. A quick Space tap remains page navigation; right-button drag remains supported.
+- Reduced horizontal and vertical page gaps to make continuous reading more compact.
+- Replaced page numbers painted under individual sheets with a lower-right viewport-fixed page counter that remains screen-aligned during zoom and scrolling.
+- Bumped the crate version to 0.2.2. This snapshot still requires the user's Windows `cargo fmt`, `cargo check`, `cargo test`, release build and runtime verification.
+
+## 0.2.1 — M1 Windows build-compatibility patch
+
+- Convert the Save As suggested filename from `OsString` to a lossy UTF-8 `String` accepted by `rfd 0.15`.
+- Let Rust infer the Command Palette action array length, avoiding a stale element count.
+- Preserve accelerated document scrolling with `egui 0.29.1` by scaling `InputState::smooth_scroll_delta` before the scroll area consumes it; `Alt` retains the stronger acceleration.
+- Handle `PdfDestination::page_index()` as a fallible result for both outline bookmarks and internal links.
+- Mark the remaining `Stroke::new` widths as `f32` to remove future-incompatibility warnings.
+- These changes address the diagnostics reported against this snapshot; run `cargo fmt --all`, `cargo check`, `cargo test`, and `cargo build --release` on Windows to verify the resulting build.
+
+## 0.2.1-dev — M1 Essential Reader continuation
+
+- Expanded document opening to multiple paths, drag-and-drop, tabs, recent files and session restore.
+- Added Single, Facing, Book, Continuous, Manga and Facing step-one-page modes.
+- Added page history, Go To, Fit Height, right-drag pan and accelerated scroll input.
+- Added search options, per-occurrence highlights, outline, thumbnails, favorites and hyperlinks.
+- Added area-based copy, document properties, Save As copy, Print dispatch, Reload and New Window.
+- Added reader-oriented keyboard shortcuts and Command Palette actions.
+- Added a Files sidebar that lists document-level embedded PDF attachments and exports one or all attachments on the PDFium worker, avoiding filename collisions.
+- Added a Signatures sidebar that displays PDFium signature metadata (reason, signing date and payload size) while clearly stating that cryptographic validity has not been checked.
+- Added full-document UTF-8 text export to `.txt` through the PDF worker, available from the File menu and Command Palette.
+- Added M1 feature matrix and updated roadmap/progress documentation.
+- M1 remains in progress; forms, annotations, signature verification, layers, built-in print preview and some advanced SumatraPDF behaviors are not implemented.
+
+## 0.1.1 — Project foundation
+
+- Created the Rust desktop PDF reader foundation.
+- Added PDFium worker, basic rendering/navigation, initial bitmap color modes and settings persistence.
+- Rebranded the executable and settings namespace to DDpdf / DarkDragon PDF.
+## 0.2.0 — M1 reader expansion (work in progress)
+
+- Added Sumatra-style command palette modes for tabs, history, favorites, outline and page navigation.
+- Added Book View step-one-page behavior and retained nested PDF outline hierarchy.
+- Added per-page Auto-Rotate Wide Pages and aligned hyperlink/search/selection transforms.
+- Expanded Document Properties with current page and displayed page dimensions.
+- Updated M1 feature matrix and progress notes to describe implemented and partial behavior conservatively.
+- M1 is not yet declared complete: forms, annotations, PDF layers, page-level attachments, signature verification, native print UI and full text caret selection remain open.
