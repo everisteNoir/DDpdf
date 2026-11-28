@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$Version,
     [string]$PdfiumBuild = '7543'
@@ -196,11 +196,49 @@ See `licenses/pdfium/PDFIUM-RUNTIME.txt` for the exact source URL and SHA-256 va
         throw 'DDpdf-Setup.iss is missing from the repository root.'
     }
 
+    # Validate the exact staging directory before invoking Inno Setup. This
+    # prevents a stale/default PackageDir in the .iss file from producing an
+    # opaque "No files found" error in the compiler.
+    if (-not (Test-Path $Stage -PathType Container)) {
+        throw "Portable staging directory does not exist: $Stage"
+    }
+    foreach ($required in @('ddpdf.exe', 'pdfium.dll')) {
+        $requiredPath = Join-Path $Stage $required
+        if (-not (Test-Path $requiredPath -PathType Leaf)) {
+            throw "Portable staging directory is missing required file: $requiredPath"
+        }
+    }
+    $StagedFileCount = @(Get-ChildItem $Stage -File -Recurse).Count
+    if ($StagedFileCount -lt 2) {
+        throw "Portable staging directory contains too few files ($StagedFileCount): $Stage"
+    }
+    Write-Host "Installer source directory: $Stage ($StagedFileCount files)" -ForegroundColor DarkCyan
+
+    # Create a temporary .iss next to the original script, replacing the
+    # version and PackageDir defaults with exact values. This avoids relying
+    # on command-line preprocessor defines and prevents a stale 0.3.2 path
+    # from being used when building a later version such as 0.3.3.
+    $GeneratedIss = Join-Path $Root '.DDpdf-Setup.generated.iss'
+    $IssContent = Get-Content -LiteralPath $IssFile -Raw
+    $AppVersionPattern = '(?m)^\s*#define\s+AppVersion\s+"[^"]*"\s*$'
+    $PackageDirPattern = '(?m)^\s*#define\s+PackageDir\s+.*$'
+    if (-not [regex]::IsMatch($IssContent, $AppVersionPattern)) {
+        throw 'DDpdf-Setup.iss does not contain the expected AppVersion #define.'
+    }
+    if (-not [regex]::IsMatch($IssContent, $PackageDirPattern)) {
+        throw 'DDpdf-Setup.iss does not contain the expected PackageDir #define.'
+    }
+    $IssContent = [regex]::Replace($IssContent, $AppVersionPattern, ('#define AppVersion "' + $Version + '"'))
+    $IssContent = [regex]::Replace($IssContent, $PackageDirPattern, ('#define PackageDir "' + $Stage + '"'))
+    Set-Content -LiteralPath $GeneratedIss -Value $IssContent -Encoding UTF8
+
     $InstallerBaseName = "DDpdf-Setup-$Version-x64"
     Write-Host "Compiling installer with $ISCC ..." -ForegroundColor Cyan
-    & $ISCC "/DAppVersion=$Version" "/DPackageDir=$Stage" "/O$InstallerDir" "/F$InstallerBaseName" $IssFile
-    if ($LASTEXITCODE -ne 0) {
-        throw "Inno Setup compilation failed with exit code $LASTEXITCODE."
+    Write-Host "Inno Setup PackageDir: $Stage" -ForegroundColor DarkCyan
+    & $ISCC "/O$InstallerDir" "/F$InstallerBaseName" $GeneratedIss
+    $ISCCExitCode = $LASTEXITCODE
+    if ($ISCCExitCode -ne 0) {
+        throw "Inno Setup compilation failed with exit code $ISCCExitCode."
     }
 
     $Installer = Join-Path $InstallerDir "$InstallerBaseName.exe"
@@ -221,5 +259,9 @@ See `licenses/pdfium/PDFIUM-RUNTIME.txt` for the exact source URL and SHA-256 va
     Write-Host "Checksums: $(Join-Path $Dist 'SHA256SUMS.txt')"
 }
 finally {
+    $GeneratedIssPath = Join-Path $Root '.DDpdf-Setup.generated.iss'
+    if (Test-Path $GeneratedIssPath -PathType Leaf) {
+        Remove-Item $GeneratedIssPath -Force
+    }
     Pop-Location
 }
