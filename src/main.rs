@@ -1,3 +1,4 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 // Unsafe code is denied project-wide. The one small Windows message hook used
 // to preserve Precision Touchpad's synthetic Ctrl+wheel flag is isolated in
 // `windows_touchpad.rs` and reviewed separately.

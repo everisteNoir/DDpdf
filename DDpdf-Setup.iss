@@ -1,7 +1,6 @@
 #ifndef AppVersion
   #define AppVersion "0.3.2"
 #endif
-
 #ifndef PackageDir
   #define PackageDir "dist\DDpdf-0.3.2-windows-x64-portable"
 #endif
@@ -15,19 +14,16 @@ AppPublisher=DDpdf Project
 DefaultDirName={autopf}\DDpdf
 DefaultGroupName=DDpdf
 UninstallDisplayIcon={app}\ddpdf.exe
+SetupIconFile=assets\ddpdf.ico
 
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
-
 OutputDir=dist\installer
 OutputBaseFilename=DDpdf-Setup-{#AppVersion}-x64
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-
-; Add SetupIconFile when a dedicated .ico asset is committed to the repository.
-; SetupIconFile=assets\ddpdf.ico
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked

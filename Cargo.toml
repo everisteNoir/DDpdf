@@ -20,6 +20,10 @@ rfd = "0.15"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
+# Embed the Windows application icon and version information into ddpdf.exe.
+[target.'cfg(windows)'.build-dependencies]
+winres = "=0.1.12"
+
 # Release configuration
 [profile.release]
 opt-level = 3

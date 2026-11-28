@@ -3,11 +3,15 @@ use crate::pdf::{
     AttachmentInfo, ColorOptionsKey, OutlineEntry, PdfEvent, PdfLinkArea, PdfLinkTarget,
     PdfRenderRequest, PdfTileSpec, PdfWorker, SearchHit, SignatureInfo,
 };
-use crate::settings::{AppSettings, DocumentPageState, FavoritePage, PageLayout, SidebarMode};
+use crate::settings::{
+    AppSettings, DocumentPageState, FavoritePage, PageLayout, ShortcutAction, ShortcutBinding,
+    ShortcutKey, SidebarMode, UiTheme,
+};
 use eframe::egui::{self, Color32, ColorImage, Rect, TextureHandle, TextureOptions, Vec2};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const TEXTURE_CACHE_LIMIT: usize = 8;
@@ -107,6 +111,15 @@ enum PaletteAction {
     CycleColorMode,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettingsSection {
+    General,
+    Appearance,
+    Reading,
+    Shortcuts,
+    Performance,
+}
+
 pub struct DdPdfApp {
     worker: Option<PdfWorker>,
     settings: AppSettings,
@@ -184,6 +197,9 @@ pub struct DdPdfApp {
     // ask PDFium for the final resolution after a short quiet period.
     zoom_render_debounce_until: Option<Instant>,
     dragon_logo: TextureHandle,
+    show_settings_window: bool,
+    settings_section: SettingsSection,
+    system_filename_font_available: bool,
     // Hand-tool movement is translated into ScrollArea offsets on the next frame.
     // This pans the virtualized document, not just the currently-painted page texture.
     pending_hand_pan_delta: Vec2,
@@ -208,7 +224,19 @@ impl DdPdfApp {
         let touchpad_hook_installed = crate::windows_touchpad::install();
 
         let settings = AppSettings::load();
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        cc.egui_ctx.set_visuals(match settings.interface_theme {
+            UiTheme::Dark => egui::Visuals::dark(),
+            UiTheme::Light => egui::Visuals::light(),
+        });
+        cc.egui_ctx
+            .set_zoom_factor(settings.ui_scale.clamp(0.80, 1.50));
+        let system_filename_font_available = install_system_filename_font(&cc.egui_ctx);
+        if let Some(path) = settings.app_icon_path.as_deref() {
+            if let Some(icon) = load_icon_data_from_path(path) {
+                cc.egui_ctx
+                    .send_viewport_cmd(egui::ViewportCommand::Icon(Some(Arc::new(icon))));
+            }
+        }
         let logo_image = image::load_from_memory(include_bytes!("../assets/dragon-head.png"))
             .expect("embedded DDpdf dragon logo must be a valid PNG")
             .into_rgba8();
@@ -290,6 +318,9 @@ impl DdPdfApp {
             zoom_scroll_quiet_frames: 0,
             zoom_render_debounce_until: None,
             dragon_logo,
+            show_settings_window: false,
+            settings_section: SettingsSection::General,
+            system_filename_font_available,
             pending_hand_pan_delta: Vec2::ZERO,
             pending_favorite_page: None,
             show_command_palette: false,
@@ -310,15 +341,29 @@ impl DdPdfApp {
             for path in startup_files {
                 app.open_path(path);
             }
-        } else if !app.settings.session_files.is_empty() {
-            app.restore_session();
-        } else if let Some(recent) = app.settings.recent_files.first().cloned() {
-            let path = PathBuf::from(recent);
-            if path.exists() {
-                app.open_path(path);
+        } else if app.settings.restore_last_session {
+            if !app.settings.session_files.is_empty() {
+                app.restore_session();
+            } else if let Some(recent) = app.settings.recent_files.first().cloned() {
+                let path = PathBuf::from(recent);
+                if path.exists() {
+                    app.open_path(path);
+                }
             }
         }
         app
+    }
+
+    fn filename_text(&self, text: impl Into<String>, size: f32) -> egui::RichText {
+        let text = egui::RichText::new(text);
+        if self.settings.use_system_filename_font && self.system_filename_font_available {
+            text.font(egui::FontId::new(
+                size,
+                egui::FontFamily::Name("ddpdf_system_filename".into()),
+            ))
+        } else {
+            text
+        }
     }
 
     fn open_dialog(&mut self) {
@@ -340,9 +385,8 @@ impl DdPdfApp {
         } else {
             let name = path
                 .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("PDF document")
-                .to_owned();
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "PDF document".to_owned());
             let path_string = path.to_string_lossy().into_owned();
             let saved_state = self
                 .settings
@@ -392,9 +436,8 @@ impl DdPdfApp {
             }
             let name = canonical
                 .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("PDF document")
-                .to_owned();
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "PDF document".to_owned());
             let path_string = canonical.to_string_lossy().into_owned();
             let saved_state = self
                 .settings
@@ -1613,65 +1656,92 @@ impl DdPdfApp {
             next_tab,
             previous_tab,
         ) = ctx.input(|input| {
-            let command = input.modifiers.command;
+            let pressed = |action| shortcut_pressed(input, &self.settings.shortcuts, action);
             (
-                input.key_pressed(egui::Key::O) && command,
-                input.key_pressed(egui::Key::F) && command,
-                input.key_pressed(egui::Key::G) && command,
-                input.key_pressed(egui::Key::B) && command,
-                input.key_pressed(egui::Key::C) && command,
-                input.key_pressed(egui::Key::A) && command,
-                (input.key_pressed(egui::Key::W) || input.key_pressed(egui::Key::F4)) && command,
-                input.key_pressed(egui::Key::S) && command,
-                input.key_pressed(egui::Key::P) && command,
-                input.key_pressed(egui::Key::N) && command,
-                input.key_pressed(egui::Key::R) && !command,
-                input.key_pressed(egui::Key::Q) && command,
-                input.key_pressed(egui::Key::Q) && !command,
-                input.key_pressed(egui::Key::PageDown) && !command,
-                input.key_pressed(egui::Key::PageUp) && !command,
-                input.key_pressed(egui::Key::ArrowRight) && !input.modifiers.alt && !command,
-                input.key_pressed(egui::Key::ArrowLeft) && !input.modifiers.alt && !command,
-                input.key_pressed(egui::Key::Home),
-                input.key_pressed(egui::Key::End),
-                input.key_pressed(egui::Key::F3) && !input.modifiers.shift,
-                input.key_pressed(egui::Key::F3) && input.modifiers.shift,
-                input.key_pressed(egui::Key::F11),
-                input.key_pressed(egui::Key::F5) || (input.key_pressed(egui::Key::L) && command),
-                input.key_pressed(egui::Key::F12) && !input.modifiers.shift,
-                input.key_pressed(egui::Key::Num0) && command,
-                input.key_pressed(egui::Key::Num1) && command,
-                input.key_pressed(egui::Key::Num2) && command,
-                input.key_pressed(egui::Key::Num3) && command,
-                input.key_pressed(egui::Key::Num4) && command,
-                input.key_pressed(egui::Key::D) && command,
-                input.key_pressed(egui::Key::Num6) && command,
-                input.key_pressed(egui::Key::Num7) && command,
-                input.key_pressed(egui::Key::Num8) && command,
-                input.key_pressed(egui::Key::C) && !command,
-                input.key_pressed(egui::Key::Z) && !command,
-                input.key_pressed(egui::Key::K) && command,
+                pressed(ShortcutAction::Open),
+                pressed(ShortcutAction::Find),
+                pressed(ShortcutAction::GoToPage),
+                pressed(ShortcutAction::ToggleFavorite),
+                pressed(ShortcutAction::CopyText),
+                pressed(ShortcutAction::SelectAll),
+                pressed(ShortcutAction::CloseTab)
+                    || (input.key_pressed(egui::Key::F4) && input.modifiers.command),
+                pressed(ShortcutAction::SaveAs),
+                pressed(ShortcutAction::Print),
+                pressed(ShortcutAction::NewWindow),
+                pressed(ShortcutAction::Reload),
+                pressed(ShortcutAction::Quit),
+                pressed(ShortcutAction::QuickCloseTab),
+                pressed(ShortcutAction::NextPage),
+                pressed(ShortcutAction::PreviousPage),
+                input.key_pressed(egui::Key::ArrowRight)
+                    && !input.modifiers.alt
+                    && !input.modifiers.command
+                    && !self.settings.shortcuts.iter().any(|binding| {
+                        binding.key == ShortcutKey::ArrowRight
+                            && binding.ctrl == input.modifiers.command
+                            && binding.shift == input.modifiers.shift
+                            && binding.alt == input.modifiers.alt
+                    }),
+                input.key_pressed(egui::Key::ArrowLeft)
+                    && !input.modifiers.alt
+                    && !input.modifiers.command
+                    && !self.settings.shortcuts.iter().any(|binding| {
+                        binding.key == ShortcutKey::ArrowLeft
+                            && binding.ctrl == input.modifiers.command
+                            && binding.shift == input.modifiers.shift
+                            && binding.alt == input.modifiers.alt
+                    }),
+                pressed(ShortcutAction::FirstPage),
+                pressed(ShortcutAction::LastPage),
+                pressed(ShortcutAction::FindNext),
+                pressed(ShortcutAction::FindPrevious),
+                pressed(ShortcutAction::Fullscreen),
+                pressed(ShortcutAction::Presentation)
+                    || (input.key_pressed(egui::Key::L) && input.modifiers.command),
+                pressed(ShortcutAction::ToggleSidebar),
+                pressed(ShortcutAction::FitPage),
+                pressed(ShortcutAction::ActualSize),
+                pressed(ShortcutAction::FitWidth),
+                pressed(ShortcutAction::FitContent),
+                pressed(ShortcutAction::FitHeight),
+                pressed(ShortcutAction::Properties),
+                pressed(ShortcutAction::SingleView),
+                pressed(ShortcutAction::FacingView),
+                pressed(ShortcutAction::BookView),
+                pressed(ShortcutAction::ToggleContinuous),
+                pressed(ShortcutAction::CycleZoom),
+                pressed(ShortcutAction::CommandPalette),
                 input.key_pressed(egui::Key::Escape),
                 input.key_pressed(egui::Key::Space),
                 input.key_released(egui::Key::Space),
-                input.key_pressed(egui::Key::ArrowLeft) && input.modifiers.alt,
-                input.key_pressed(egui::Key::ArrowRight) && input.modifiers.alt,
-                (input.key_pressed(egui::Key::PageDown) && command)
-                    || (input.key_pressed(egui::Key::Tab) && command && !input.modifiers.shift),
-                (input.key_pressed(egui::Key::PageUp) && command)
-                    || (input.key_pressed(egui::Key::Tab) && command && input.modifiers.shift),
+                pressed(ShortcutAction::HistoryBack),
+                pressed(ShortcutAction::HistoryForward),
+                pressed(ShortcutAction::NextTab),
+                pressed(ShortcutAction::PreviousTab),
             )
         });
 
-        let open_new_tab =
-            ctx.input(|input| input.key_pressed(egui::Key::T) && input.modifiers.command);
-        let hand_tool_toggle = ctx.input(|input| {
-            input.key_pressed(egui::Key::H) && !input.modifiers.command && !input.modifiers.alt
+        let open_new_tab = ctx.input(|input| {
+            shortcut_pressed(input, &self.settings.shortcuts, ShortcutAction::NewTab)
         });
-        let quick_fullscreen =
-            ctx.input(|input| input.key_pressed(egui::Key::F) && !input.modifiers.command);
-        let show_outline_shortcut =
-            ctx.input(|input| input.key_pressed(egui::Key::F12) && input.modifiers.shift);
+        let hand_tool_toggle = ctx.input(|input| {
+            shortcut_pressed(
+                input,
+                &self.settings.shortcuts,
+                ShortcutAction::ToggleHandTool,
+            )
+        });
+        let quick_fullscreen = ctx.input(|input| {
+            shortcut_pressed(
+                input,
+                &self.settings.shortcuts,
+                ShortcutAction::QuickFullscreen,
+            )
+        });
+        let show_outline_shortcut = ctx.input(|input| {
+            shortcut_pressed(input, &self.settings.shortcuts, ShortcutAction::ShowOutline)
+        });
         if open {
             self.open_dialog();
         }
@@ -2067,8 +2137,7 @@ impl DdPdfApp {
         };
         let suggested = path
             .file_stem()
-            .and_then(|name| name.to_str())
-            .map(|name| format!("{name}.txt"))
+            .map(|name| format!("{}.txt", name.to_string_lossy()))
             .unwrap_or_else(|| "document.txt".to_owned());
         let Some(destination) = rfd::FileDialog::new()
             .set_file_name(&suggested)
@@ -2385,42 +2454,54 @@ impl DdPdfApp {
         if self.presentation_mode {
             return;
         }
+        let shortcuts = self.settings.shortcuts.clone();
+        let hint = |action| shortcut_hint(&shortcuts, action);
         egui::TopBottomPanel::top("main_toolbar")
             .exact_height(82.0)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.strong("DDpdf");
-                    ui.separator();
                     ui.menu_button("File", |ui| {
-                        if ui.button("Open…     Ctrl+O").clicked() { ui.close_menu(); self.open_dialog(); }
-                        if ui.button("Close tab     Ctrl+W").clicked() {
+                        if ui.button(format!("Open…     {}", hint(ShortcutAction::Open))).clicked() { ui.close_menu(); self.open_dialog(); }
+                        if ui.button(format!("Close tab     {}", hint(ShortcutAction::CloseTab))).clicked() {
                             ui.close_menu();
                             if let Some(index) = self.active_tab { self.close_tab(index); }
                         }
-                        if ui.button("New window     Ctrl+N").clicked() { ui.close_menu(); self.open_new_window(); }
-                        if ui.button("Reload document     R").clicked() { ui.close_menu(); self.reload_active(); }
-                        if ui.button("Save As…     Ctrl+S").clicked() { ui.close_menu(); self.save_as(); }
-                        if ui.button("Print…     Ctrl+P").clicked() { ui.close_menu(); self.print_current(); }
-                        if ui.button("Copy selected text / page text     Ctrl+C").clicked() { ui.close_menu(); self.copy_page_text(); }
+                        if ui.button(format!("New window     {}", hint(ShortcutAction::NewWindow))).clicked() { ui.close_menu(); self.open_new_window(); }
+                        if ui.button(format!("Reload document     {}", hint(ShortcutAction::Reload))).clicked() { ui.close_menu(); self.reload_active(); }
+                        if ui.button(format!("Save As…     {}", hint(ShortcutAction::SaveAs))).clicked() { ui.close_menu(); self.save_as(); }
+                        if ui.button(format!("Print…     {}", hint(ShortcutAction::Print))).clicked() { ui.close_menu(); self.print_current(); }
+                        if ui.button(format!("Copy selected text / page text     {}", hint(ShortcutAction::CopyText))).clicked() { ui.close_menu(); self.copy_page_text(); }
                         if ui.button("Extract text from document…").clicked() { ui.close_menu(); self.export_document_text(); }
-                        if ui.button("Document properties     Ctrl+D").clicked() { ui.close_menu(); self.show_properties = true; }
+                        if ui.button(format!("Document properties     {}", hint(ShortcutAction::Properties))).clicked() { ui.close_menu(); self.show_properties = true; }
                         ui.separator();
                         ui.menu_button("Recent files", |ui| {
                             for recent in self.settings.recent_files.clone() {
-                                let label = PathBuf::from(&recent).file_name().and_then(|name| name.to_str()).unwrap_or(&recent).to_owned();
-                                if ui.button(label).clicked() { ui.close_menu(); self.open_path(PathBuf::from(recent)); }
+                                let label = PathBuf::from(&recent)
+                                    .file_name()
+                                    .map(|name| name.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| recent.clone());
+                                if ui.button(self.filename_text(label, 14.0)).clicked() {
+                                    ui.close_menu();
+                                    self.open_path(PathBuf::from(recent));
+                                }
                             }
                         });
-                        if ui.button("Quit").clicked() { ui.close_menu(); ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
+                        if ui.button(format!("Quit     {}", hint(ShortcutAction::Quit))).clicked() { ui.close_menu(); ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
                     });
                     ui.menu_button("View", |ui| {
                         for layout in PageLayout::ALL {
-                            if ui.selectable_label(self.settings.layout == layout, layout.label()).clicked() {
+                            let action = match layout {
+                                PageLayout::Single => ShortcutAction::SingleView,
+                                PageLayout::Facing => ShortcutAction::FacingView,
+                                PageLayout::Book => ShortcutAction::BookView,
+                            };
+                            let label = format!("{}     {}", layout.label(), hint(action));
+                            if ui.selectable_label(self.settings.layout == layout, label).clicked() {
                                 ui.close_menu(); self.set_layout(layout);
                             }
                         }
                         ui.separator();
-                        ui.checkbox(&mut self.settings.continuous, "Continuous scrolling     C");
+                        ui.checkbox(&mut self.settings.continuous, format!("Continuous scrolling     {}", hint(ShortcutAction::ToggleContinuous)));
                         if ui.checkbox(&mut self.settings.facing_step_one, "Facing / Book: step one page").changed() {
                             self.page_index = self.normalize_page_start(self.page_index);
                             self.pending_scroll_to_page = Some(self.page_index);
@@ -2429,31 +2510,31 @@ impl DdPdfApp {
                         if ui.checkbox(&mut self.settings.auto_rotate_wide_pages, "Auto-rotate wide pages").changed() {
                             self.invalidate_render_cache();
                         }
-                        ui.checkbox(&mut self.settings.show_sidebar, "Show sidebar     F12");
-                        ui.checkbox(&mut self.hand_tool, "Hand tool     H");
+                        ui.checkbox(&mut self.settings.show_sidebar, format!("Show sidebar     {}", hint(ShortcutAction::ToggleSidebar)));
+                        ui.checkbox(&mut self.hand_tool, format!("Hand tool     {}", hint(ShortcutAction::ToggleHandTool)));
                         ui.checkbox(&mut self.settings.mirror_pages, "Mirror pages");
                         ui.separator();
                         if ui.button("Rotate left").clicked() { ui.close_menu(); self.settings.rotation_quarters = (self.settings.rotation_quarters + 3) % 4; self.invalidate_render_cache(); }
                         if ui.button("Rotate right").clicked() { ui.close_menu(); self.settings.rotation_quarters = (self.settings.rotation_quarters + 1) % 4; self.invalidate_render_cache(); }
-                        if ui.button("Presentation     F5").clicked() { ui.close_menu(); self.toggle_presentation(ctx); }
-                        if ui.button("Fullscreen     F11").clicked() { ui.close_menu(); self.toggle_fullscreen(); }
+                        if ui.button(format!("Presentation     {}", hint(ShortcutAction::Presentation))).clicked() { ui.close_menu(); self.toggle_presentation(ctx); }
+                        if ui.button(format!("Fullscreen     {}", hint(ShortcutAction::Fullscreen))).clicked() { ui.close_menu(); self.toggle_fullscreen(); }
                     });
                     ui.menu_button("Go To", |ui| {
-                        if ui.button("First page     Home").clicked() { ui.close_menu(); self.go_to_page(0); }
-                        if ui.button("Previous page     Page Up").clicked() { ui.close_menu(); self.previous_page(); }
-                        if ui.button("Next page     Page Down").clicked() { ui.close_menu(); self.next_page(); }
-                        if ui.button("Last page     End").clicked() { ui.close_menu(); if self.page_count > 0 { self.go_to_page(self.page_count - 1); } }
-                        if ui.button("Go to page…     Ctrl+G").clicked() {
+                        if ui.button(format!("First page     {}", hint(ShortcutAction::FirstPage))).clicked() { ui.close_menu(); self.go_to_page(0); }
+                        if ui.button(format!("Previous page     {}", hint(ShortcutAction::PreviousPage))).clicked() { ui.close_menu(); self.previous_page(); }
+                        if ui.button(format!("Next page     {}", hint(ShortcutAction::NextPage))).clicked() { ui.close_menu(); self.next_page(); }
+                        if ui.button(format!("Last page     {}", hint(ShortcutAction::LastPage))).clicked() { ui.close_menu(); if self.page_count > 0 { self.go_to_page(self.page_count - 1); } }
+                        if ui.button(format!("Go to page…     {}", hint(ShortcutAction::GoToPage))).clicked() {
                             ui.close_menu();
                             self.goto_page_input = if self.page_count > 0 { (self.page_index + 1).to_string() } else { String::new() };
                             self.show_goto_dialog = true;
                         }
                         ui.separator();
-                        if ui.button("Back     Alt+Left").clicked() { ui.close_menu(); self.history_back(); }
-                        if ui.button("Forward     Alt+Right").clicked() { ui.close_menu(); self.history_forward(); }
+                        if ui.button(format!("Back     {}", hint(ShortcutAction::HistoryBack))).clicked() { ui.close_menu(); self.history_back(); }
+                        if ui.button(format!("Forward     {}", hint(ShortcutAction::HistoryForward))).clicked() { ui.close_menu(); self.history_forward(); }
                     });
                     ui.menu_button("Favorites", |ui| {
-                        if ui.button("Add current page     Ctrl+B").clicked() { ui.close_menu(); self.toggle_favorite(); }
+                        if ui.button(format!("Add current page     {}", hint(ShortcutAction::ToggleFavorite))).clicked() { ui.close_menu(); self.toggle_favorite(); }
                         ui.separator();
                         for favorite in self.settings.favorites.clone() {
                             if ui.button(&favorite.label).clicked() {
@@ -2467,10 +2548,13 @@ impl DdPdfApp {
                             }
                         }
                     });
-                    if ui.button("Find  Ctrl+F").clicked() { self.show_search = !self.show_search; }
-                    if ui.button("Commands  Ctrl+K").clicked() { self.show_command_palette = true; }
+                    if ui.button(format!("Find  {}", hint(ShortcutAction::Find))).clicked() { self.show_search = !self.show_search; }
+                    if ui.button(format!("Commands  {}", hint(ShortcutAction::CommandPalette))).clicked() { self.show_command_palette = true; }
+                    if ui.button("Settings").clicked() { self.show_settings_window = true; }
                     ui.separator();
-                    if self.page_count > 0 { ui.label(format!("· {}", self.document_name)); }
+                    if self.page_count > 0 {
+                        ui.label(self.filename_text(format!("· {}", self.document_name), 14.0));
+                    }
                 });
 
                 ui.separator();
@@ -2489,10 +2573,10 @@ impl DdPdfApp {
                     ui.label(if self.settings.fit_width { "Fit Width".to_owned() } else if self.settings.fit_height { "Fit Height".to_owned() } else if self.settings.fit_page { "Fit Page".to_owned() } else { format!("{:.0}%", self.settings.zoom * 100.0) });
                     if ui.button("+").clicked() { self.settings.zoom = (self.settings.zoom * 1.15).clamp(0.25, 5.0); self.settings.fit_width = false; self.settings.fit_page = false; self.settings.fit_height = false; }
                     ui.menu_button("Zoom", |ui| {
-                        if ui.button("Fit Page     Ctrl+0").clicked() { ui.close_menu(); self.settings.fit_page = true; self.settings.fit_width = false; self.settings.fit_height = false; }
-                        if ui.button("Fit Width     Ctrl+2").clicked() { ui.close_menu(); self.settings.fit_page = false; self.settings.fit_width = true; self.settings.fit_height = false; }
-                        if ui.button("Fit Content     Ctrl+3").clicked() { ui.close_menu(); self.settings.fit_page = true; self.settings.fit_width = false; self.settings.fit_height = false; }
-                        if ui.button("Fit Height     Ctrl+4").clicked() { ui.close_menu(); self.settings.fit_page = false; self.settings.fit_width = false; self.settings.fit_height = true; }
+                        if ui.button(format!("Fit Page     {}", hint(ShortcutAction::FitPage))).clicked() { ui.close_menu(); self.settings.fit_page = true; self.settings.fit_width = false; self.settings.fit_height = false; }
+                        if ui.button(format!("Fit Width     {}", hint(ShortcutAction::FitWidth))).clicked() { ui.close_menu(); self.settings.fit_page = false; self.settings.fit_width = true; self.settings.fit_height = false; }
+                        if ui.button(format!("Fit Content     {}", hint(ShortcutAction::FitContent))).clicked() { ui.close_menu(); self.settings.fit_page = true; self.settings.fit_width = false; self.settings.fit_height = false; }
+                        if ui.button(format!("Fit Height     {}", hint(ShortcutAction::FitHeight))).clicked() { ui.close_menu(); self.settings.fit_page = false; self.settings.fit_width = false; self.settings.fit_height = true; }
                         ui.separator();
                         for (label, zoom) in [("50%", 0.5), ("75%", 0.75), ("100%", 1.0), ("125%", 1.25), ("150%", 1.5), ("200%", 2.0), ("300%", 3.0), ("400%", 4.0)] {
                             if ui.button(label).clicked() { ui.close_menu(); self.settings.zoom = zoom; self.settings.fit_width = false; self.settings.fit_page = false; self.settings.fit_height = false; }
@@ -2522,13 +2606,239 @@ impl DdPdfApp {
                             let tab = self.tabs[index].clone();
                             let active = self.active_tab == Some(index);
                             ui.horizontal(|ui| {
-                                if ui.selectable_label(active, &tab.name).clicked() { self.activate_tab(index); }
+                                if ui.selectable_label(active, self.filename_text(tab.name.clone(), 14.0)).clicked() {
+                                    self.activate_tab(index);
+                                }
                                 if ui.small_button("×").on_hover_text("Close tab").clicked() { self.close_tab(index); }
                             });
                         }
                     });
                 }
             });
+    }
+
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        if !self.show_settings_window {
+            return;
+        }
+
+        let mut open = self.show_settings_window;
+        let mut changed = false;
+        let mut pending_icon: Option<egui::IconData> = None;
+        let mut restore_default_icon = false;
+
+        egui::Window::new("DDpdf Settings")
+            .id(egui::Id::new("ddpdf_settings_window"))
+            .open(&mut open)
+            .default_size([760.0, 610.0])
+            .min_width(620.0)
+            .min_height(460.0)
+            .resizable(true)
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (section, label) in [
+                        (SettingsSection::General, "General"),
+                        (SettingsSection::Appearance, "Appearance"),
+                        (SettingsSection::Reading, "Reading"),
+                        (SettingsSection::Shortcuts, "Shortcuts"),
+                        (SettingsSection::Performance, "Performance"),
+                    ] {
+                        ui.selectable_value(&mut self.settings_section, section, label);
+                    }
+                });
+                ui.separator();
+
+                egui::ScrollArea::vertical().show(ui, |ui| match self.settings_section {
+                    SettingsSection::General => {
+                        ui.heading("General");
+                        ui.label("Application behaviour and accessibility.");
+                        ui.add_space(8.0);
+                        changed |= ui.checkbox(
+                            &mut self.settings.restore_last_session,
+                            "Restore the previous session at startup",
+                        ).changed();
+                        changed |= ui.checkbox(
+                            &mut self.settings.use_system_filename_font,
+                            "Use the system UI font for document names",
+                        ).changed();
+                        ui.label("This affects DDpdf's file labels only; PDF page text remains rendered by PDFium.");
+                        if self.settings.use_system_filename_font && !self.system_filename_font_available {
+                            ui.colored_label(
+                                Color32::YELLOW,
+                                "A system font could not be loaded. The built-in font will be used instead.",
+                            );
+                        }
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            ui.label("Interface scale");
+                            changed |= ui.add(
+                                egui::Slider::new(&mut self.settings.ui_scale, 0.80..=1.50)
+                                    .step_by(0.05)
+                                    .suffix("×"),
+                            ).changed();
+                        });
+                        ui.label("The scale is applied immediately and saved for the next launch.");
+                    }
+                    SettingsSection::Appearance => {
+                        ui.heading("Appearance");
+                        ui.label("Choose a light or dark interface theme.");
+                        egui::ComboBox::from_id_salt("ddpdf_interface_theme")
+                            .selected_text(self.settings.interface_theme.label())
+                            .show_ui(ui, |ui| {
+                                for theme in UiTheme::ALL {
+                                    changed |= ui.selectable_value(
+                                        &mut self.settings.interface_theme,
+                                        theme,
+                                        theme.label(),
+                                    ).changed();
+                                }
+                            });
+                        ui.separator();
+                        ui.heading("Application icon");
+                        ui.label("Choose a transparent PNG image for the application window and taskbar.");
+                        if let Some(path) = self.settings.app_icon_path.as_deref() {
+                            ui.label(format!("Custom icon: {path}"));
+                        } else {
+                            ui.label("Current icon: built-in DDpdf icon");
+                        }
+                        ui.horizontal(|ui| {
+                            if ui.button("Choose PNG…").clicked() {
+                                if let Some(path) = rfd::FileDialog::new()
+                                    .add_filter("PNG image", &["png"])
+                                    .pick_file()
+                                {
+                                    match load_icon_data_from_path(&path.to_string_lossy()) {
+                                        Some(icon) => match store_custom_icon(&path) {
+                                            Ok(stored_path) => {
+                                                self.settings.app_icon_path = Some(stored_path.to_string_lossy().into_owned());
+                                                pending_icon = Some(icon);
+                                                changed = true;
+                                            }
+                                            Err(error) => self.status = error,
+                                        },
+                                        None => {
+                                            self.status = "Could not load that PNG as an application icon. Use a valid PNG no larger than 1024 × 1024.".to_owned();
+                                        }
+                                    }
+                                }
+                            }
+                            if ui.button("Use built-in icon").clicked() {
+                                self.settings.app_icon_path = None;
+                                restore_default_icon = true;
+                                changed = true;
+                            }
+                        });
+                        ui.label("The window icon changes immediately. The EXE file icon and installer icon are embedded at build time and require a new release build.");
+                    }
+                    SettingsSection::Reading => {
+                        ui.heading("Reading defaults");
+                        ui.label("These preferences apply immediately to the current reader and are saved for the next launch.");
+                        changed |= ui.checkbox(&mut self.settings.continuous, "Continuous scrolling").changed();
+                        changed |= ui.checkbox(&mut self.settings.manga_mode, "Right-to-left page order").changed();
+                        changed |= ui.checkbox(&mut self.settings.facing_step_one, "Facing / Book view advances one page at a time").changed();
+                        changed |= ui.checkbox(&mut self.settings.auto_rotate_wide_pages, "Automatically rotate landscape pages").changed();
+                        changed |= ui.checkbox(&mut self.settings.mirror_pages, "Mirror pages").changed();
+                        ui.horizontal(|ui| {
+                            ui.label("Page layout");
+                            egui::ComboBox::from_id_salt("ddpdf_default_layout")
+                                .selected_text(self.settings.layout.label())
+                                .show_ui(ui, |ui| {
+                                    for layout in PageLayout::ALL {
+                                        changed |= ui.selectable_value(
+                                            &mut self.settings.layout,
+                                            layout,
+                                            layout.label(),
+                                        ).changed();
+                                    }
+                                });
+                        });
+                        if changed {
+                            self.page_index = self.normalize_page_start(self.page_index);
+                            self.pending_scroll_to_page = Some(self.page_index);
+                            self.invalidate_render_cache();
+                        }
+                    }
+                    SettingsSection::Shortcuts => {
+                        ui.heading("Keyboard shortcuts");
+                        ui.label("Change the key and modifiers for an action. Changes are saved automatically.");
+                        ui.horizontal(|ui| {
+                            if ui.button("Restore defaults").clicked() {
+                                self.settings.shortcuts = ShortcutBinding::defaults();
+                                changed = true;
+                            }
+                            ui.label("Ctrl is Cmd on macOS. Space and Esc remain reserved; Ctrl+L and Ctrl+F4 stay as compatibility shortcuts.");
+                        });
+                        ui.separator();
+                        egui::Grid::new("ddpdf_shortcut_grid")
+                            .striped(true)
+                            .num_columns(5)
+                            .show(ui, |ui| {
+                                ui.strong("Action");
+                                ui.strong("Key");
+                                ui.strong("Ctrl");
+                                ui.strong("Shift");
+                                ui.strong("Alt");
+                                ui.end_row();
+                                for action in ShortcutAction::ALL {
+                                    if let Some(binding) = self.settings.shortcuts.iter_mut()
+                                        .find(|binding| binding.action == action)
+                                    {
+                                        ui.label(action.label());
+                                        egui::ComboBox::from_id_salt(("shortcut_key", action as u8))
+                                            .selected_text(binding.key.label())
+                                            .width(104.0)
+                                            .show_ui(ui, |ui| {
+                                                for key in ShortcutKey::ALL {
+                                                    changed |= ui.selectable_value(&mut binding.key, key, key.label()).changed();
+                                                }
+                                            });
+                                        changed |= ui.checkbox(&mut binding.ctrl, "").changed();
+                                        changed |= ui.checkbox(&mut binding.shift, "").changed();
+                                        changed |= ui.checkbox(&mut binding.alt, "").changed();
+                                        ui.end_row();
+                                    }
+                                }
+                            });
+                        if let Some(conflict) = find_shortcut_conflict(&self.settings.shortcuts) {
+                            ui.colored_label(
+                                Color32::YELLOW,
+                                format!("Shortcut conflict: {} and {} use the same key.", conflict.0.label(), conflict.1.label()),
+                            );
+                        }
+                    }
+                    SettingsSection::Performance => {
+                        ui.heading("Performance");
+                        ui.label("DDpdf keeps PDFium work on a dedicated worker and bounds the page texture caches.");
+                        ui.separator();
+                        ui.label(format!("Page texture cache: up to {TEXTURE_CACHE_LIMIT} entries"));
+                        ui.label(format!("Estimated texture memory budget: {} MiB", TEXTURE_CACHE_BUDGET_BYTES / (1024 * 1024)));
+                        ui.label(format!("High-resolution tile cache: up to {TILE_TEXTURE_CACHE_LIMIT} tiles"));
+                        ui.label(format!("Tile size: {TILE_SIZE} × {TILE_SIZE} pixels"));
+                        ui.label("These limits are intentionally fixed to keep memory use predictable; advanced tuning can be added after profiling real documents.");
+                    }
+                });
+            });
+
+        self.show_settings_window = open;
+
+        if let Some(icon) = pending_icon {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(Arc::new(icon))));
+        } else if restore_default_icon {
+            if let Some(icon) = load_embedded_default_icon() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(Arc::new(icon))));
+            }
+        }
+
+        if changed {
+            ctx.set_zoom_factor(self.settings.ui_scale.clamp(0.80, 1.50));
+            ctx.set_visuals(match self.settings.interface_theme {
+                UiTheme::Dark => egui::Visuals::dark(),
+                UiTheme::Light => egui::Visuals::light(),
+            });
+            if let Err(error) = self.settings.save() {
+                self.status = error;
+            }
+        }
     }
 
     fn command_palette(&mut self, ctx: &egui::Context) {
@@ -2647,7 +2957,7 @@ impl DdPdfApp {
                                     let label = format!("{}  {}", if active_tab == Some(index) { "●" } else { "○" }, tab.name);
                                     let item = Selection::Tab(index);
                                     first_match.get_or_insert_with(|| item.clone());
-                                    if ui.selectable_label(active_tab == Some(index), label).clicked() {
+                                    if ui.selectable_label(active_tab == Some(index), self.filename_text(label, 14.0)).clicked() {
                                         chosen = Some(item);
                                     }
                                 }
@@ -2659,7 +2969,7 @@ impl DdPdfApp {
                         '#' => {
                             for recent in &recents {
                                 let path = PathBuf::from(recent);
-                                let label = path.file_name().and_then(|name| name.to_str()).unwrap_or(recent).to_owned();
+                                let label = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| recent.clone());
                                 let full = recent.to_lowercase();
                                 if filter_text.is_empty()
                                     || label.to_lowercase().contains(&filter_text)
@@ -2667,7 +2977,7 @@ impl DdPdfApp {
                                 {
                                     let item = Selection::Open(path);
                                     first_match.get_or_insert_with(|| item.clone());
-                                    if ui.button(label).on_hover_text(recent).clicked() {
+                                    if ui.button(self.filename_text(label, 14.0)).on_hover_text(recent).clicked() {
                                         chosen = Some(item);
                                     }
                                 }
@@ -2764,7 +3074,8 @@ impl DdPdfApp {
                                 if filter.is_empty() || tab.name.to_lowercase().contains(filter) {
                                     let item = Selection::Tab(index);
                                     first_match.get_or_insert_with(|| item.clone());
-                                    if ui.button(format!("{}  {}", if active_tab == Some(index) { "●" } else { "○" }, tab.name)).clicked() {
+                                    let label = format!("{}  {}", if active_tab == Some(index) { "●" } else { "○" }, tab.name);
+                                    if ui.button(self.filename_text(label, 14.0)).clicked() {
                                         chosen = Some(item);
                                     }
                                 }
@@ -2773,11 +3084,11 @@ impl DdPdfApp {
                             ui.strong("File history and favorites");
                             for recent in &recents {
                                 let path = PathBuf::from(recent);
-                                let label = path.file_name().and_then(|name| name.to_str()).unwrap_or(recent).to_owned();
+                                let label = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| recent.clone());
                                 if filter.is_empty() || label.to_lowercase().contains(filter) || recent.to_lowercase().contains(filter) {
                                     let item = Selection::Open(path);
                                     first_match.get_or_insert_with(|| item.clone());
-                                    if ui.button(label).on_hover_text(recent).clicked() { chosen = Some(item); }
+                                    if ui.button(self.filename_text(label, 14.0)).on_hover_text(recent).clicked() { chosen = Some(item); }
                                 }
                             }
                             for favorite in &favorites {
@@ -3352,7 +3663,7 @@ impl DdPdfApp {
         }
         egui::TopBottomPanel::bottom("status_bar").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.label(&self.document_name);
+                ui.label(self.filename_text(self.document_name.clone(), 14.0));
                 ui.separator();
                 if self.page_count > 0 {
                     ui.label(format!(
@@ -3469,6 +3780,7 @@ impl DdPdfApp {
         }
         let path = self.document_path.clone();
         let name = self.document_name.clone();
+        let filename_rich_text = self.filename_text(name.clone(), 14.0);
         let page_count = self.page_count;
         let page_index = self.page_index;
         let page_size = self.page_sizes.get(page_index).copied();
@@ -3484,7 +3796,10 @@ impl DdPdfApp {
             .open(&mut self.show_properties)
             .resizable(false)
             .show(ctx, |ui| {
-                ui.label(format!("Name: {name}"));
+                ui.horizontal(|ui| {
+                    ui.label("Name:");
+                    ui.label(filename_rich_text.clone());
+                });
                 ui.label(format!("Pages: {page_count}"));
                 ui.label(format!("Current page: {}", page_index + 1));
                 if let Some([width, height]) = page_size {
@@ -4208,9 +4523,8 @@ impl DdPdfApp {
                         row_content_width,
                     ))
                 } else if pending_pan != Vec2::ZERO || suppress_scroll {
-                    // Keep the current continuous-document position while scrolling is
-                    // suppressed during pinch zoom or a hand-pan update. This must use
-                    // the continuous ScrollArea offset, not the single/spread offset.
+                    // Preserve the continuous reader's own offset while pinch zoom
+                    // or hand-pan temporarily suppresses ScrollArea input.
                     Some(self.last_continuous_scroll_offset)
                 } else {
                     None
@@ -4590,6 +4904,217 @@ fn scroll_offset_after_hand_drag(current_offset: Vec2, pointer_delta: Vec2) -> V
     )
 }
 
+fn shortcut_hint(bindings: &[ShortcutBinding], action: ShortcutAction) -> String {
+    let Some(binding) = bindings.iter().find(|binding| binding.action == action) else {
+        return "Unassigned".to_owned();
+    };
+
+    let mut parts = Vec::with_capacity(4);
+    if binding.ctrl {
+        parts.push("Ctrl");
+    }
+    if binding.shift {
+        parts.push("Shift");
+    }
+    if binding.alt {
+        parts.push("Alt");
+    }
+    parts.push(binding.key.label());
+    parts.join("+")
+}
+
+fn shortcut_pressed(
+    input: &egui::InputState,
+    bindings: &[ShortcutBinding],
+    action: ShortcutAction,
+) -> bool {
+    let Some(binding) = bindings.iter().find(|binding| binding.action == action) else {
+        return false;
+    };
+    input.key_pressed(shortcut_key_to_egui(binding.key))
+        && input.modifiers.command == binding.ctrl
+        && input.modifiers.shift == binding.shift
+        && input.modifiers.alt == binding.alt
+}
+
+fn shortcut_key_to_egui(key: ShortcutKey) -> egui::Key {
+    use ShortcutKey as K;
+    match key {
+        K::A => egui::Key::A,
+        K::B => egui::Key::B,
+        K::C => egui::Key::C,
+        K::D => egui::Key::D,
+        K::E => egui::Key::E,
+        K::F => egui::Key::F,
+        K::G => egui::Key::G,
+        K::H => egui::Key::H,
+        K::I => egui::Key::I,
+        K::J => egui::Key::J,
+        K::K => egui::Key::K,
+        K::L => egui::Key::L,
+        K::M => egui::Key::M,
+        K::N => egui::Key::N,
+        K::O => egui::Key::O,
+        K::P => egui::Key::P,
+        K::Q => egui::Key::Q,
+        K::R => egui::Key::R,
+        K::S => egui::Key::S,
+        K::T => egui::Key::T,
+        K::U => egui::Key::U,
+        K::V => egui::Key::V,
+        K::W => egui::Key::W,
+        K::X => egui::Key::X,
+        K::Y => egui::Key::Y,
+        K::Z => egui::Key::Z,
+        K::Num0 => egui::Key::Num0,
+        K::Num1 => egui::Key::Num1,
+        K::Num2 => egui::Key::Num2,
+        K::Num3 => egui::Key::Num3,
+        K::Num4 => egui::Key::Num4,
+        K::Num5 => egui::Key::Num5,
+        K::Num6 => egui::Key::Num6,
+        K::Num7 => egui::Key::Num7,
+        K::Num8 => egui::Key::Num8,
+        K::Num9 => egui::Key::Num9,
+        K::F3 => egui::Key::F3,
+        K::F4 => egui::Key::F4,
+        K::F5 => egui::Key::F5,
+        K::F11 => egui::Key::F11,
+        K::F12 => egui::Key::F12,
+        K::PageDown => egui::Key::PageDown,
+        K::PageUp => egui::Key::PageUp,
+        K::ArrowLeft => egui::Key::ArrowLeft,
+        K::ArrowRight => egui::Key::ArrowRight,
+        K::Home => egui::Key::Home,
+        K::End => egui::Key::End,
+        K::Escape => egui::Key::Escape,
+        K::Space => egui::Key::Space,
+        K::Tab => egui::Key::Tab,
+    }
+}
+
+fn find_shortcut_conflict(
+    bindings: &[ShortcutBinding],
+) -> Option<(ShortcutAction, ShortcutAction)> {
+    for (index, left) in bindings.iter().enumerate() {
+        for right in bindings.iter().skip(index + 1) {
+            if left.key == right.key
+                && left.ctrl == right.ctrl
+                && left.shift == right.shift
+                && left.alt == right.alt
+            {
+                return Some((left.action, right.action));
+            }
+        }
+    }
+    None
+}
+
+fn store_custom_icon(source: &std::path::Path) -> Result<PathBuf, String> {
+    let project_dirs = directories::ProjectDirs::from("com", "DarkDragon", "DDpdf")
+        .ok_or_else(|| "Could not determine the application config directory.".to_owned())?;
+    let icon_dir = project_dirs.config_dir().join("appearance");
+    std::fs::create_dir_all(&icon_dir)
+        .map_err(|error| format!("Could not create icon settings directory: {error}"))?;
+    let destination = icon_dir.join("custom-icon.png");
+
+    let source = source
+        .canonicalize()
+        .unwrap_or_else(|_| source.to_path_buf());
+    let destination_existing = destination.canonicalize().ok();
+    if destination_existing.as_deref() != Some(source.as_path()) {
+        std::fs::copy(&source, &destination)
+            .map_err(|error| format!("Could not store the custom application icon: {error}"))?;
+    }
+
+    Ok(destination)
+}
+
+fn load_icon_data_from_path(path: &str) -> Option<egui::IconData> {
+    let decoded = image::open(path).ok()?.into_rgba8();
+    let (width, height) = decoded.dimensions();
+    if width == 0 || height == 0 || width > 1024 || height > 1024 {
+        return None;
+    }
+    Some(egui::IconData {
+        rgba: decoded.into_raw(),
+        width,
+        height,
+    })
+}
+
+fn load_embedded_default_icon() -> Option<egui::IconData> {
+    let decoded = image::load_from_memory(include_bytes!("../assets/ddpdf-icon.png"))
+        .ok()?
+        .into_rgba8();
+    let (width, height) = decoded.dimensions();
+    Some(egui::IconData {
+        rgba: decoded.into_raw(),
+        width,
+        height,
+    })
+}
+
+fn install_system_filename_font(ctx: &egui::Context) -> bool {
+    let mut candidates = Vec::<PathBuf>::new();
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(windir) = std::env::var_os("WINDIR") {
+            let fonts = PathBuf::from(windir).join("Fonts");
+            candidates.push(fonts.join("segoeui.ttf"));
+            candidates.push(fonts.join("arial.ttf"));
+            candidates.push(fonts.join("tahoma.ttf"));
+        }
+        candidates.push(PathBuf::from(r"C:\Windows\Fonts\segoeui.ttf"));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        candidates.push(PathBuf::from(
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+        ));
+        candidates.push(PathBuf::from("/Library/Fonts/Arial.ttf"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        candidates.push(PathBuf::from(
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        ));
+        candidates.push(PathBuf::from(
+            "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+        ));
+        candidates.push(PathBuf::from(
+            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        ));
+    }
+
+    let Some(bytes) = candidates
+        .into_iter()
+        .find_map(|path| std::fs::read(path).ok())
+    else {
+        return false;
+    };
+
+    let mut fonts = egui::FontDefinitions::default();
+    let font_name = "ddpdf_system_filename".to_owned();
+    fonts
+        .font_data
+        .insert(font_name.clone(), egui::FontData::from_owned(bytes));
+    let fallback_fonts = fonts
+        .families
+        .get(&egui::FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    let mut filename_fonts = Vec::with_capacity(fallback_fonts.len() + 1);
+    filename_fonts.push(font_name);
+    filename_fonts.extend(fallback_fonts);
+    fonts.families.insert(
+        egui::FontFamily::Name("ddpdf_system_filename".into()),
+        filename_fonts,
+    );
+    ctx.set_fonts(fonts);
+    true
+}
+
 impl eframe::App for DdPdfApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_worker(ctx);
@@ -4609,6 +5134,7 @@ impl eframe::App for DdPdfApp {
         self.command_palette(ctx);
         self.goto_dialog(ctx);
         self.properties_window(ctx);
+        self.settings_window(ctx);
 
         if self.pending_favorite_page.is_some() && self.page_count > 0 {
             if let Some(page) = self.pending_favorite_page.take() {
