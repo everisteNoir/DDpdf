@@ -1,5 +1,9 @@
 # DDpdf — Project Plan
 
+> **Status snapshot:** 2026-11-28  
+> **Current code baseline discussed in this plan:** `0.3.2`  
+> **Next planned release:** `0.3.3` — preparation and validation pending; do not consider it released until its Git tag and GitHub Release have been created successfully.
+
 ## Product definition
 
 DDpdf (DarkDragon PDF) is a native, lightweight, Rust-first document reader inspired by the common reading workflow and feature set of SumatraPDF. It is not a fork or port of SumatraPDF. It uses an independent implementation and credits SumatraPDF in `ACKNOWLEDGEMENTS.md`.
@@ -10,12 +14,40 @@ Primary goals:
 2. Keep startup, idle memory, scroll latency, and page-render latency low; measure these instead of assuming Rust automatically makes the program smaller or faster.
 3. Build a distinctive, display-only PDF recoloring engine that can eventually recolor text/vector content while preserving embedded images.
 4. Keep the source PDF unchanged unless a future explicit editing feature is invoked.
+5. Make document navigation, keyboard/touchpad interaction, and session recovery dependable for everyday reading.
+6. Maintain a simple Windows distribution path: portable ZIP and installer, both produced and verified by CI.
 
 Out of scope for this reader project: the former infinite canvas, snipping-to-canvas, 2.5D page-flip animation, custom floating/docking workspace, and SumatraPDF's project-specific internal tooling or proprietary services.
+
+## Current project status
+
+- The application is implemented in Rust with `eframe`/`egui`, `pdfium-render`, a dedicated PDFium worker, Rayon-based background work where applicable, and Serde settings persistence.
+- The Windows x64 MSVC Release build has been produced locally.
+- The portable ZIP has been created and manually tested by the maintainer.
+- The Inno Setup installer has been built and installed/tested locally.
+- GitHub Actions CI and tagged Windows release workflows have been configured; a GitHub Release workflow has completed successfully in the current release process.
+- The last explicitly discussed application version is `0.3.2`. The next planned release is `0.3.3`, which must include only changes that have passed the release checklist.
+- The most recent reported local test run passed **35 tests**. Treat this as a snapshot, not a permanent test-count requirement; the suite may grow.
+- The application has a customizable shortcut system, application-icon selection in Settings, and a system-font option for PDF filenames. The final dragon artwork/asset set is maintained separately from the Rust behavior and can be updated without redesigning the reader architecture.
+
+## Release policy
+
+- Keep `Cargo.lock` committed because DDpdf is an application.
+- Use `--locked` for CI and release builds.
+- Do not push a version tag until the corresponding `main` commit passes CI and the portable/installer packages have been verified.
+- A Git tag such as `v0.3.3` triggers the Windows release workflow. A tag is not itself a completed GitHub Release; verify the workflow run and release assets.
+- Each Windows release should include:
+  - `DDpdf-<version>-windows-x64-portable.zip`
+  - `DDpdf-Setup-<version>-x64.exe`
+  - `SHA256SUMS.txt`
+- Pin the PDFium binary to the API/build expected by the `pdfium-render` feature in `Cargo.toml` (currently `pdfium_7543`). Do not silently download an arbitrary latest PDFium build.
+- Include `THIRD_PARTY_LICENSES.html` and the applicable notices in distributable packages.
+- Never commit `target/`, `dist/`, local PDFium binaries, or other generated release artifacts to the source repository.
 
 ## M1 — Essential PDF Reader (in progress)
 
 ### Document lifecycle
+
 - [x] Open one or many PDFs using native picker.
 - [x] Open multiple paths from command line.
 - [x] Drag and drop one or many PDF files.
@@ -27,8 +59,12 @@ Out of scope for this reader project: the former infinite canvas, snipping-to-ca
 - [x] Save As copy of the source PDF (no annotations are currently editable).
 - [x] Dispatch Print to the system's PDF print action.
 - [ ] Built-in print dialog/preview, page range, copies, orientation and printer selection.
+- [x] Close a non-active tab without terminating the application (regression fix).
+- [x] Keep the remaining active tab valid after removing a tab from the middle or beginning of the tab list (regression fix; continue testing under rapid tab operations).
+- [ ] Define and test the expected behavior when the final tab is closed (keep an empty reader window, show a start page, or exit only by explicit user action).
 
 ### Navigation and viewing
+
 - [x] Single Page, Facing, and Book layouts.
 - [x] Continuous scrolling with virtualized rows.
 - [x] Facing step-one-page mode.
@@ -44,6 +80,7 @@ Out of scope for this reader project: the former infinite canvas, snipping-to-ca
 - [ ] Presentation controls/dual-screen behavior parity.
 
 ### Mouse, touchpad and keyboard
+
 - [x] Wheel and touchpad scrolling through egui ScrollArea.
 - [x] Faster wheel multiplier and Alt+scroll acceleration.
 - [x] Shift+wheel horizontal pan where supported by the egui backend.
@@ -52,10 +89,19 @@ Out of scope for this reader project: the former infinite canvas, snipping-to-ca
 - [x] Right-button drag page pan.
 - [x] Standard shortcuts for opening, closing, print dispatch, Save As, search, page navigation, tabs, layout, zoom, fullscreen and presentation.
 - [x] Command Palette for common commands.
-- [ ] Fully configurable shortcut editor.
+- [x] Configurable shortcut editor with modifier keys and conflict detection.
 - [ ] Keyboard caret browsing and link-hint mode.
 
+### Tabs and document strip
+
+- [x] Keep document tabs on one horizontal row instead of wrapping onto multiple rows.
+- [x] Horizontally scroll the tab strip when open documents exceed the available width.
+- [x] Constrain tab width and truncate long filenames visually so several documents remain accessible.
+- [x] Preserve the full filename/path for document identity; truncation is display-only.
+- [ ] Add automated UI/regression coverage for many tabs, long filenames, horizontal scrolling, and closing the active/non-active tab.
+
 ### Discovery and interaction
+
 - [x] Virtualized page thumbnails.
 - [x] PDF outline/bookmark sidebar with nested hierarchy depth preserved.
 - [x] Persistent page favorites.
@@ -74,6 +120,7 @@ Out of scope for this reader project: the former infinite canvas, snipping-to-ca
 - [ ] Citation hover preview.
 
 ### Forms, annotations, signatures and accessibility
+
 - [ ] Interactive form filling (text, checkbox, radio, list and combo widgets).
 - [ ] Annotation creation/editing (highlight, underline, strikeout, free text, ink, note).
 - [ ] Annotation save/save-as workflow and undo/redo.
@@ -82,9 +129,38 @@ Out of scope for this reader project: the former infinite canvas, snipping-to-ca
 - [ ] Tagged PDF accessibility and structured reading support.
 - [ ] Read aloud (TTS).
 
+### Settings and application experience
+
+- [x] Persist application settings with backward-compatible Serde defaults/migrations.
+- [x] Customize keyboard shortcuts and preserve custom mappings across restarts.
+- [x] Select a custom application/window icon from an image file and persist the selected asset for subsequent launches.
+- [x] Use the system UI font for PDF filenames to reduce missing-glyph/font issues in document tabs and title areas; PDF page content remains rendered by PDFium.
+- [x] Remove redundant static `DDpdf` branding from the file/tab strip where it does not provide useful information.
+- [ ] Add an explicit icon gallery for bundled logo variants (light/dark/monochrome/seasonal) after the final asset set is committed; retain custom image selection as an option.
+- [ ] Add an Appearance section for theme and UI scale only if these controls are not already present in the current Settings implementation; avoid duplicate controls.
+- [ ] Add settings import/export and a clear/reset-to-defaults flow.
+- [ ] Document which settings require restart (for example, the embedded Windows executable icon cannot be changed at runtime).
+
 M1 is not complete until the common reader functions are implemented or explicitly documented as unsupported with a technical reason. `M1_FEATURE_MATRIX.md` is the status source of truth.
 
+## M1.3 — Tab restoration and responsive loading
+
+- [x] Persist each tab's current reading position, not just the page number; maintain backward compatibility for existing settings.
+- [x] Reuse a small path-keyed page texture cache across tabs while keeping only one PDFium document open.
+- [x] Prioritize visible page renders over prefetch and ancillary metadata work.
+- [x] Resolve actual page dimensions lazily during page rendering instead of scanning thousands of pages before the reader becomes responsive.
+- [ ] Verify the source on Windows with large mixed-size PDFs, multi-tab switching, session restart and rapid navigation.
+
+## M1.4 — Fast tab reactivation & progressive loading
+
+- [x] Preserve each in-memory tab's page count, measured geometry, page index and scroll anchor.
+- [x] Repaint cached path-keyed textures immediately while the single PDFium worker reopens the selected document; do not enqueue uncached renders until the correct document generation reports opened.
+- [ ] Split outline, metadata, attachment and signature inspection into independent bounded background jobs and request them only when the corresponding UI is opened. Visible document rendering always has priority.
+- [x] Keep display raster oversampling modest (currently targeted at approximately 1.15×) and cap target width (currently targeted at 2,400 px) to reduce render/transfer cost without disabling reader capabilities; benchmark and tune on real documents.
+- [x] Retain one active PDFium document, bounded cross-tab texture LRU, Glow rendering and the existing release optimization profile. No additional runtime dependency is required for this design.
+
 ## M2 — PDF Color Engine (highest product differentiator)
+
 - [x] Original, Smart Dark, Warm Paper, Full Invert and Custom bitmap modes.
 - [x] Preserve saturated-color pixels toggle.
 - [x] Persistent custom foreground/background RGB values.
@@ -99,15 +175,88 @@ M1 is not complete until the common reader functions are implemented or explicit
 
 Evaluate and add common formats supported by SumatraPDF only after PDF is reliable: EPUB, MOBI, CHM, XPS, DjVu, CBZ/CBR, FB2 and image folders. Evaluate engine fit and licenses separately. Do not bundle a second large engine without a measured reason.
 
+- [ ] Write a format/engine feasibility matrix, including dependency size, license, maintenance status and memory cost.
+- [ ] Prototype one additional format only after the PDF feature baseline and performance budget are stable.
+
 ## M4 — Performance, quality and packaging
+
+### Completed release engineering
+
+- [x] Windows x64 MSVC Release build.
+- [x] Windows portable package (ZIP), including the application executable, compatible PDFium runtime and required notices; manually tested by the maintainer.
+- [x] Windows installer using Inno Setup; locally installed and tested by the maintainer.
+- [x] CI workflow for formatting, Clippy, tests and Windows release build.
+- [x] Tag-triggered Windows release workflow that packages Portable ZIP and installer and publishes GitHub Release assets.
+- [x] Generate SHA256 checksums for distributable artifacts.
+- [x] Verify third-party licenses and runtime notices for distributable builds through `cargo-about` and the bundled notices.
+- [x] Keep generated `target/` and `dist/` directories out of Git using `.gitignore`.
+
+### Performance and quality work remaining
+
 - [ ] Establish reproducible comparison baseline against a named SumatraPDF release on the same documents and machine.
 - [ ] Measure cold start, open-to-first-page, p50/p95 page render, scroll frame pacing, memory and idle process footprint.
-- [ ] Bounded decoded-page cache and visible-page prefetch.
+- [ ] Publish benchmark methodology and representative test documents (without distributing copyrighted PDFs).
+- [ ] Bounded decoded-page cache with a documented memory budget and visible-page prefetch.
 - [ ] Cancellation/coalescing of stale render requests during fast scrolling and tab switching.
-- [ ] Automated tests for color transforms, settings migration, page layouts, search and worker generations.
-- [ ] Windows portable package and installable build.
-- [ ] CI formatting, check, tests and release build.
-- [ ] Verify third-party licenses and runtime notices for every distributable build.
+- [ ] Automated tests for color transforms, settings migration, page layouts, search and worker generations; expand coverage for tab lifecycle regressions.
+- [ ] Test portable and installer packages on a clean Windows 10/11 x64 VM without Rust or Visual Studio installed.
+- [ ] Verify runtime dependencies (including PDFium and any required Microsoft runtime) on a clean machine.
+- [ ] Verify upgrade and uninstall behavior, including preservation of user settings and recent-document data.
+
+## M5 — Stabilization & Quality Assurance (next development phase)
+
+The immediate development phase after the current release-preparation work. Stabilization takes priority over adding large new subsystems.
+
+### Document and tab reliability
+
+- [ ] Regression-test opening 10–20 documents, switching rapidly, closing first/middle/last tabs and closing the active document during background rendering.
+- [ ] Verify the horizontal tab strip with long filenames, narrow windows, high-DPI scaling and many open documents.
+- [ ] Verify that closing a tab never invalidates an in-progress UI iteration or leaves a stale active-tab index.
+- [ ] Verify the final-tab behavior is intentional and consistent.
+
+### PDF and worker reliability
+
+- [ ] Test large PDFs (hundreds/thousands of pages), mixed page sizes, rotated pages, scanned pages and image-heavy documents.
+- [ ] Test corrupt, truncated, encrypted/password-protected and permission-denied PDFs; show recoverable errors rather than panic or silent termination.
+- [ ] Test rapid tab switching while PDFium is opening documents and rendering visible pages.
+- [ ] Test cancellation, stale document generations and worker shutdown while requests are queued.
+- [ ] Verify no PDFium handle crosses the worker-thread boundary.
+
+### Settings and session reliability
+
+- [ ] Test migration from every supported legacy settings shape.
+- [ ] Test custom shortcuts, shortcut conflicts, icon selection and system-font filename rendering across restart.
+- [ ] Test session restore after normal exit, forced process termination and missing/moved source files.
+
+### Release acceptance
+
+- [ ] Run format, Clippy, all tests and Release build on Windows x64.
+- [ ] Install and run the portable package from a path outside the repository.
+- [ ] Install, upgrade and uninstall the setup package on a clean Windows VM.
+- [ ] Verify application icon in Explorer, taskbar, Start Menu and installer; account for Windows icon cache when testing.
+- [ ] Verify `THIRD_PARTY_LICENSES.html`, notices and SHA256 values in the final release.
+
+## M6 — Advanced Reading Experience (planned)
+
+Implement only after the M5 stability baseline is satisfied. Reuse PDFium capabilities and existing UI patterns; avoid adding large dependencies without measured need.
+
+- [ ] Improve document outline navigation, including keyboard navigation and a clear empty-state for PDFs without outlines.
+- [ ] Add bookmark management beyond page favorites if a distinct user need is established (named bookmarks, edit/delete, navigation list).
+- [ ] Improve search results navigation, result context/snippets and clear visual indication of the active match.
+- [ ] Add presentation-mode controls and reliable dual-screen behavior.
+- [ ] Add a page labels and page information panel where metadata is available.
+- [ ] Add annotation creation/editing only with a defined PDFium support and persistence design; include undo/redo and Save As behavior.
+- [ ] Evaluate form filling and interactive widget support.
+- [ ] Evaluate read-aloud/TTS with platform-native APIs before adding a bundled speech engine.
+
+## M7 — Windows integration (planned)
+
+- [ ] Optional “Open with DDpdf” file association registration and safe uninstall reversal.
+- [ ] Verify drag-and-drop from Windows Explorer, including multiple files and paths with Unicode characters.
+- [ ] Recent Documents integration and a clear-history control.
+- [ ] Windows taskbar Jump List support if it can be implemented without a heavy dependency.
+- [ ] Check for updates using a transparent, user-controlled mechanism; do not silently download or install updates.
+- [ ] Ensure file associations, shell registrations and shortcuts are opt-in or clearly disclosed.
 
 ## Architecture principles
 
@@ -116,24 +265,32 @@ Evaluate and add common formats supported by SumatraPDF only after PDF is reliab
 - UI receives owned data such as RGBA buffers, outline entries, metadata, text and link rectangles.
 - Cache keys include document generation, page, target width, rotation/mirror and color options.
 - Use visible-page virtualization and bounded caches; do not render every page eagerly.
+- Keep tab mutation safe: do not remove/reorder tab vector elements while iterating over that same collection for UI rendering; collect actions and apply them after the iteration.
+- Prefer system UI fonts for filenames and application chrome; PDF page text remains rendered by PDFium according to the PDF's own font resources/fallback behavior.
+- Keep runtime dependencies and bundled assets minimal. Do not embed large font families or additional rendering engines without a measured reason.
 - Do not claim performance leadership without benchmark results.
 
-## SumatraPDF attribution
+## SumatraPDF and Okular references
 
-SumatraPDF is the reference for familiar reader workflows and publicly documented user-facing behavior. DDpdf is independently implemented and does not embed or redistribute SumatraPDF's source, artwork, or binaries. See `ACKNOWLEDGEMENTS.md` and `THIRD_PARTY_NOTICES.md`.
+SumatraPDF is the reference for familiar reader workflows and publicly documented user-facing behavior. Okular is an additional reference for configurable reading, navigation, annotation and accessibility workflows. DDpdf remains independently implemented and does not embed or redistribute either project's source, artwork or binaries. See `ACKNOWLEDGEMENTS.md` and `THIRD_PARTY_NOTICES.md`.
 
+## Release checklist
 
-## M1.3 — Tab restoration and responsive loading
+Before creating a release tag:
 
-- [x] Persist each tab's current reading position, not just the page number; maintain backward compatibility for existing settings.
-- [x] Reuse a small path-keyed page texture cache across tabs while keeping only one PDFium document open.
-- [x] Prioritize visible page renders over prefetch and ancillary metadata work.
-- [x] Resolve actual page dimensions lazily during page rendering instead of scanning thousands of pages before the reader becomes responsive.
-- [ ] Verify the new source on Windows with large mixed-size PDFs, multi-tab switching, session restart and rapid navigation.
+1. Confirm the intended version in `Cargo.toml` and ensure `Cargo.lock` is updated.
+2. Run `cargo fmt --all -- --check`.
+3. Run `cargo clippy --locked --all-targets -- -D warnings`.
+4. Run `cargo test --locked --all-targets`.
+5. Run `cargo build --release --locked --target x86_64-pc-windows-msvc`.
+6. Generate `THIRD_PARTY_LICENSES.html` and verify notices.
+7. Run the portable and installer packaging scripts.
+8. Test both packages on a clean Windows machine/VM.
+9. Commit and push all release source changes to `main`; wait for CI to pass.
+10. Create and push the version tag (for example, `v0.3.3`).
+11. Verify the tagged Release workflow succeeds and that the GitHub Release contains Portable ZIP, Installer and `SHA256SUMS.txt`.
+12. Install the published installer and verify the published Portable ZIP, not only local build outputs.
 
-## M1.4 — Fast tab reactivation & progressive loading
+## Attribution and licensing
 
-- Preserve each in-memory tab's page count, measured geometry, page index and scroll anchor. Repaint cached path-keyed textures immediately while the single PDFium worker reopens the selected document; do not enqueue uncached renders until the correct document generation reports opened.
-- Split outline, metadata, attachment and signature inspection into independent bounded background jobs and request them only when the corresponding UI is opened. Visible document rendering always has priority.
-- Reduce display raster oversampling to 1.15× and cap target width at 2,400 px to reduce render/transfer cost without disabling reader capabilities.
-- Retain one active PDFium document, bounded cross-tab texture LRU, Glow rendering and the existing release optimization profile. No additional runtime dependency.
+SumatraPDF is the reference for familiar reader workflows and publicly documented behavior. DDpdf is independently implemented and does not embed or redistribute SumatraPDF's source, artwork or binaries. Okular is used as a feature/workflow reference only. Preserve project attribution in `ACKNOWLEDGEMENTS.md`, and include third-party license information in `THIRD_PARTY_NOTICES.md` and `THIRD_PARTY_LICENSES.html`.

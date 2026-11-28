@@ -4,8 +4,8 @@ use crate::pdf::{
     PdfRenderRequest, PdfTileSpec, PdfWorker, SearchHit, SignatureInfo,
 };
 use crate::settings::{
-    AppSettings, DocumentPageState, FavoritePage, PageLayout, ShortcutAction, ShortcutBinding,
-    ShortcutKey, SidebarMode, UiTheme,
+    AppIconVariant, AppSettings, DocumentPageState, FavoritePage, PageLayout, ShortcutAction,
+    ShortcutBinding, ShortcutKey, SidebarMode, UiTheme,
 };
 use eframe::egui::{self, Color32, ColorImage, Rect, TextureHandle, TextureOptions, Vec2};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -231,11 +231,14 @@ impl DdPdfApp {
         cc.egui_ctx
             .set_zoom_factor(settings.ui_scale.clamp(0.80, 1.50));
         let system_filename_font_available = install_system_filename_font(&cc.egui_ctx);
-        if let Some(path) = settings.app_icon_path.as_deref() {
-            if let Some(icon) = load_icon_data_from_path(path) {
-                cc.egui_ctx
-                    .send_viewport_cmd(egui::ViewportCommand::Icon(Some(Arc::new(icon))));
-            }
+        let startup_icon = settings
+            .app_icon_path
+            .as_deref()
+            .and_then(load_icon_data_from_path)
+            .or_else(|| load_embedded_icon(settings.app_icon_variant));
+        if let Some(icon) = startup_icon {
+            cc.egui_ctx
+                .send_viewport_cmd(egui::ViewportCommand::Icon(Some(Arc::new(icon))));
         }
         let logo_image = image::load_from_memory(include_bytes!("../assets/dragon-head.png"))
             .expect("embedded DDpdf dragon logo must be a valid PNG")
@@ -2456,6 +2459,10 @@ impl DdPdfApp {
         }
         let shortcuts = self.settings.shortcuts.clone();
         let hint = |action| shortcut_hint(&shortcuts, action);
+        // Defer tab removal until the tab strip has finished iterating. Removing
+        // an element while iterating over the original index range can leave a
+        // stale index and panic when closing an inactive tab.
+        let mut close_tab_index: Option<usize> = None;
         egui::TopBottomPanel::top("main_toolbar")
             .exact_height(82.0)
             .show(ctx, |ui| {
@@ -2601,20 +2608,58 @@ impl DdPdfApp {
 
                 if !self.tabs.is_empty() {
                     ui.separator();
-                    ui.horizontal_wrapped(|ui| {
-                        for index in 0..self.tabs.len() {
-                            let tab = self.tabs[index].clone();
-                            let active = self.active_tab == Some(index);
+                    egui::ScrollArea::horizontal()
+                        .id_salt("document_tabs_scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                if ui.selectable_label(active, self.filename_text(tab.name.clone(), 14.0)).clicked() {
-                                    self.activate_tab(index);
+                                for index in 0..self.tabs.len() {
+                                    // Clone only the small tab metadata needed by
+                                    // this row so activating a tab does not hold a
+                                    // borrow of the tabs vector.
+                                    let tab = self.tabs[index].clone();
+                                    let active = self.active_tab == Some(index);
+                                    let title = if tab.name.chars().count() > 19 {
+                                        format!(
+                                            "{}…",
+                                            tab.name.chars().take(17).collect::<String>()
+                                        )
+                                    } else {
+                                        tab.name.clone()
+                                    };
+
+                                    ui.horizontal(|ui| {
+                                        let tab_response = ui.add_sized(
+                                            [176.0, ui.spacing().interact_size.y],
+                                            egui::SelectableLabel::new(
+                                                active,
+                                                self.filename_text(title, 14.0),
+                                            ),
+                                        );
+                                        let tab_response =
+                                            tab_response.on_hover_text(tab.name.clone());
+                                        if tab_response.clicked() {
+                                            self.activate_tab(index);
+                                        }
+
+                                        if ui
+                                            .small_button("×")
+                                            .on_hover_text("Close tab")
+                                            .clicked()
+                                        {
+                                            close_tab_index = Some(index);
+                                        }
+                                    });
                                 }
-                                if ui.small_button("×").on_hover_text("Close tab").clicked() { self.close_tab(index); }
                             });
-                        }
-                    });
+                        });
                 }
             });
+
+        // Mutate the tabs vector only after the UI loop has completed.
+        if let Some(index) = close_tab_index {
+            self.close_tab(index);
+        }
     }
 
     fn settings_window(&mut self, ctx: &egui::Context) {
@@ -2695,11 +2740,30 @@ impl DdPdfApp {
                             });
                         ui.separator();
                         ui.heading("Application icon");
-                        ui.label("Choose a transparent PNG image for the application window and taskbar.");
+                        ui.label("Choose a built-in DDpdf dragon style or import your own transparent PNG.");
+                        ui.horizontal_wrapped(|ui| {
+                            for variant in AppIconVariant::ALL {
+                                let selected = self.settings.app_icon_path.is_none()
+                                    && self.settings.app_icon_variant == variant;
+                                if ui.selectable_label(selected, variant.label()).clicked() {
+                                    self.settings.app_icon_variant = variant;
+                                    self.settings.app_icon_path = None;
+                                    pending_icon = load_embedded_icon(variant);
+                                    if pending_icon.is_some() {
+                                        changed = true;
+                                    } else {
+                                        self.status = format!(
+                                            "The built-in {} icon could not be loaded.",
+                                            variant.label()
+                                        );
+                                    }
+                                }
+                            }
+                        });
                         if let Some(path) = self.settings.app_icon_path.as_deref() {
-                            ui.label(format!("Custom icon: {path}"));
+                            ui.label(format!("Custom PNG: {path}"));
                         } else {
-                            ui.label("Current icon: built-in DDpdf icon");
+                            ui.label(format!("Selected style: {}", self.settings.app_icon_variant.label()));
                         }
                         ui.horizontal(|ui| {
                             if ui.button("Choose PNG…").clicked() {
@@ -2722,13 +2786,14 @@ impl DdPdfApp {
                                     }
                                 }
                             }
-                            if ui.button("Use built-in icon").clicked() {
+                            if ui.button("Use default icon").clicked() {
                                 self.settings.app_icon_path = None;
+                                self.settings.app_icon_variant = AppIconVariant::Crimson;
                                 restore_default_icon = true;
                                 changed = true;
                             }
                         });
-                        ui.label("The window icon changes immediately. The EXE file icon and installer icon are embedded at build time and require a new release build.");
+                        ui.label("Preset and custom icons change the window/taskbar icon immediately. The EXE and installer icons use the primary Crimson design and are embedded at build time.");
                     }
                     SettingsSection::Reading => {
                         ui.heading("Reading defaults");
@@ -2824,7 +2889,7 @@ impl DdPdfApp {
         if let Some(icon) = pending_icon {
             ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(Arc::new(icon))));
         } else if restore_default_icon {
-            if let Some(icon) = load_embedded_default_icon() {
+            if let Some(icon) = load_embedded_icon(AppIconVariant::Crimson) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(Arc::new(icon))));
             }
         }
@@ -5043,10 +5108,16 @@ fn load_icon_data_from_path(path: &str) -> Option<egui::IconData> {
     })
 }
 
-fn load_embedded_default_icon() -> Option<egui::IconData> {
-    let decoded = image::load_from_memory(include_bytes!("../assets/ddpdf-icon.png"))
-        .ok()?
-        .into_rgba8();
+fn load_embedded_icon(variant: AppIconVariant) -> Option<egui::IconData> {
+    let bytes: &[u8] = match variant {
+        AppIconVariant::Crimson => include_bytes!("../assets/icons/ddpdf-primary.png"),
+        AppIconVariant::Obsidian => include_bytes!("../assets/icons/ddpdf-obsidian.png"),
+        AppIconVariant::Ivory => include_bytes!("../assets/icons/ddpdf-ivory.png"),
+        AppIconVariant::Frost => include_bytes!("../assets/icons/ddpdf-frost.png"),
+        AppIconVariant::Ember => include_bytes!("../assets/icons/ddpdf-ember.png"),
+        AppIconVariant::Christmas => include_bytes!("../assets/icons/ddpdf-christmas.png"),
+    };
+    let decoded = image::load_from_memory(bytes).ok()?.into_rgba8();
     let (width, height) = decoded.dimensions();
     Some(egui::IconData {
         rgba: decoded.into_raw(),

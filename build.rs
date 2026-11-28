@@ -1,22 +1,22 @@
-#[cfg(windows)]
 fn main() {
     println!("cargo:rerun-if-changed=assets/ddpdf.ico");
 
-    let mut resources = winres::WindowsResource::new();
-    resources
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os != "windows" {
+        return;
+    }
+
+    let mut resource = winres::WindowsResource::new();
+    resource
         .set_icon("assets/ddpdf.ico")
-        .set("FileDescription", "DDpdf — DarkDragon PDF")
+        .set("FileDescription", "DDpdf - DarkDragon PDF")
         .set("ProductName", "DDpdf")
-        .set("CompanyName", "DDpdf Project")
+        .set("CompanyName", "EveristeNoir")
         .set("OriginalFilename", "ddpdf.exe")
-        .set("InternalName", "ddpdf");
+        .set("ProductVersion", env!("CARGO_PKG_VERSION"))
+        .set("FileVersion", env!("CARGO_PKG_VERSION"));
 
-    resources
-        .compile()
-        .expect("Failed to embed DDpdf Windows icon and version resources");
-}
-
-#[cfg(not(windows))]
-fn main() {
-    println!("cargo:rerun-if-changed=assets/ddpdf.ico");
+    resource.compile().expect(
+        "failed to embed DDpdf Windows icon resources; check that Windows SDK rc.exe is installed",
+    );
 }

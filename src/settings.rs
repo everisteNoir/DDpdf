@@ -56,6 +56,41 @@ impl UiTheme {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppIconVariant {
+    /// The primary crimson-and-black DDpdf dragon with an amber eye.
+    #[default]
+    Crimson,
+    Obsidian,
+    Ivory,
+    Frost,
+    Ember,
+    Christmas,
+}
+
+impl AppIconVariant {
+    pub const ALL: [Self; 6] = [
+        Self::Crimson,
+        Self::Obsidian,
+        Self::Ivory,
+        Self::Frost,
+        Self::Ember,
+        Self::Christmas,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Crimson => "Crimson (default)",
+            Self::Obsidian => "Obsidian",
+            Self::Ivory => "Ivory",
+            Self::Frost => "Frost",
+            Self::Ember => "Ember",
+            Self::Christmas => "Christmas",
+        }
+    }
+}
+
 /// Logical actions whose keyboard shortcuts can be changed by the user.
 /// The enum is serialized by name so settings remain readable and migratable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -465,6 +500,7 @@ pub struct AppSettings {
     pub page_states: Vec<DocumentPageState>,
     // Application preferences added with serde defaults for old settings.json files.
     pub app_icon_path: Option<String>,
+    pub app_icon_variant: AppIconVariant,
     pub use_system_filename_font: bool,
     pub ui_scale: f32,
     pub interface_theme: UiTheme,
@@ -519,6 +555,7 @@ impl Default for AppSettings {
             active_session_file: None,
             page_states: Vec::new(),
             app_icon_path: None,
+            app_icon_variant: AppIconVariant::default(),
             use_system_filename_font: true,
             ui_scale: 1.0,
             interface_theme: UiTheme::Dark,
@@ -573,7 +610,7 @@ fn settings_path() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppSettings, DocumentPageState, ShortcutAction, ShortcutBinding};
+    use super::{AppIconVariant, AppSettings, DocumentPageState, ShortcutAction, ShortcutBinding};
 
     #[test]
     fn legacy_page_state_without_scroll_offset_remains_readable() {
@@ -617,6 +654,19 @@ mod tests {
         assert!(settings.restore_last_session);
         assert_eq!(settings.shortcuts.len(), ShortcutAction::ALL.len());
         assert!(settings.app_icon_path.is_none());
+        assert_eq!(settings.app_icon_variant, AppIconVariant::Crimson);
+    }
+
+    #[test]
+    fn app_icon_variant_round_trips_and_defaults_to_crimson() {
+        let settings = AppSettings::default();
+        assert_eq!(settings.app_icon_variant, AppIconVariant::Crimson);
+
+        let encoded = serde_json::to_string(&AppIconVariant::Christmas)
+            .expect("icon variant should serialize");
+        let decoded: AppIconVariant =
+            serde_json::from_str(&encoded).expect("icon variant should deserialize");
+        assert_eq!(decoded, AppIconVariant::Christmas);
     }
 
     #[test]

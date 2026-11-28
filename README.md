@@ -8,14 +8,15 @@
 
 The project is inspired by the everyday reading workflow of [SumatraPDF](https://www.sumatrapdfreader.org/), while remaining an independent implementation. DDpdf does not embed or redistribute SumatraPDF source code, executables, icons, logos, or artwork. See [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md).
 
-> **Current source version: 0.3.2** — M1.6 Rotated Tile Matrix Fix. The repository's Windows release workflow is configured to build and publish Windows x64 assets when a matching `vMAJOR.MINOR.PATCH` tag is pushed. See [GitHub Releases](https://github.com/everisteNoir/DDpdf/releases) for published builds.
+> **Current source version: 0.3.3** — tab usability, settings customization, and Windows application polish. The repository's Windows release workflow is configured to build and publish Windows x64 assets when a matching `vMAJOR.MINOR.PATCH` tag is pushed. See [GitHub Releases](https://github.com/everisteNoir/DDpdf/releases) for published builds.
 
 ## Features
 
 ### Reading and navigation
 
 - Open multiple PDF files through the native file picker, command-line arguments, or drag-and-drop.
-- Tabs, recent files, session restoration, and per-tab reading-position memory.
+- Multiple document tabs with horizontal scrolling, compact labels for long filenames, recent files, session restoration, and per-tab reading-position memory.
+- Safe tab closing and active-document switching, including when closing a non-active tab.
 - Single Page, Facing, Book, Continuous, Manga right-to-left ordering, and Facing step-one-page modes.
 - First/last, previous/next, page number, Go To, Back/Forward page history, and per-tab page memory.
 - Page rotation, mirror, automatic rotation of wide pages, fullscreen, and presentation mode.
@@ -30,6 +31,7 @@ The project is inspired by the everyday reading workflow of [SumatraPDF](https:/
 - Right-button drag pan and a left-button Hand Tool (`H`, or temporary `Space` + drag).
 - Virtualized high-zoom rendering: a low-resolution full-page preview is shown while high-resolution 512×512 tiles are rendered for the visible viewport. Visible tiles are prioritized near the viewport centre.
 - Bounded texture caching and bounded background-render queues.
+- System-font rendering for PDF filenames in the application interface, with fallback to the UI's bundled fonts when needed.
 
 ### Search, extraction, and document tools
 
@@ -40,6 +42,15 @@ The project is inspired by the everyday reading workflow of [SumatraPDF](https:/
 - Save As (copies the source PDF unchanged), Reload, New Window, and print dispatch to the operating system's PDF print handler.
 - Command Palette for commands, tabs, history, favorites, outline, pages, quick settings, and combined search.
 - Metadata-only inspection of PDF signatures.
+
+### Settings and customization
+
+- Configurable keyboard shortcuts for supported application actions.
+- Shortcut conflict detection and editable key combinations.
+- Appearance settings, including light/dark mode and UI scaling where supported by the current build.
+- Application icon selection, including importing a custom PNG icon.
+- Persistent user preferences and reading/session settings.
+- PDF filename labels use the system UI font by default to reduce missing-glyph problems with unusual filenames.
 
 ### Display-only color modes
 
@@ -61,10 +72,17 @@ The following behavior is intentional or not yet implemented. Menu entries shoul
 - **Save As** copies the original PDF unchanged. Annotation editing and saving are not implemented.
 - **Print** delegates to the operating system's associated PDF print action; DDpdf does not provide its own print preview/dialog.
 - Text selection is rectangular area-based, not glyph- or word-aware.
+- Custom application icons change the in-app window/taskbar icon; the icon embedded in the Windows executable and installer is selected at build time.
 - PDF layers, interactive form filling, annotation editing/saving, page-level attachment annotations/open-in-tab, and cryptographic signature validation are not complete.
 - Text export currently exports the entire document; there is no page-range selector.
 - Signature information is metadata-only and explicitly unverified.
 - Pages containing interactive form widgets use a full-page preview at high zoom because the pinned PDFium matrix/clip path cannot draw form data in partial tiles.
+
+## Application appearance
+
+DDpdf includes a selectable application icon in Settings. Users can choose a built-in icon variant or import a PNG image for the running application's window/taskbar icon. The Windows executable and installer use the build-time `.ico` resource; changing the in-app icon does not rewrite an already-built executable.
+
+Long document names are kept manageable in the tab strip: tabs remain on one horizontal row, can be scrolled horizontally, and use compact labels rather than forcing the other tabs out of view.
 
 ## Technology
 
@@ -73,6 +91,7 @@ The following behavior is intentional or not yet implemented. Menu entries shoul
 - [`pdfium-render`](https://github.com/ajrcarey/pdfium-render) 0.8.37 with the `pdfium_7543` feature.
 - [`rfd`](https://github.com/PolyMeilex/rfd) for native file dialogs.
 - `serde`, `serde_json`, and `directories` for settings and persistent application state.
+- `winres` (Windows build only) embeds the application icon and version resources into the Windows executable.
 - One PDFium worker thread owns the PDFium bindings and active document. Owned pixel buffers and metadata are passed to the UI rather than sharing PDFium handles across threads.
 
 ### PDFium runtime
@@ -90,7 +109,7 @@ Go to **[GitHub Releases](https://github.com/everisteNoir/DDpdf/releases)** and 
 | Asset | Description |
 |---|---|
 | `DDpdf-<version>-windows-x64-portable.zip` | Extract the ZIP and run `ddpdf.exe`. Keep `pdfium.dll` beside the executable. |
-| `DDpdf-Setup-<version>-x64.exe` | Windows installer. Creates Start Menu shortcuts and optionally a Desktop shortcut. |
+| `DDpdf-Setup-<version>-x64.exe` | Windows installer. Installs the application under Program Files, creates a Start Menu shortcut, and optionally creates a Desktop shortcut. |
 | `SHA256SUMS.txt` | SHA-256 checksums for the release archives. |
 
 The installer targets Windows x64-compatible systems and installs the application under Program Files. User settings are kept outside the installation directory; uninstalling DDpdf is not intended to remove a user's settings or reading state.
@@ -173,6 +192,8 @@ To publish a new version:
 Do not push a release tag until the matching source version has passed CI and has been tested locally. Re-publishing an existing version tag is not the intended update path; increment the package version for a new release.
 
 ## Keyboard shortcuts
+
+The following table lists the default shortcuts. Supported actions can be reassigned in **Settings → Shortcuts**; the application warns about conflicting assignments.
 
 | Shortcut | Action |
 |---|---|
