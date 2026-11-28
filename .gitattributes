@@ -1,0 +1,2 @@
+# Exclude the generated third-party license report from GitHub language statistics.
+THIRD_PARTY_LICENSES.html linguist-documentation
