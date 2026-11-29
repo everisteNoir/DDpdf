@@ -28,6 +28,8 @@ use self::layout::{
 };
 use self::render_cache::{tile_raster_dimensions, visible_tile_specs};
 use self::shortcuts::{find_shortcut_conflict, shortcut_hint, shortcut_pressed};
+use self::ui::icons::{icon_button, paint_icon, Icon};
+use self::ui::theme::{apply_theme, divider, ghost_button, mono, outline_button, Palette};
 use crate::color::{ColorMode, ColorOptions};
 use crate::pdf::{
     safe_attachment_filename, AttachmentInfo, ColorOptionsKey, OutlineEntry, PdfEvent, PdfLinkArea,
@@ -223,6 +225,9 @@ pub struct DdPdfApp {
     // Last fullscreen state sent to the window. Viewport commands request a
     // repaint, so sending one every frame would keep the UI redrawing forever.
     applied_fullscreen_mode: Option<bool>,
+    search_bar_was_open: bool,
+    appearance_open: bool,
+    last_document_scroll: Option<Instant>,
     // System memory readings for releasing cached bitmaps under pressure.
     system_memory: memory::SystemMemory,
     // Handed to the PDF worker so finished work wakes the on-demand UI loop.
@@ -246,10 +251,7 @@ impl DdPdfApp {
         let touchpad_hook_installed = crate::windows_touchpad::install();
 
         let settings = AppSettings::load();
-        cc.egui_ctx.set_visuals(match settings.interface_theme {
-            UiTheme::Dark => egui::Visuals::dark(),
-            UiTheme::Light => egui::Visuals::light(),
-        });
+        apply_theme(&cc.egui_ctx, settings.interface_theme);
         cc.egui_ctx
             .set_zoom_factor(settings.ui_scale.clamp(0.80, 1.50));
         let system_filename_font_available = install_system_filename_font(&cc.egui_ctx);
@@ -360,6 +362,9 @@ impl DdPdfApp {
             presentation_mode: false,
             fullscreen_mode: false,
             applied_fullscreen_mode: None,
+            search_bar_was_open: false,
+            appearance_open: false,
+            last_document_scroll: None,
             system_memory: memory::SystemMemory::new(),
             egui_ctx: cc.egui_ctx.clone(),
             back_history: Vec::new(),
@@ -451,10 +456,10 @@ impl eframe::App for DdPdfApp {
         }
 
         if !self.presentation_mode {
+            self.window_resize_edges(ctx);
+            self.title_bar(ctx);
             self.toolbar(ctx);
-            self.search_panel(ctx);
             self.sidebar(ctx);
-            self.appearance_panel(ctx);
             self.status_bar(ctx);
         }
         self.document_area(ctx);

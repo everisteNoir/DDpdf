@@ -314,8 +314,7 @@ impl DdPdfApp {
                 self.pan_last_pointer = None;
             }
 
-            let indicator_pages = self.pages_for_row(self.row_for_page(self.page_index));
-            self.paint_page_indicator(ctx, viewport_rect, &indicator_pages);
+            self.reading_dock(ctx, viewport_rect);
         });
     }
 
@@ -738,48 +737,5 @@ impl DdPdfApp {
                 Color32::WHITE,
             );
         }
-    }
-
-    pub(in crate::app) fn paint_page_indicator(
-        &self,
-        ctx: &egui::Context,
-        viewport: Rect,
-        visible_row_pages: &[usize],
-    ) {
-        if self.page_count == 0 {
-            return;
-        }
-
-        let mut pages = visible_row_pages.to_vec();
-        pages.sort_unstable();
-        pages.dedup();
-        let label = match (pages.first(), pages.last()) {
-            (Some(first), Some(last)) if first != last => {
-                format!("Pages {}–{} / {}", first + 1, last + 1, self.page_count)
-            }
-            (Some(page), _) => format!("Page {} / {}", page + 1, self.page_count),
-            _ => format!("Page {} / {}", self.page_index + 1, self.page_count),
-        };
-        let font_id = egui::FontId::proportional(13.0);
-        let galley = ctx.fonts(|fonts| fonts.layout_no_wrap(label, font_id, Color32::WHITE));
-        let size = galley.size() + Vec2::new(20.0, 12.0);
-        let rect = Rect::from_min_size(
-            egui::pos2(
-                viewport.right() - size.x - 18.0,
-                viewport.bottom() - size.y - 18.0,
-            ),
-            size,
-        );
-        let painter = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Foreground,
-            egui::Id::new("ddpdf_fixed_page_indicator"),
-        ));
-        painter.rect_filled(rect, 8.0, Color32::from_black_alpha(210));
-        painter.rect_stroke(
-            rect,
-            8.0,
-            egui::Stroke::new(1.0_f32, Color32::from_gray(105)),
-        );
-        painter.galley(rect.min + Vec2::new(10.0, 6.0), galley, Color32::WHITE);
     }
 }

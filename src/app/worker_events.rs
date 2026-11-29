@@ -51,7 +51,8 @@ impl DdPdfApp {
                     self.details_requested_mask = 0;
                     self.details_loaded_mask = 0;
                     self.save_active_page();
-                    self.status = format!("{} pages · rendering…", page_count);
+                    // The status line already shows the page count.
+                    self.status = "Rendering…".to_owned();
                     self.last_error = None;
                     ctx.request_repaint();
                 }
@@ -198,9 +199,9 @@ impl DdPdfApp {
                         } else if !self.texture_cache.contains_key(&key) {
                             self.insert_texture(key, texture);
                         }
-                        // The open status says "rendering…" until a page arrives.
-                        if self.status.ends_with(" · rendering…") {
-                            self.status = format!("{} pages", self.page_count);
+                        // The open status says "Rendering…" until a page arrives.
+                        if self.status == "Rendering…" {
+                            self.status.clear();
                         }
                         if let Some(path) = self.document_path.clone() {
                             self.page_links
