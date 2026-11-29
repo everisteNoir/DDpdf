@@ -26,7 +26,7 @@ use self::layout::{
     restored_continuous_scroll_offset, scroll_offset_after_hand_drag,
     zoom_anchor_scroll_offset_at_pointer,
 };
-use self::render_cache::{tile_raster_dimensions, visible_tile_specs};
+use self::render_cache::{tile_raster_dimensions, visible_tile_specs, OnScreen};
 use self::shortcuts::{find_shortcut_conflict, shortcut_hint, shortcut_pressed};
 use self::ui::icons::{icon_button, paint_icon, Icon};
 use self::ui::theme::{apply_theme, divider, ghost_button, mono, outline_button, Palette};
@@ -228,6 +228,11 @@ pub struct DdPdfApp {
     search_bar_was_open: bool,
     appearance_open: bool,
     last_document_scroll: Option<Instant>,
+    // Bitmaps drawn (or prefetched) in the last finished frame and in the one
+    // being drawn. Cache trimming never drops these: dropping a page that is on
+    // screen only makes it render again, over and over.
+    on_screen: OnScreen,
+    drawing: OnScreen,
     // System memory readings for releasing cached bitmaps under pressure.
     system_memory: memory::SystemMemory,
     // Handed to the PDF worker so finished work wakes the on-demand UI loop.
@@ -365,6 +370,8 @@ impl DdPdfApp {
             search_bar_was_open: false,
             appearance_open: false,
             last_document_scroll: None,
+            on_screen: OnScreen::default(),
+            drawing: OnScreen::default(),
             system_memory: memory::SystemMemory::new(),
             egui_ctx: cc.egui_ctx.clone(),
             back_history: Vec::new(),
@@ -448,6 +455,7 @@ impl DdPdfApp {
 
 impl eframe::App for DdPdfApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.on_screen = std::mem::take(&mut self.drawing);
         self.poll_worker(ctx);
         self.handle_input(ctx);
         if self.applied_fullscreen_mode != Some(self.fullscreen_mode) {
