@@ -1,0 +1,144 @@
+//! Fonts, application icons and the logo.
+
+use crate::app::*;
+
+impl DdPdfApp {
+    pub(in crate::app) fn filename_text(
+        &self,
+        text: impl Into<String>,
+        size: f32,
+    ) -> egui::RichText {
+        let text = egui::RichText::new(text);
+        if self.settings.use_system_filename_font && self.system_filename_font_available {
+            text.font(egui::FontId::new(
+                size,
+                egui::FontFamily::Name("ddpdf_system_filename".into()),
+            ))
+        } else {
+            text
+        }
+    }
+
+    pub(in crate::app) fn paint_dragon_logo(&self, ui: &mut egui::Ui, size: f32) {
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+        ui.painter()
+            .rect_filled(rect, 7.0, Color32::from_rgb(239, 239, 234));
+        ui.painter().image(
+            self.dragon_logo.id(),
+            rect.shrink(2.0),
+            Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    }
+}
+
+pub(in crate::app) fn store_custom_icon(source: &std::path::Path) -> Result<PathBuf, String> {
+    let project_dirs = directories::ProjectDirs::from("com", "DarkDragon", "DDpdf")
+        .ok_or_else(|| "Could not determine the application config directory.".to_owned())?;
+    let icon_dir = project_dirs.config_dir().join("appearance");
+    std::fs::create_dir_all(&icon_dir)
+        .map_err(|error| format!("Could not create icon settings directory: {error}"))?;
+    let destination = icon_dir.join("custom-icon.png");
+
+    let source = source
+        .canonicalize()
+        .unwrap_or_else(|_| source.to_path_buf());
+    let destination_existing = destination.canonicalize().ok();
+    if destination_existing.as_deref() != Some(source.as_path()) {
+        std::fs::copy(&source, &destination)
+            .map_err(|error| format!("Could not store the custom application icon: {error}"))?;
+    }
+
+    Ok(destination)
+}
+
+pub(in crate::app) fn load_icon_data_from_path(path: &str) -> Option<egui::IconData> {
+    let decoded = image::open(path).ok()?.into_rgba8();
+    let (width, height) = decoded.dimensions();
+    if width == 0 || height == 0 || width > 1024 || height > 1024 {
+        return None;
+    }
+    Some(egui::IconData {
+        rgba: decoded.into_raw(),
+        width,
+        height,
+    })
+}
+
+pub(in crate::app) fn load_embedded_icon(variant: AppIconVariant) -> Option<egui::IconData> {
+    let bytes: &[u8] = match variant {
+        AppIconVariant::Crimson => include_bytes!("../../assets/icons/ddpdf-primary.png"),
+        AppIconVariant::Obsidian => include_bytes!("../../assets/icons/ddpdf-obsidian.png"),
+        AppIconVariant::Ivory => include_bytes!("../../assets/icons/ddpdf-ivory.png"),
+        AppIconVariant::Frost => include_bytes!("../../assets/icons/ddpdf-frost.png"),
+        AppIconVariant::Ember => include_bytes!("../../assets/icons/ddpdf-ember.png"),
+        AppIconVariant::Christmas => include_bytes!("../../assets/icons/ddpdf-christmas.png"),
+    };
+    let decoded = image::load_from_memory(bytes).ok()?.into_rgba8();
+    let (width, height) = decoded.dimensions();
+    Some(egui::IconData {
+        rgba: decoded.into_raw(),
+        width,
+        height,
+    })
+}
+
+pub(in crate::app) fn install_system_filename_font(ctx: &egui::Context) -> bool {
+    let mut candidates = Vec::<PathBuf>::new();
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(windir) = std::env::var_os("WINDIR") {
+            let fonts = PathBuf::from(windir).join("Fonts");
+            candidates.push(fonts.join("segoeui.ttf"));
+            candidates.push(fonts.join("arial.ttf"));
+            candidates.push(fonts.join("tahoma.ttf"));
+        }
+        candidates.push(PathBuf::from(r"C:\Windows\Fonts\segoeui.ttf"));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        candidates.push(PathBuf::from(
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+        ));
+        candidates.push(PathBuf::from("/Library/Fonts/Arial.ttf"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        candidates.push(PathBuf::from(
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        ));
+        candidates.push(PathBuf::from(
+            "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+        ));
+        candidates.push(PathBuf::from(
+            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        ));
+    }
+
+    let Some(bytes) = candidates
+        .into_iter()
+        .find_map(|path| std::fs::read(path).ok())
+    else {
+        return false;
+    };
+
+    let mut fonts = egui::FontDefinitions::default();
+    let font_name = "ddpdf_system_filename".to_owned();
+    fonts
+        .font_data
+        .insert(font_name.clone(), egui::FontData::from_owned(bytes));
+    let fallback_fonts = fonts
+        .families
+        .get(&egui::FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    let mut filename_fonts = Vec::with_capacity(fallback_fonts.len() + 1);
+    filename_fonts.push(font_name);
+    filename_fonts.extend(fallback_fonts);
+    fonts.families.insert(
+        egui::FontFamily::Name("ddpdf_system_filename".into()),
+        filename_fonts,
+    );
+    ctx.set_fonts(fonts);
+    true
+}

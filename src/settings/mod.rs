@@ -1,0 +1,255 @@
+//! User preferences and per-window session state, stored as JSON in the
+//! platform configuration directory.
+
+mod options;
+mod session;
+mod shortcuts;
+
+use crate::color::ColorMode;
+use directories::ProjectDirs;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub use self::options::{AppIconVariant, PageLayout, SidebarMode, UiTheme};
+pub use self::session::{
+    any_session_window_in_use, claim_session_window, load_session_window, load_session_windows,
+    new_session_window_id, remove_session_window, save_session_window, SessionClaim,
+    SessionTabState, SessionWindowState, SESSION_WINDOW_ARGUMENT,
+};
+pub use self::shortcuts::{ShortcutAction, ShortcutBinding, ShortcutKey};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    pub color_mode: ColorMode,
+    pub preserve_color_pixels: bool,
+    pub custom_text_rgb: [u8; 3],
+    pub custom_background_rgb: [u8; 3],
+    pub zoom: f32,
+    pub fit_width: bool,
+    pub fit_page: bool,
+    pub layout: PageLayout,
+    pub continuous: bool,
+    pub facing_step_one: bool,
+    pub manga_mode: bool,
+    pub fit_height: bool,
+    pub rotation_quarters: u8,
+    pub auto_rotate_wide_pages: bool,
+    pub mirror_pages: bool,
+    pub show_sidebar: bool,
+    pub sidebar_mode: SidebarMode,
+    pub recent_files: Vec<String>,
+    pub favorites: Vec<FavoritePage>,
+    pub session_files: Vec<String>,
+    pub active_session_file: Option<String>,
+    pub page_states: Vec<DocumentPageState>,
+    // Application preferences added with serde defaults for old settings.json files.
+    pub app_icon_path: Option<String>,
+    pub app_icon_variant: AppIconVariant,
+    pub use_system_filename_font: bool,
+    pub ui_scale: f32,
+    pub interface_theme: UiTheme,
+    pub restore_last_session: bool,
+    pub shortcuts: Vec<ShortcutBinding>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FavoritePage {
+    pub path: String,
+    pub page_index: usize,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DocumentPageState {
+    pub path: String,
+    pub page_index: usize,
+    /// Last ScrollArea offset in logical points. Added with a default so older
+    /// settings.json files remain backwards-compatible.
+    #[serde(default)]
+    pub scroll_offset: [f32; 2],
+    /// Normalized vertical position within the top visible continuous row.
+    /// This survives viewport and zoom changes better than a raw point offset.
+    #[serde(default)]
+    pub continuous_row_fraction: Option<f32>,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            color_mode: ColorMode::Original,
+            preserve_color_pixels: true,
+            custom_text_rgb: [35, 38, 44],
+            custom_background_rgb: [245, 240, 226],
+            zoom: 1.0,
+            fit_width: true,
+            fit_page: false,
+            layout: PageLayout::Single,
+            continuous: false,
+            facing_step_one: false,
+            manga_mode: false,
+            fit_height: false,
+            rotation_quarters: 0,
+            auto_rotate_wide_pages: false,
+            mirror_pages: false,
+            show_sidebar: true,
+            sidebar_mode: SidebarMode::Thumbnails,
+            recent_files: Vec::new(),
+            favorites: Vec::new(),
+            session_files: Vec::new(),
+            active_session_file: None,
+            page_states: Vec::new(),
+            app_icon_path: None,
+            app_icon_variant: AppIconVariant::default(),
+            use_system_filename_font: true,
+            ui_scale: 1.0,
+            interface_theme: UiTheme::Dark,
+            restore_last_session: true,
+            shortcuts: ShortcutBinding::defaults(),
+        }
+    }
+}
+
+impl AppSettings {
+    pub fn load() -> Self {
+        let mut settings: Self = settings_path()
+            .and_then(|path| fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        settings.ensure_shortcuts_complete();
+        settings
+    }
+
+    /// Preserve shortcuts saved by earlier versions while adding defaults for
+    /// newly supported actions. This keeps settings.json forward-compatible.
+    fn ensure_shortcuts_complete(&mut self) {
+        for default_binding in ShortcutBinding::defaults() {
+            if !self
+                .shortcuts
+                .iter()
+                .any(|binding| binding.action == default_binding.action)
+            {
+                self.shortcuts.push(default_binding);
+            }
+        }
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let Some(path) = settings_path() else {
+            return Err("Could not determine an application config directory".to_owned());
+        };
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("Could not create settings directory: {error}"))?;
+        }
+        let bytes = serde_json::to_vec_pretty(self)
+            .map_err(|error| format!("Could not serialize settings: {error}"))?;
+        fs::write(path, bytes).map_err(|error| format!("Could not save settings: {error}"))
+    }
+}
+
+fn settings_path() -> Option<PathBuf> {
+    ProjectDirs::from("com", "DarkDragon", "DDpdf")
+        .map(|directories| directories.config_dir().join("settings.json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AppIconVariant, AppSettings, DocumentPageState, ShortcutAction, ShortcutBinding};
+
+    #[test]
+    fn legacy_page_state_without_scroll_offset_remains_readable() {
+        let state: DocumentPageState =
+            serde_json::from_str(r#"{"path":"C:/docs/legacy.pdf","page_index":17}"#)
+                .expect("legacy document page state should deserialize");
+
+        assert_eq!(state.page_index, 17);
+        assert_eq!(state.scroll_offset, [0.0, 0.0]);
+        assert_eq!(state.continuous_row_fraction, None);
+    }
+
+    #[test]
+    fn document_page_state_round_trips_scroll_position() {
+        let state = DocumentPageState {
+            path: "C:/docs/current.pdf".to_owned(),
+            page_index: 23,
+            scroll_offset: [12.5, 840.25],
+            continuous_row_fraction: Some(0.375),
+        };
+        let encoded = serde_json::to_string(&state).expect("state should serialize");
+        let decoded: DocumentPageState =
+            serde_json::from_str(&encoded).expect("state should deserialize");
+
+        assert_eq!(decoded.page_index, state.page_index);
+        assert_eq!(decoded.scroll_offset, state.scroll_offset);
+        assert_eq!(
+            decoded.continuous_row_fraction,
+            state.continuous_row_fraction
+        );
+    }
+
+    #[test]
+    fn legacy_app_settings_receive_new_preferences_and_default_shortcuts() {
+        let settings: AppSettings = serde_json::from_str(
+            r#"{"color_mode":"original","recent_files":[],"favorites":[],"session_files":[],"page_states":[]}"#,
+        )
+        .expect("legacy settings should deserialize with new defaults");
+
+        assert!(settings.use_system_filename_font);
+        assert!(settings.restore_last_session);
+        assert_eq!(settings.shortcuts.len(), ShortcutAction::ALL.len());
+        assert!(settings.app_icon_path.is_none());
+        assert_eq!(settings.app_icon_variant, AppIconVariant::Crimson);
+    }
+
+    #[test]
+    fn app_icon_variant_round_trips_and_defaults_to_crimson() {
+        let settings = AppSettings::default();
+        assert_eq!(settings.app_icon_variant, AppIconVariant::Crimson);
+
+        let encoded = serde_json::to_string(&AppIconVariant::Christmas)
+            .expect("icon variant should serialize");
+        let decoded: AppIconVariant =
+            serde_json::from_str(&encoded).expect("icon variant should deserialize");
+        assert_eq!(decoded, AppIconVariant::Christmas);
+    }
+
+    #[test]
+    fn default_shortcuts_cover_each_customizable_action_once() {
+        let shortcuts = ShortcutBinding::defaults();
+        assert_eq!(shortcuts.len(), ShortcutAction::ALL.len());
+        for action in ShortcutAction::ALL {
+            assert_eq!(
+                shortcuts
+                    .iter()
+                    .filter(|item| item.action == action)
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn partial_shortcut_settings_are_migrated_with_new_defaults() {
+        let mut settings = AppSettings::default();
+        settings
+            .shortcuts
+            .retain(|binding| binding.action == ShortcutAction::Open);
+        settings.ensure_shortcuts_complete();
+
+        assert_eq!(settings.shortcuts.len(), ShortcutAction::ALL.len());
+        for action in ShortcutAction::ALL {
+            assert_eq!(
+                settings
+                    .shortcuts
+                    .iter()
+                    .filter(|item| item.action == action)
+                    .count(),
+                1
+            );
+        }
+    }
+}

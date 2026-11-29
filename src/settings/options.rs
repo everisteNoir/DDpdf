@@ -1,0 +1,90 @@
+//! Reading layout, sidebar, theme and icon choices.
+
+use super::*;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageLayout {
+    #[default]
+    Single,
+    Facing,
+    Book,
+}
+
+impl PageLayout {
+    pub const ALL: [Self; 3] = [Self::Single, Self::Facing, Self::Book];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Single => "Single page",
+            Self::Facing => "Facing",
+            Self::Book => "Book view",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarMode {
+    #[default]
+    Thumbnails,
+    Outline,
+    Favorites,
+    Search,
+    Attachments,
+    Signatures,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiTheme {
+    #[default]
+    Dark,
+    Light,
+}
+
+impl UiTheme {
+    pub const ALL: [Self; 2] = [Self::Dark, Self::Light];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppIconVariant {
+    /// The primary crimson-and-black DDpdf dragon with an amber eye.
+    #[default]
+    Crimson,
+    Obsidian,
+    Ivory,
+    Frost,
+    Ember,
+    Christmas,
+}
+
+impl AppIconVariant {
+    pub const ALL: [Self; 6] = [
+        Self::Crimson,
+        Self::Obsidian,
+        Self::Ivory,
+        Self::Frost,
+        Self::Ember,
+        Self::Christmas,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Crimson => "Crimson (default)",
+            Self::Obsidian => "Obsidian",
+            Self::Ivory => "Ivory",
+            Self::Frost => "Frost",
+            Self::Ember => "Ember",
+            Self::Christmas => "Christmas",
+        }
+    }
+}

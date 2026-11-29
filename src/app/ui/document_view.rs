@@ -1,0 +1,785 @@
+//! The central document view: page rows, tiles, links and selection.
+
+use crate::app::*;
+
+impl DdPdfApp {
+    pub(in crate::app) fn document_area(&mut self, ctx: &egui::Context) {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            if self.page_count == 0 {
+                ui.centered_and_justified(|ui| {
+                    ui.vertical_centered(|ui| {
+                        self.paint_dragon_logo(ui, 96.0);
+                        ui.add_space(10.0);
+                        ui.heading("DDpdf");
+                        ui.label("DarkDragon PDF · A lightweight reader written in Rust.");
+                        ui.add_space(12.0);
+                        if ui.button("Open a PDF  ·  Ctrl+O").clicked() {
+                            self.open_dialog();
+                        }
+                        if let Some(error) = &self.last_error {
+                            ui.add_space(8.0);
+                            ui.colored_label(Color32::LIGHT_RED, error);
+                        }
+                    });
+                });
+                return;
+            }
+
+            let viewport_rect = ui.max_rect();
+            let available = ui.available_size();
+            let zoom_pointer_in_viewport = self
+                .zoom_anchor_pointer
+                .filter(|pointer| viewport_rect.contains(*pointer))
+                .map(|pointer| pointer - viewport_rect.min)
+                .unwrap_or_else(|| viewport_rect.size() * 0.5);
+            let pages_now = self.pages_for_row(self.row_for_page(self.page_index));
+            let columns = pages_now.len().max(1) as f32;
+            let fit_width =
+                ((available.x - 48.0 - PAGE_GAP * (columns - 1.0)) / columns).max(260.0);
+            let page_aspect = pages_now
+                .iter()
+                .map(|page| self.page_aspect_ratio(*page))
+                .fold(f32::INFINITY, f32::min)
+                .clamp(0.1, 5.0);
+            let fit_height_width = (available.y - 90.0).max(180.0) * page_aspect;
+            let fit_page_width = fit_width.min(fit_height_width);
+            let slot_width = if self.settings.fit_page {
+                fit_page_width
+            } else if self.settings.fit_width {
+                fit_width
+            } else if self.settings.fit_height {
+                fit_height_width
+            } else {
+                (BASE_DISPLAY_WIDTH * self.settings.zoom).clamp(240.0, 3600.0)
+            };
+            // 1.15× display resolution preserves clean text on high-DPI displays
+            // while cutting roughly 15% of raster pixels versus the previous 1.25× path.
+            // This reduces PDFium work, temporary RGBA memory and GPU upload bandwidth.
+            let target_width = ((slot_width * ctx.pixels_per_point().max(1.0) * 1.15).round()
+                as i32)
+                .clamp(420, 9600);
+            if target_width != self.last_target_width {
+                let has_cached_preview = pages_now.iter().copied().any(|page| {
+                    let key = self.texture_key(page, target_width);
+                    self.has_cached_preview(&key)
+                });
+                if has_cached_preview {
+                    // Reuse the existing page bitmap immediately while the zoom is
+                    // moving; render a sharper bitmap only once the gesture settles.
+                    self.zoom_render_debounce_until =
+                        Some(Instant::now() + Duration::from_millis(140));
+                }
+            }
+            self.last_target_width = target_width;
+
+            // Apply viewport-level Hand Tool movement to the scroll coordinates. This is
+            // what lets the virtualized reader pan across page rows rather than translating
+            // only the textures currently visible in one row.
+            let pending_pan = std::mem::replace(&mut self.pending_hand_pan_delta, Vec2::ZERO);
+
+            if self.settings.continuous {
+                let row_count = self.page_row_count();
+                let row_height = slot_width * self.max_page_height_ratio() + ROW_GAP;
+                // show_rows adds egui's item spacing to the supplied row height.
+                let row_stride = row_height + ui.spacing().item_spacing.y;
+                let row_content_width = slot_width * columns + PAGE_GAP * (columns - 1.0);
+                let mut first_visible_page = None;
+                let scroll_target = self
+                    .pending_scroll_to_page
+                    .map(|page| self.row_for_page(page) as f32 * row_stride);
+                let suppress_scroll = self.zoom_scroll_lock_active;
+                let alt_scroll = ui.input(|input| input.modifiers.alt);
+                let scroll_multiplier = if alt_scroll {
+                    Vec2::splat(3.2)
+                } else {
+                    Vec2::new(1.8, 2.35)
+                };
+                if !suppress_scroll && ui.rect_contains_pointer(viewport_rect) {
+                    ui.ctx().input_mut(|input| {
+                        let delta = input.smooth_scroll_delta;
+                        input.smooth_scroll_delta =
+                            Vec2::new(delta.x * scroll_multiplier.x, delta.y * scroll_multiplier.y);
+                    });
+                }
+                let mut scroll_area = egui::ScrollArea::both()
+                    .id_salt(("pdf_continuous_scroll", self.scroll_area_epoch))
+                    .auto_shrink([false, false])
+                    .drag_to_scroll(false)
+                    .enable_scrolling(!suppress_scroll);
+
+                let restored_tab_offset = self.pending_tab_scroll_offset.take();
+                let restored_row_fraction = self.pending_tab_scroll_fraction.take();
+                let mut desired_offset = if let Some(mut offset) = restored_tab_offset {
+                    if let Some(fraction) = restored_row_fraction {
+                        offset = restored_continuous_scroll_offset(
+                            offset.x,
+                            self.row_for_page(self.page_index),
+                            row_stride,
+                            fraction,
+                        );
+                    }
+                    Some(offset)
+                } else if let Some(target_y) = scroll_target {
+                    Some(Vec2::new(self.last_continuous_scroll_offset.x, target_y))
+                } else if self.zoom_anchor_pending
+                    && self.last_continuous_row_stride > 0.0
+                    && self.last_continuous_slot_width > 0.0
+                    && self.last_continuous_content_width > 0.0
+                {
+                    Some(zoom_anchor_scroll_offset_at_pointer(
+                        self.last_continuous_scroll_offset,
+                        self.last_continuous_row_stride,
+                        row_stride,
+                        self.last_continuous_slot_width,
+                        slot_width,
+                        zoom_pointer_in_viewport,
+                        self.page_pan_offset,
+                        viewport_rect.width(),
+                        self.last_continuous_content_width,
+                        row_content_width,
+                    ))
+                } else if pending_pan != Vec2::ZERO || suppress_scroll {
+                    // Preserve the continuous reader's own offset while pinch zoom
+                    // or hand-pan temporarily suppresses ScrollArea input.
+                    Some(self.last_continuous_scroll_offset)
+                } else {
+                    None
+                };
+                if let Some(offset) = desired_offset.as_mut() {
+                    *offset = scroll_offset_after_hand_drag(*offset, pending_pan);
+                    scroll_area = scroll_area.scroll_offset(*offset);
+                }
+
+                let scroll_output = scroll_area.show_rows(ui, row_height, row_count, |ui, rows| {
+                    for row in rows {
+                        let pages = self.pages_for_row(row);
+                        if first_visible_page.is_none() {
+                            first_visible_page = pages.iter().copied().min();
+                        }
+                        self.draw_row(
+                            ui,
+                            &pages,
+                            slot_width,
+                            target_width,
+                            self.settings.layout == PageLayout::Book
+                                && !self.settings.facing_step_one
+                                && row == 0,
+                        );
+                    }
+                });
+                self.last_continuous_scroll_offset = scroll_output.state.offset;
+                self.last_continuous_row_stride = row_stride;
+                self.last_continuous_slot_width = slot_width;
+                self.last_continuous_content_width = row_content_width;
+                self.zoom_anchor_pending = false;
+                self.zoom_anchor_pointer = None;
+                if scroll_target.is_some() {
+                    self.pending_scroll_to_page = None;
+                }
+                let visible_page = first_visible_page;
+                if let Some(current_page) = visible_page {
+                    if self.page_index != current_page {
+                        self.page_index = current_page;
+                        if self
+                            .text_selection
+                            .is_some_and(|selection| selection.page_index != current_page)
+                        {
+                            self.text_selection = None;
+                            self.text_selection_dragging = false;
+                        }
+                        self.save_active_page();
+                    }
+                }
+            } else {
+                let row = self.row_for_page(self.page_index);
+                let pages = self.pages_for_row(row);
+                let row_height = slot_width * self.max_page_height_ratio() + ROW_GAP;
+                let row_stride = row_height + ui.spacing().item_spacing.y;
+                let row_content_width = slot_width * pages.len() as f32
+                    + PAGE_GAP * pages.len().saturating_sub(1) as f32;
+                let suppress_scroll = self.zoom_scroll_lock_active;
+                let alt_scroll = ui.input(|input| input.modifiers.alt);
+                let scroll_multiplier = if alt_scroll {
+                    Vec2::splat(3.2)
+                } else {
+                    Vec2::new(1.8, 2.35)
+                };
+                if !suppress_scroll && ui.rect_contains_pointer(viewport_rect) {
+                    ui.ctx().input_mut(|input| {
+                        let delta = input.smooth_scroll_delta;
+                        input.smooth_scroll_delta =
+                            Vec2::new(delta.x * scroll_multiplier.x, delta.y * scroll_multiplier.y);
+                    });
+                }
+
+                let mut scroll_area = egui::ScrollArea::both()
+                    .id_salt(("pdf_single_spread_scroll", self.scroll_area_epoch))
+                    .auto_shrink([false, false])
+                    .drag_to_scroll(false)
+                    .enable_scrolling(!suppress_scroll);
+                let restored_tab_offset = self.pending_tab_scroll_offset.take();
+                self.pending_tab_scroll_fraction = None;
+                let mut desired_offset = if let Some(offset) = restored_tab_offset {
+                    Some(offset)
+                } else if self.zoom_anchor_pending
+                    && self.last_spread_row_stride > 0.0
+                    && self.last_spread_slot_width > 0.0
+                    && self.last_spread_content_width > 0.0
+                {
+                    Some(zoom_anchor_scroll_offset_at_pointer(
+                        self.last_spread_scroll_offset,
+                        self.last_spread_row_stride,
+                        row_stride,
+                        self.last_spread_slot_width,
+                        slot_width,
+                        zoom_pointer_in_viewport,
+                        Vec2::new(self.page_pan_offset.x, 20.0 + self.page_pan_offset.y),
+                        viewport_rect.width(),
+                        self.last_spread_content_width,
+                        row_content_width,
+                    ))
+                } else if pending_pan != Vec2::ZERO || suppress_scroll {
+                    Some(self.last_spread_scroll_offset)
+                } else {
+                    None
+                };
+                if let Some(offset) = desired_offset.as_mut() {
+                    *offset = scroll_offset_after_hand_drag(*offset, pending_pan);
+                    scroll_area = scroll_area.scroll_offset(*offset);
+                }
+                let scroll_output = scroll_area.show(ui, |ui| {
+                    ui.add_space(20.0);
+                    self.draw_row(ui, &pages, slot_width, target_width, false);
+                    ui.add_space(24.0);
+                });
+                self.last_spread_scroll_offset = scroll_output.state.offset;
+                self.last_spread_row_stride = row_stride;
+                self.last_spread_slot_width = slot_width;
+                self.last_spread_content_width = row_content_width;
+                self.zoom_anchor_pending = false;
+                self.zoom_anchor_pointer = None;
+            }
+
+            // Record every frame in the tab model. Tab switches therefore use the
+            // latest ScrollArea offset even when the top visible page did not change.
+            self.record_active_position();
+
+            // One drag surface spans the entire document viewport. This is deliberately
+            // created after page/link hit targets so Hand Tool captures the drag even in
+            // the gaps between pages and after the pointer leaves the page it started on.
+            let (space_down, primary_down, pointer_position) = ctx.input(|input| {
+                (
+                    input.key_down(egui::Key::Space),
+                    input.pointer.button_down(egui::PointerButton::Primary),
+                    input.pointer.interact_pos(),
+                )
+            });
+            let pan_mode = self.hand_tool || space_down || self.space_pan_used;
+            if pan_mode {
+                let pan_response = ui.interact(
+                    viewport_rect,
+                    egui::Id::new(("pdf_viewport_hand_pan", self.generation)),
+                    // Drag-only sense leaves ordinary clicks available to PDF hyperlinks.
+                    egui::Sense::drag(),
+                );
+                if pan_response.drag_started() && primary_down {
+                    self.pan_dragging = true;
+                    self.pan_last_pointer = pointer_position;
+                    if space_down {
+                        self.space_pan_used = true;
+                    }
+                }
+                if self.pan_dragging && primary_down {
+                    if let Some(position) = pointer_position {
+                        if let Some(previous) = self.pan_last_pointer {
+                            // Scroll offsets move opposite to pointer movement so the
+                            // document follows the hand. Applied in the next frame before
+                            // ScrollArea lays out the virtualized page rows.
+                            self.pending_hand_pan_delta += position - previous;
+                        }
+                        self.pan_last_pointer = Some(position);
+                    }
+                    ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+                    ctx.request_repaint();
+                }
+                if pan_response.hovered() && !self.pan_dragging {
+                    ctx.set_cursor_icon(egui::CursorIcon::Grab);
+                }
+                if pan_response.drag_stopped() || !primary_down {
+                    self.pan_dragging = false;
+                    self.pan_last_pointer = None;
+                }
+            } else if !primary_down {
+                self.pan_dragging = false;
+                self.pan_last_pointer = None;
+            }
+
+            let indicator_pages = self.pages_for_row(self.row_for_page(self.page_index));
+            self.paint_page_indicator(ctx, viewport_rect, &indicator_pages);
+        });
+    }
+
+    pub(in crate::app) fn draw_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        page_indices: &[usize],
+        slot_width: f32,
+        target_width: i32,
+        center_cover_right: bool,
+    ) -> f32 {
+        if page_indices.is_empty() {
+            return 0.0;
+        }
+        let tile_mode = target_width > TILE_RENDER_THRESHOLD;
+        let preview_width = if tile_mode {
+            TILE_PREVIEW_WIDTH.min(target_width)
+        } else {
+            target_width
+        };
+        let mut estimated_page_height = slot_width * 1.42;
+        for page_index in page_indices.iter().copied() {
+            let key = self.texture_key(page_index, preview_width);
+            self.request_texture(&key);
+            estimated_page_height =
+                estimated_page_height.max(slot_width / self.page_aspect_ratio(page_index).max(0.1));
+        }
+        let columns = page_indices.len();
+        let row_width = slot_width * columns as f32 + PAGE_GAP * columns.saturating_sub(1) as f32;
+        let available_width = ui.available_width();
+        let row_height =
+            estimated_page_height.max(slot_width * self.max_page_height_ratio()) + ROW_GAP;
+        let (row_rect, _) = ui.allocate_exact_size(
+            Vec2::new(row_width.max(available_width), row_height),
+            egui::Sense::hover(),
+        );
+        let centered_left = row_rect.left()
+            + ((available_width - row_width).max(0.0) * 0.5)
+            + self.page_pan_offset.x;
+        let start_x = if center_cover_right && self.settings.continuous && page_indices.len() == 1 {
+            centered_left + slot_width + PAGE_GAP
+        } else {
+            centered_left
+        };
+
+        for (column, page_index) in page_indices.iter().copied().enumerate() {
+            let key = self.texture_key(page_index, preview_width);
+            let texture = self.cached_texture_for_display(&key);
+            let aspect = self.page_aspect_ratio(page_index).max(0.1);
+            let display_height = slot_width / aspect;
+            let display_size = Vec2::new(slot_width, display_height);
+            let image_rect = Rect::from_min_size(
+                egui::pos2(
+                    start_x + column as f32 * (slot_width + PAGE_GAP),
+                    row_rect.top() + self.page_pan_offset.y,
+                ),
+                display_size,
+            );
+            ui.painter()
+                .rect_filled(image_rect.expand(5.0), 2.0, Color32::from_black_alpha(65));
+            ui.painter().rect_filled(image_rect, 0.0, Color32::WHITE);
+            if let Some(texture) = texture {
+                ui.painter().image(
+                    texture.id(),
+                    image_rect,
+                    Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            } else {
+                ui.painter()
+                    .rect_filled(image_rect, 0.0, Color32::from_gray(48));
+                ui.painter().text(
+                    image_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    format!("Rendering page {}…", page_index + 1),
+                    egui::FontId::proportional(14.0),
+                    Color32::LIGHT_GRAY,
+                );
+            }
+
+            let tile_supported = self.document_path.as_ref().map_or(true, |path| {
+                !self
+                    .tile_unsupported_pages
+                    .contains(&(path.clone(), page_index))
+            });
+            if tile_mode && tile_supported {
+                let (full_width, full_height) = tile_raster_dimensions(target_width, aspect);
+                self.draw_visible_tiles(ui, page_index, image_rect, full_width, full_height);
+            }
+            for (hit_index, hit) in self.search_hits.iter().enumerate() {
+                if hit.page_index != page_index {
+                    continue;
+                }
+                let active = self.active_search_hit == Some(hit_index);
+                for bounds in hit.bounds.iter().copied() {
+                    let [x0, y0, x1, y1] = self.transform_pdf_bounds(page_index, bounds);
+                    let highlight = Rect::from_min_max(
+                        egui::pos2(
+                            image_rect.left() + x0 * image_rect.width(),
+                            image_rect.top() + y0 * image_rect.height(),
+                        ),
+                        egui::pos2(
+                            image_rect.left() + x1 * image_rect.width(),
+                            image_rect.top() + y1 * image_rect.height(),
+                        ),
+                    );
+                    let fill = if active { 112 } else { 48 };
+                    let stroke = if active { 220 } else { 110 };
+                    ui.painter().rect_filled(
+                        highlight,
+                        1.0,
+                        Color32::from_rgba_unmultiplied(255, 210, 55, fill),
+                    );
+                    if active {
+                        ui.painter().rect_stroke(
+                            highlight,
+                            1.0,
+                            egui::Stroke::new(
+                                1.0_f32,
+                                Color32::from_rgba_unmultiplied(235, 145, 20, stroke),
+                            ),
+                        );
+                    }
+                }
+            }
+
+            let (
+                right_dragging,
+                primary_down,
+                space_down,
+                pointer_delta,
+                pointer_position,
+                any_click,
+            ) = ui.input(|input| {
+                (
+                    input.pointer.button_down(egui::PointerButton::Secondary),
+                    input.pointer.button_down(egui::PointerButton::Primary),
+                    input.key_down(egui::Key::Space),
+                    input.pointer.delta(),
+                    input.pointer.interact_pos(),
+                    input.pointer.any_click(),
+                )
+            });
+            if self.space_pan_used && !space_down && !primary_down {
+                self.space_pan_used = false;
+            }
+            let pan_mode = self.hand_tool || space_down || self.space_pan_used;
+            // Page-level drag is reserved for rectangular selection. Hand panning is
+            // handled by one viewport-wide response in document_area(), so it keeps
+            // working when the pointer crosses page edges or gaps between pages.
+            let page_response = ui.interact(
+                image_rect,
+                egui::Id::new(("pdf_page_selection", self.generation, page_index)),
+                if pan_mode {
+                    egui::Sense::click()
+                } else {
+                    egui::Sense::click_and_drag()
+                },
+            );
+
+            // Clicking outside the active rectangle dismisses the old selection.
+            // This is evaluated while the selected page is still part of the visible rows.
+            if any_click {
+                if let Some(selection) = self.text_selection {
+                    if selection.page_index == page_index {
+                        let selected_rect = Rect::from_min_max(
+                            egui::pos2(
+                                image_rect.left()
+                                    + selection.bounds[0].min(selection.bounds[2])
+                                        * image_rect.width(),
+                                image_rect.top()
+                                    + selection.bounds[1].min(selection.bounds[3])
+                                        * image_rect.height(),
+                            ),
+                            egui::pos2(
+                                image_rect.left()
+                                    + selection.bounds[0].max(selection.bounds[2])
+                                        * image_rect.width(),
+                                image_rect.top()
+                                    + selection.bounds[1].max(selection.bounds[3])
+                                        * image_rect.height(),
+                            ),
+                        );
+                        if pointer_position
+                            .map_or(true, |position| !selected_rect.contains(position))
+                        {
+                            self.text_selection = None;
+                        }
+                    } else if page_response.clicked() {
+                        self.text_selection = None;
+                    }
+                }
+            }
+
+            // Right-button drag remains available as a secondary pan gesture.
+            if page_response.hovered() && right_dragging {
+                self.page_pan_offset += pointer_delta;
+                let pan_limit = ui.clip_rect().size() * 0.70;
+                self.page_pan_offset.x = self.page_pan_offset.x.clamp(-pan_limit.x, pan_limit.x);
+                self.page_pan_offset.y = self.page_pan_offset.y.clamp(-pan_limit.y, pan_limit.y);
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                ui.ctx().request_repaint();
+            }
+
+            // Left drag creates an area selection only in selection mode.
+            if page_response.drag_started() && !right_dragging && !pan_mode {
+                if let Some(position) = page_response.interact_pointer_pos() {
+                    let point = [
+                        ((position.x - image_rect.left()) / image_rect.width().max(1.0))
+                            .clamp(0.0, 1.0),
+                        ((position.y - image_rect.top()) / image_rect.height().max(1.0))
+                            .clamp(0.0, 1.0),
+                    ];
+                    self.text_selection = Some(TextSelection {
+                        page_index,
+                        bounds: [point[0], point[1], point[0], point[1]],
+                    });
+                    self.text_selection_dragging = true;
+                }
+            }
+
+            if page_response.hovered() {
+                if right_dragging {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                } else if pan_mode {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                } else {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                }
+            }
+
+            if self.text_selection_dragging
+                && self
+                    .text_selection
+                    .is_some_and(|selection| selection.page_index == page_index)
+            {
+                if let Some(position) = page_response.interact_pointer_pos() {
+                    let point = [
+                        ((position.x - image_rect.left()) / image_rect.width().max(1.0))
+                            .clamp(0.0, 1.0),
+                        ((position.y - image_rect.top()) / image_rect.height().max(1.0))
+                            .clamp(0.0, 1.0),
+                    ];
+                    if let Some(selection) = self.text_selection.as_mut() {
+                        selection.bounds[2] = point[0];
+                        selection.bounds[3] = point[1];
+                    }
+                }
+                if page_response.drag_stopped() {
+                    self.text_selection_dragging = false;
+                    if let Some(selection) = self.text_selection {
+                        let width = (selection.bounds[2] - selection.bounds[0]).abs();
+                        let height = (selection.bounds[3] - selection.bounds[1]).abs();
+                        if width > 0.002 || height > 0.002 {
+                            self.copy_page_text();
+                        } else {
+                            self.text_selection = None;
+                        }
+                    }
+                }
+            }
+            if let Some(selection) = self
+                .text_selection
+                .filter(|selection| selection.page_index == page_index)
+            {
+                let rect = Rect::from_min_max(
+                    egui::pos2(
+                        image_rect.left()
+                            + selection.bounds[0].min(selection.bounds[2]) * image_rect.width(),
+                        image_rect.top()
+                            + selection.bounds[1].min(selection.bounds[3]) * image_rect.height(),
+                    ),
+                    egui::pos2(
+                        image_rect.left()
+                            + selection.bounds[0].max(selection.bounds[2]) * image_rect.width(),
+                        image_rect.top()
+                            + selection.bounds[1].max(selection.bounds[3]) * image_rect.height(),
+                    ),
+                );
+                ui.painter().rect_filled(
+                    rect,
+                    1.0,
+                    Color32::from_rgba_unmultiplied(70, 135, 245, 72),
+                );
+                ui.painter().rect_stroke(
+                    rect,
+                    1.0,
+                    egui::Stroke::new(1.0_f32, Color32::from_rgb(90, 155, 255)),
+                );
+
+                // A compact close affordance stays attached to the selection geometry.
+                if rect.width() >= 18.0 && rect.height() >= 18.0 {
+                    let close_rect = Rect::from_center_size(
+                        egui::pos2(rect.right() - 9.0, rect.top() + 9.0),
+                        Vec2::splat(18.0),
+                    );
+                    let close_response = ui.interact(
+                        close_rect,
+                        egui::Id::new(("clear_text_selection", self.generation, page_index)),
+                        egui::Sense::click(),
+                    );
+                    ui.painter()
+                        .rect_filled(close_rect, 5.0, Color32::from_rgb(35, 82, 145));
+                    ui.painter().text(
+                        close_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "×",
+                        egui::FontId::proportional(15.0),
+                        Color32::WHITE,
+                    );
+                    if close_response.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if close_response.clicked() {
+                        self.text_selection = None;
+                        self.text_selection_dragging = false;
+                    }
+                }
+            }
+            page_response.context_menu(|ui| {
+                if ui.button("Copy text from this page").clicked() {
+                    self.text_selection = None;
+                    self.page_index = page_index;
+                    self.copy_page_text();
+                    ui.close_menu();
+                }
+                if ui.button("Add / remove favorite").clicked() {
+                    self.page_index = page_index;
+                    self.toggle_favorite();
+                    ui.close_menu();
+                }
+                if ui.button("Fit page").clicked() {
+                    self.settings.fit_page = true;
+                    self.settings.fit_width = false;
+                    self.settings.fit_height = false;
+                    ui.close_menu();
+                }
+                if ui.button("Document properties").clicked() {
+                    self.show_properties = true;
+                    ui.close_menu();
+                }
+            });
+
+            let links = self
+                .document_path
+                .as_ref()
+                .and_then(|path| self.page_links.get(path))
+                .and_then(|pages| pages.get(&page_index))
+                .cloned()
+                .unwrap_or_default();
+            for (link_index, link) in links.into_iter().enumerate() {
+                // Reuse the exact same per-page transform as search highlights and
+                // text selection. This also accounts for Auto-Rotate Wide Pages.
+                let [x0, y0, x1, y1] = self.transform_pdf_bounds(page_index, link.bounds);
+                let link_rect = Rect::from_min_max(
+                    egui::pos2(
+                        image_rect.left() + x0 * image_rect.width(),
+                        image_rect.top() + y0 * image_rect.height(),
+                    ),
+                    egui::pos2(
+                        image_rect.left() + x1 * image_rect.width(),
+                        image_rect.top() + y1 * image_rect.height(),
+                    ),
+                );
+                let response = ui.interact(
+                    link_rect,
+                    egui::Id::new(("pdf_link", self.generation, page_index, link_index)),
+                    egui::Sense::click(),
+                );
+                if response.hovered() && !self.hand_tool {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                } else if response.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                }
+                if response.clicked() {
+                    match link.target {
+                        PdfLinkTarget::InternalPage(target) => self.go_to_page(target),
+                        PdfLinkTarget::ExternalUri(uri) => {
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(uri));
+                        }
+                    }
+                }
+            }
+        }
+        row_height
+    }
+
+    pub(in crate::app) fn draw_visible_tiles(
+        &mut self,
+        ui: &mut egui::Ui,
+        page_index: usize,
+        image_rect: Rect,
+        full_width: i32,
+        full_height: i32,
+    ) {
+        let specs = visible_tile_specs(
+            image_rect,
+            ui.clip_rect(),
+            full_width,
+            full_height,
+            TILE_SIZE,
+        );
+        for tile in specs {
+            let key = self.tile_texture_key(page_index, tile);
+            self.request_tile_texture(&key);
+            let Some(texture) = self.cached_tile_texture(&key) else {
+                continue;
+            };
+            let left = image_rect.left() + image_rect.width() * tile.x as f32 / full_width as f32;
+            let top = image_rect.top() + image_rect.height() * tile.y as f32 / full_height as f32;
+            let right = image_rect.left()
+                + image_rect.width() * (tile.x + tile.width) as f32 / full_width as f32;
+            let bottom = image_rect.top()
+                + image_rect.height() * (tile.y + tile.height) as f32 / full_height as f32;
+            let tile_rect = Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom));
+            ui.painter().image(
+                texture.id(),
+                tile_rect,
+                Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+    }
+
+    pub(in crate::app) fn paint_page_indicator(
+        &self,
+        ctx: &egui::Context,
+        viewport: Rect,
+        visible_row_pages: &[usize],
+    ) {
+        if self.page_count == 0 {
+            return;
+        }
+
+        let mut pages = visible_row_pages.to_vec();
+        pages.sort_unstable();
+        pages.dedup();
+        let label = match (pages.first(), pages.last()) {
+            (Some(first), Some(last)) if first != last => {
+                format!("Pages {}–{} / {}", first + 1, last + 1, self.page_count)
+            }
+            (Some(page), _) => format!("Page {} / {}", page + 1, self.page_count),
+            _ => format!("Page {} / {}", self.page_index + 1, self.page_count),
+        };
+        let font_id = egui::FontId::proportional(13.0);
+        let galley = ctx.fonts(|fonts| fonts.layout_no_wrap(label, font_id, Color32::WHITE));
+        let size = galley.size() + Vec2::new(20.0, 12.0);
+        let rect = Rect::from_min_size(
+            egui::pos2(
+                viewport.right() - size.x - 18.0,
+                viewport.bottom() - size.y - 18.0,
+            ),
+            size,
+        );
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("ddpdf_fixed_page_indicator"),
+        ));
+        painter.rect_filled(rect, 8.0, Color32::from_black_alpha(210));
+        painter.rect_stroke(
+            rect,
+            8.0,
+            egui::Stroke::new(1.0_f32, Color32::from_gray(105)),
+        );
+        painter.galley(rect.min + Vec2::new(10.0, 6.0), galley, Color32::WHITE);
+    }
+}
