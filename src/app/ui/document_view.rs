@@ -338,6 +338,7 @@ impl DdPdfApp {
         let mut estimated_page_height = slot_width * 1.42;
         for page_index in page_indices.iter().copied() {
             let key = self.texture_key(page_index, preview_width);
+            self.drawing.textures.insert(key.clone());
             self.request_texture(&key);
             estimated_page_height =
                 estimated_page_height.max(slot_width / self.page_aspect_ratio(page_index).max(0.1));
@@ -719,6 +720,7 @@ impl DdPdfApp {
         );
         for tile in specs {
             let key = self.tile_texture_key(page_index, tile);
+            self.drawing.tiles.insert(key.clone());
             self.request_tile_texture(&key);
             let Some(texture) = self.cached_tile_texture(&key) else {
                 continue;

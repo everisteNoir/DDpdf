@@ -149,6 +149,12 @@ impl DdPdfApp {
         }
         let current = self.document_path.clone().unwrap_or_default();
         let other_doc = |path: &PathBuf| *path != current;
+        // Never release what is on screen: it would only be rendered again.
+        let (on_screen, drawing) = (&self.on_screen, &self.drawing);
+        let page_free =
+            |key: &TextureKey| !on_screen.textures.contains(key) && !drawing.textures.contains(key);
+        let tile_free =
+            |key: &TileTextureKey| !on_screen.tiles.contains(key) && !drawing.tiles.contains(key);
 
         let mut freed = evict_oldest(
             &mut self.tile_texture_cache,
@@ -156,7 +162,7 @@ impl DdPdfApp {
             0,
             want,
             0,
-            |key| other_doc(&key.document_path),
+            |key| other_doc(&key.document_path) && tile_free(key),
         );
         freed = evict_oldest(
             &mut self.thumbnail_cache,
@@ -164,7 +170,7 @@ impl DdPdfApp {
             0,
             want,
             freed,
-            |key| other_doc(&key.document_path),
+            |key| other_doc(&key.document_path) && page_free(key),
         );
         freed = evict_oldest(
             &mut self.texture_cache,
@@ -172,7 +178,7 @@ impl DdPdfApp {
             0,
             want,
             freed,
-            |key| other_doc(&key.document_path),
+            |key| other_doc(&key.document_path) && page_free(key),
         );
         freed = evict_oldest(
             &mut self.tile_texture_cache,
@@ -180,7 +186,7 @@ impl DdPdfApp {
             keep_tiles,
             want,
             freed,
-            |_| true,
+            tile_free,
         );
         freed = evict_oldest(
             &mut self.thumbnail_cache,
@@ -188,7 +194,7 @@ impl DdPdfApp {
             keep_thumbnails,
             want,
             freed,
-            |_| true,
+            page_free,
         );
         evict_oldest(
             &mut self.texture_cache,
@@ -196,7 +202,7 @@ impl DdPdfApp {
             keep_pages,
             want,
             freed,
-            |_| true,
+            page_free,
         );
     }
 }

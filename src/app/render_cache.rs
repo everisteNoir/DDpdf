@@ -2,6 +2,30 @@
 
 use crate::app::*;
 
+/// Keys of bitmaps that are on screen (or prefetched for the next row).
+#[derive(Debug, Default)]
+pub(in crate::app) struct OnScreen {
+    pub(in crate::app) textures: HashSet<TextureKey>,
+    pub(in crate::app) tiles: HashSet<TileTextureKey>,
+}
+
+/// Removes the oldest entry that `protected` does not cover. Returns `false`
+/// when every remaining entry is protected, so callers may exceed a limit
+/// rather than evict something that is on screen.
+pub(in crate::app) fn evict_oldest_unprotected<K: Eq + std::hash::Hash + Clone>(
+    cache: &mut HashMap<K, TextureHandle>,
+    order: &mut VecDeque<K>,
+    protected: impl Fn(&K) -> bool,
+) -> bool {
+    let Some(position) = order.iter().position(|key| !protected(key)) else {
+        return false;
+    };
+    if let Some(key) = order.remove(position) {
+        cache.remove(&key);
+    }
+    true
+}
+
 impl DdPdfApp {
     pub(in crate::app) fn insert_texture(&mut self, key: TextureKey, texture: TextureHandle) {
         self.texture_cache.insert(key.clone(), texture);
@@ -14,11 +38,17 @@ impl DdPdfApp {
         self.thumbnail_cache.insert(key.clone(), texture);
         self.thumbnail_order.retain(|existing| existing != &key);
         self.thumbnail_order.push_back(key);
+        let (on_screen, drawing) = (&self.on_screen, &self.drawing);
+        let protected =
+            |key: &TextureKey| on_screen.textures.contains(key) || drawing.textures.contains(key);
         while self.thumbnail_cache.len() > THUMBNAIL_CACHE_LIMIT {
-            let Some(oldest) = self.thumbnail_order.pop_front() else {
+            if !evict_oldest_unprotected(
+                &mut self.thumbnail_cache,
+                &mut self.thumbnail_order,
+                protected,
+            ) {
                 break;
-            };
-            self.thumbnail_cache.remove(&oldest);
+            }
         }
         self.release_cache_for_memory_pressure();
     }
@@ -54,30 +84,45 @@ impl DdPdfApp {
         // Enforce per-cache limits first, then the combined byte estimate. When
         // the byte budget is exceeded, discard high-resolution detail tiles before
         // page previews so every visible page retains a low-resolution fallback.
+        // Bitmaps on screen are never evicted: when they alone exceed a limit,
+        // the limit gives way instead of the cache re-rendering them forever.
+        let (on_screen, drawing) = (&self.on_screen, &self.drawing);
+        let page_protected =
+            |key: &TextureKey| on_screen.textures.contains(key) || drawing.textures.contains(key);
+        let tile_protected =
+            |key: &TileTextureKey| on_screen.tiles.contains(key) || drawing.tiles.contains(key);
         while self.tile_texture_cache.len() > TILE_TEXTURE_CACHE_LIMIT {
-            let Some(oldest) = self.tile_texture_order.pop_front() else {
+            if !evict_oldest_unprotected(
+                &mut self.tile_texture_cache,
+                &mut self.tile_texture_order,
+                tile_protected,
+            ) {
                 break;
-            };
-            self.tile_texture_cache.remove(&oldest);
+            }
         }
         while self.texture_cache.len() > TEXTURE_CACHE_LIMIT {
-            let Some(oldest) = self.texture_order.pop_front() else {
+            if !evict_oldest_unprotected(
+                &mut self.texture_cache,
+                &mut self.texture_order,
+                page_protected,
+            ) {
                 break;
-            };
-            self.texture_cache.remove(&oldest);
+            }
         }
         while self.estimated_texture_cache_bytes() > TEXTURE_CACHE_BUDGET_BYTES {
-            if self.tile_texture_cache.len() > 1 {
-                if let Some(oldest) = self.tile_texture_order.pop_front() {
-                    self.tile_texture_cache.remove(&oldest);
-                    continue;
-                }
+            if evict_oldest_unprotected(
+                &mut self.tile_texture_cache,
+                &mut self.tile_texture_order,
+                tile_protected,
+            ) {
+                continue;
             }
-            if self.texture_cache.len() > 1 {
-                if let Some(oldest) = self.texture_order.pop_front() {
-                    self.texture_cache.remove(&oldest);
-                    continue;
-                }
+            if evict_oldest_unprotected(
+                &mut self.texture_cache,
+                &mut self.texture_order,
+                page_protected,
+            ) {
+                continue;
             }
             break;
         }
@@ -216,9 +261,11 @@ impl DdPdfApp {
         let Some(key) = self.best_cached_texture_key(requested) else {
             // No page-sized bitmap yet: show the sidebar thumbnail as a blurry
             // placeholder until the real render arrives.
-            let key = best_cached_resolution(requested, self.thumbnail_cache.keys())?;
-            return self.thumbnail_cache.get(key).cloned();
+            let key = best_cached_resolution(requested, self.thumbnail_cache.keys())?.clone();
+            self.drawing.textures.insert(key.clone());
+            return self.thumbnail_cache.get(&key).cloned();
         };
+        self.drawing.textures.insert(key.clone());
         self.texture_order.retain(|existing| existing != &key);
         self.texture_order.push_back(key.clone());
         self.texture_cache.get(&key).cloned()
@@ -250,6 +297,7 @@ impl DdPdfApp {
         };
         for page in self.pages_for_row(next_row) {
             let key = self.texture_key(page, prefetch_width);
+            self.drawing.textures.insert(key.clone());
             self.request_prefetch_texture(&key);
         }
     }
@@ -512,4 +560,36 @@ pub(in crate::app) fn visible_tile_specs(
     });
     result.truncate(64);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::evict_oldest_unprotected;
+    use eframe::egui::{self, Color32, ColorImage, TextureOptions};
+    use std::collections::{HashMap, VecDeque};
+
+    #[test]
+    fn eviction_skips_protected_entries_and_stops_when_only_they_remain() {
+        let ctx = egui::Context::default();
+        let mut cache = HashMap::new();
+        let mut order = VecDeque::new();
+        for key in 0..4_u32 {
+            let texture = ctx.load_texture(
+                "t",
+                ColorImage::new([4, 4], Color32::WHITE),
+                TextureOptions::LINEAR,
+            );
+            cache.insert(key, texture);
+            order.push_back(key);
+        }
+        // 0 and 2 are on screen: the oldest unprotected entry (1) goes first.
+        let protected = |key: &u32| *key == 0 || *key == 2;
+        assert!(evict_oldest_unprotected(&mut cache, &mut order, protected));
+        assert_eq!(order, VecDeque::from(vec![0, 2, 3]));
+        assert!(evict_oldest_unprotected(&mut cache, &mut order, protected));
+        assert_eq!(order, VecDeque::from(vec![0, 2]));
+        // Only on-screen entries are left: nothing more is evicted.
+        assert!(!evict_oldest_unprotected(&mut cache, &mut order, protected));
+        assert_eq!(cache.len(), 2);
+    }
 }

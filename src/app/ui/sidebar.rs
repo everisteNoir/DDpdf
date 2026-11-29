@@ -167,6 +167,7 @@ impl DdPdfApp {
         egui::ScrollArea::vertical().show_rows(ui, 158.0, self.page_count, |ui, rows| {
             for page_index in rows {
                 let key = self.texture_key(page_index, THUMBNAIL_TARGET_WIDTH);
+                self.drawing.textures.insert(key.clone());
                 // Sidebar thumbnails are speculative/background work. They must
                 // never delay the full-resolution page currently in the viewport.
                 self.request_prefetch_texture(&key);
