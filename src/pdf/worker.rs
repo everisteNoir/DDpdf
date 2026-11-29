@@ -78,6 +78,9 @@ pub struct PdfWorker {
     // Prefetch and document-detail work are deliberately lower priority than
     // visible rendering, search and user-triggered extraction.
     background_tx: SyncSender<Request>,
+    // Rung after every queued request or control message. The idle worker
+    // blocks on it instead of polling, so it costs nothing while nothing happens.
+    wake_tx: Sender<()>,
     event_rx: Receiver<PdfEvent>,
 }
 
@@ -88,6 +91,7 @@ impl PdfWorker {
         let (control_tx, control_rx) = mpsc::channel::<ControlRequest>();
         let (request_tx, request_rx) = mpsc::sync_channel::<Request>(12);
         let (background_tx, background_rx) = mpsc::sync_channel::<Request>(4);
+        let (wake_tx, wake_rx) = mpsc::channel::<()>();
         let (event_tx, event_rx) = mpsc::channel::<PdfEvent>();
         let event_tx = EventSender {
             tx: event_tx,
@@ -97,7 +101,7 @@ impl PdfWorker {
         let startup_error_tx = event_tx.clone();
         let spawn_result = thread::Builder::new()
             .name("ddpdfium-worker".to_owned())
-            .spawn(move || worker_main(control_rx, request_rx, background_rx, event_tx));
+            .spawn(move || worker_main(control_rx, request_rx, background_rx, wake_rx, event_tx));
 
         if let Err(error) = spawn_result {
             let _ = startup_error_tx.send(PdfEvent::WorkerFailed(format!(
@@ -109,25 +113,38 @@ impl PdfWorker {
             control_tx,
             request_tx,
             background_tx,
+            wake_tx,
             event_rx,
         }
+    }
+
+    /// Wakes the worker after something was queued for it.
+    fn ring(&self) {
+        let _ = self.wake_tx.send(());
     }
 
     pub fn open(&self, generation: u64, path: PathBuf) -> Result<(), String> {
         self.control_tx
             .send(ControlRequest::Open { generation, path })
-            .map_err(|error| format!("PDF worker is unavailable: {error}"))
+            .map_err(|error| format!("PDF worker is unavailable: {error}"))?;
+        self.ring();
+        Ok(())
     }
 
     pub fn close(&self, generation: u64) -> Result<(), String> {
         self.control_tx
             .send(ControlRequest::Close { generation })
-            .map_err(|error| format!("PDF worker is unavailable: {error}"))
+            .map_err(|error| format!("PDF worker is unavailable: {error}"))?;
+        self.ring();
+        Ok(())
     }
 
     fn queue_details_request(&self, request: Request) -> Result<(), String> {
         match self.background_tx.try_send(request) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.ring();
+                Ok(())
+            }
             Err(TrySendError::Full(_)) => Err("Background queue is full".to_owned()),
             Err(TrySendError::Disconnected(_)) => Err("PDF worker has stopped".to_owned()),
         }
@@ -151,7 +168,10 @@ impl PdfWorker {
 
     pub fn request_page(&self, request: PdfRenderRequest) -> Result<(), String> {
         match self.request_tx.try_send(Request::Render(request)) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.ring();
+                Ok(())
+            }
             Err(TrySendError::Full(_)) => Err("Render queue is full; retrying shortly".to_owned()),
             Err(TrySendError::Disconnected(_)) => Err("PDF worker has stopped".to_owned()),
         }
@@ -159,7 +179,10 @@ impl PdfWorker {
 
     pub fn prefetch_page(&self, request: PdfRenderRequest) -> Result<(), String> {
         match self.background_tx.try_send(Request::Render(request)) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.ring();
+                Ok(())
+            }
             Err(TrySendError::Full(_)) => Err("Background queue is full".to_owned()),
             Err(TrySendError::Disconnected(_)) => Err("PDF worker has stopped".to_owned()),
         }
@@ -180,7 +203,10 @@ impl PdfWorker {
             match_case,
             whole_word,
         }) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.ring();
+                Ok(())
+            }
             Err(TrySendError::Full(_)) => Err("PDF worker queue is full; retry shortly".to_owned()),
             Err(TrySendError::Disconnected(_)) => Err("PDF worker has stopped".to_owned()),
         }
@@ -197,7 +223,10 @@ impl PdfWorker {
             page_index,
             normalized_rect,
         }) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.ring();
+                Ok(())
+            }
             Err(TrySendError::Full(_)) => Err("PDF worker queue is full; retry shortly".to_owned()),
             Err(TrySendError::Disconnected(_)) => Err("PDF worker has stopped".to_owned()),
         }
@@ -208,7 +237,10 @@ impl PdfWorker {
             generation,
             destination,
         }) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.ring();
+                Ok(())
+            }
             Err(TrySendError::Full(_)) => Err("PDF worker queue is full; retry shortly".to_owned()),
             Err(TrySendError::Disconnected(_)) => Err("PDF worker has stopped".to_owned()),
         }
@@ -225,7 +257,10 @@ impl PdfWorker {
             index,
             destination,
         }) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.ring();
+                Ok(())
+            }
             Err(TrySendError::Full(_)) => Err("PDF worker queue is full; retry shortly".to_owned()),
             Err(TrySendError::Disconnected(_)) => Err("PDF worker has stopped".to_owned()),
         }
@@ -236,7 +271,10 @@ impl PdfWorker {
             generation,
             directory,
         }) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.ring();
+                Ok(())
+            }
             Err(TrySendError::Full(_)) => Err("PDF worker queue is full; retry shortly".to_owned()),
             Err(TrySendError::Disconnected(_)) => Err("PDF worker has stopped".to_owned()),
         }
@@ -250,6 +288,7 @@ impl PdfWorker {
 impl Drop for PdfWorker {
     fn drop(&mut self) {
         let _ = self.control_tx.send(ControlRequest::Shutdown);
+        self.ring();
     }
 }
 
@@ -257,6 +296,7 @@ pub(super) fn worker_main(
     control_rx: Receiver<ControlRequest>,
     request_rx: Receiver<Request>,
     background_rx: Receiver<Request>,
+    wake_rx: Receiver<()>,
     event_tx: EventSender,
 ) {
     let bindings = match bind_pdfium() {
@@ -331,7 +371,16 @@ pub(super) fn worker_main(
             // An empty queue is the normal idle state between page renders.
             // Keep the worker alive so a later Open/Render request can reuse
             // the same PDFium binding and thread.
-            WorkerRequestPoll::Idle => continue,
+            WorkerRequestPoll::Idle => {
+                // Sleep until the UI queues something. A ring that arrived while
+                // the queues were being checked is still pending, so no work is
+                // missed; drain the extra rings so one batch wakes us once.
+                if wake_rx.recv().is_err() {
+                    return;
+                }
+                while wake_rx.try_recv().is_ok() {}
+                continue;
+            }
             // Exit only after both request senders have been dropped. Normal
             // application shutdown is handled by ControlRequest::Shutdown.
             WorkerRequestPoll::Disconnected => break,
@@ -630,25 +679,11 @@ pub(super) fn receive_worker_request(
         }
     }
 
+    // Both queues are empty. This is NOT a shutdown signal: the worker simply
+    // waits for the next ring (see `worker_main`).
     match background_rx.try_recv() {
-        Ok(request) => return WorkerRequestPoll::Request(request),
-        Err(TryRecvError::Empty | TryRecvError::Disconnected) => {}
-    }
-
-    // Wait briefly on the visible queue so the loop can re-check the separate
-    // control channel (Open/Close/Shutdown) frequently. A timeout is NOT a
-    // shutdown signal: it simply means the worker is temporarily idle.
-    match priority_rx.recv_timeout(std::time::Duration::from_millis(8)) {
         Ok(request) => WorkerRequestPoll::Request(request),
-        Err(RecvTimeoutError::Timeout) => match background_rx.try_recv() {
-            Ok(request) => WorkerRequestPoll::Request(request),
-            Err(TryRecvError::Empty | TryRecvError::Disconnected) => WorkerRequestPoll::Idle,
-        },
-        Err(RecvTimeoutError::Disconnected) => match background_rx.try_recv() {
-            Ok(request) => WorkerRequestPoll::Request(request),
-            Err(TryRecvError::Empty) => WorkerRequestPoll::Idle,
-            Err(TryRecvError::Disconnected) => WorkerRequestPoll::Disconnected,
-        },
+        Err(TryRecvError::Empty | TryRecvError::Disconnected) => WorkerRequestPoll::Idle,
     }
 }
 
@@ -761,8 +796,8 @@ mod tests {
         let (visible_tx, visible_rx) = mpsc::sync_channel(1);
         let (_background_tx, background_rx) = mpsc::sync_channel(1);
 
-        // This reproduces the v0.2.7 regression: a quiet 8 ms interval must
-        // not be interpreted as a disconnected worker.
+        // This reproduces the v0.2.7 regression: an empty queue must not be
+        // interpreted as a disconnected worker.
         assert!(matches!(
             receive_worker_request(&visible_rx, &background_rx),
             WorkerRequestPoll::Idle

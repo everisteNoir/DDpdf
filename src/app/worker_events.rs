@@ -198,6 +198,10 @@ impl DdPdfApp {
                         } else if !self.texture_cache.contains_key(&key) {
                             self.insert_texture(key, texture);
                         }
+                        // The open status says "rendering…" until a page arrives.
+                        if self.status.ends_with(" · rendering…") {
+                            self.status = format!("{} pages", self.page_count);
+                        }
                         if let Some(path) = self.document_path.clone() {
                             self.page_links
                                 .entry(path)

@@ -2,7 +2,8 @@
 
 use super::*;
 
-pub(super) fn safe_attachment_filename(name: &str) -> String {
+/// Turns an attachment name from a PDF into a file name that is safe to save.
+pub fn safe_attachment_filename(name: &str) -> String {
     let sanitized: String = name
         .chars()
         .map(|character| {

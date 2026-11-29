@@ -29,8 +29,8 @@ use self::render_cache::{tile_raster_dimensions, visible_tile_specs};
 use self::shortcuts::{find_shortcut_conflict, shortcut_hint, shortcut_pressed};
 use crate::color::{ColorMode, ColorOptions};
 use crate::pdf::{
-    AttachmentInfo, ColorOptionsKey, OutlineEntry, PdfEvent, PdfLinkArea, PdfLinkTarget,
-    PdfRenderRequest, PdfTileSpec, PdfWorker, SearchHit, SignatureInfo,
+    safe_attachment_filename, AttachmentInfo, ColorOptionsKey, OutlineEntry, PdfEvent, PdfLinkArea,
+    PdfLinkTarget, PdfRenderRequest, PdfTileSpec, PdfWorker, SearchHit, SignatureInfo,
 };
 use crate::settings::{
     any_session_window_in_use, claim_session_window, load_session_window, load_session_windows,

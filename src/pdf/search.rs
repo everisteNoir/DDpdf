@@ -34,27 +34,31 @@ pub(super) fn search_document(
 
         let page_width = page.width().value.max(1.0);
         let page_height = page.height().value.max(1.0);
+        // Glyph boxes cost a PDFium call each, so collect only the text and each
+        // character's PDFium index here; boxes are fetched for matches only.
+        let chars = page_text.chars();
         let mut original_chars = Vec::new();
-        let mut glyph_bounds: Vec<Option<[f32; 4]>> = Vec::new();
-        for character in page_text.chars().iter() {
+        let mut char_indices = Vec::new();
+        for character in chars.iter() {
             let Some(value) = character.unicode_char() else {
                 continue;
             };
-            let bounds = character
+            original_chars.push(value);
+            char_indices.push(character.index());
+        }
+        let glyph_bounds = |index: PdfPageTextCharIndex| -> Option<[f32; 4]> {
+            let character = chars.get(index).ok()?;
+            let rect = character
                 .tight_bounds()
                 .or_else(|_| character.loose_bounds())
-                .ok()
-                .map(|rect| {
-                    [
-                        (rect.left().value / page_width).clamp(0.0, 1.0),
-                        (1.0 - rect.top().value / page_height).clamp(0.0, 1.0),
-                        (rect.right().value / page_width).clamp(0.0, 1.0),
-                        (1.0 - rect.bottom().value / page_height).clamp(0.0, 1.0),
-                    ]
-                });
-            original_chars.push(value);
-            glyph_bounds.push(bounds);
-        }
+                .ok()?;
+            Some([
+                (rect.left().value / page_width).clamp(0.0, 1.0),
+                (1.0 - rect.top().value / page_height).clamp(0.0, 1.0),
+                (rect.right().value / page_width).clamp(0.0, 1.0),
+                (1.0 - rect.bottom().value / page_height).clamp(0.0, 1.0),
+            ])
+        };
 
         // Keep a one-to-one character map for ordinary case folding. Characters whose
         // lowercase representation expands to multiple codepoints are retained as-is;
@@ -101,7 +105,11 @@ pub(super) fn search_document(
                 .iter()
                 .copied()
                 .collect();
-            let bounds = merge_glyph_bounds(&glyph_bounds[match_offset..match_end]);
+            let matched_glyphs: Vec<Option<[f32; 4]>> = char_indices[match_offset..match_end]
+                .iter()
+                .map(|index| glyph_bounds(*index))
+                .collect();
+            let bounds = merge_glyph_bounds(&matched_glyphs);
             hits.push(SearchHit {
                 page_index,
                 preview: preview.split_whitespace().collect::<Vec<_>>().join(" "),
