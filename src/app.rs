@@ -18,6 +18,10 @@ use std::time::{Duration, Instant};
 
 const TEXTURE_CACHE_LIMIT: usize = 8;
 const TILE_TEXTURE_CACHE_LIMIT: usize = 48;
+// Sidebar thumbnails live in their own cache. Sharing the 8-entry page cache let
+// visible thumbnails and visible pages evict each other and re-render endlessly.
+const THUMBNAIL_TARGET_WIDTH: i32 = 190;
+const THUMBNAIL_CACHE_LIMIT: usize = 48;
 const TEXTURE_CACHE_BUDGET_BYTES: usize = 96 * 1024 * 1024;
 const TILE_RENDER_THRESHOLD: i32 = 1600;
 const TILE_PREVIEW_WIDTH: i32 = 960;
@@ -150,6 +154,8 @@ pub struct DdPdfApp {
     texture_order: VecDeque<TextureKey>,
     tile_texture_cache: HashMap<TileTextureKey, TextureHandle>,
     tile_texture_order: VecDeque<TileTextureKey>,
+    thumbnail_cache: HashMap<TextureKey, TextureHandle>,
+    thumbnail_order: VecDeque<TextureKey>,
     tile_pending: HashSet<TileTextureKey>,
     // Pages with interactive form widgets retain their full-page preview at
     // high zoom; PDFium's partial matrix+clip path cannot draw form data.
@@ -219,6 +225,11 @@ pub struct DdPdfApp {
     show_properties: bool,
     presentation_mode: bool,
     fullscreen_mode: bool,
+    // Last fullscreen state sent to the window. Viewport commands request a
+    // repaint, so sending one every frame would keep the UI redrawing forever.
+    applied_fullscreen_mode: Option<bool>,
+    // Handed to the PDF worker so finished work wakes the on-demand UI loop.
+    egui_ctx: egui::Context,
     back_history: Vec<usize>,
     forward_history: Vec<usize>,
     last_error: Option<String>,
@@ -289,6 +300,8 @@ impl DdPdfApp {
             texture_order: VecDeque::new(),
             tile_texture_cache: HashMap::new(),
             tile_texture_order: VecDeque::new(),
+            thumbnail_cache: HashMap::new(),
+            thumbnail_order: VecDeque::new(),
             tile_pending: HashSet::new(),
             tile_unsupported_pages: HashSet::new(),
             pending: HashSet::new(),
@@ -349,6 +362,8 @@ impl DdPdfApp {
             show_properties: false,
             presentation_mode: false,
             fullscreen_mode: false,
+            applied_fullscreen_mode: None,
+            egui_ctx: cc.egui_ctx.clone(),
             back_history: Vec::new(),
             forward_history: Vec::new(),
             last_error: None,
@@ -780,7 +795,8 @@ impl DdPdfApp {
         self.status = format!("Opening {}…", self.document_name);
 
         if self.worker.is_none() {
-            self.worker = Some(PdfWorker::spawn());
+            let ctx = self.egui_ctx.clone();
+            self.worker = Some(PdfWorker::spawn(move || ctx.request_repaint()));
         }
         if let Some(worker) = self.worker.as_ref() {
             if let Err(error) = worker.open(self.generation, tab_path) {
@@ -807,6 +823,10 @@ impl DdPdfApp {
         self.tile_texture_cache
             .retain(|key, _| key.document_path != closed_path);
         self.tile_texture_order
+            .retain(|key| key.document_path != closed_path);
+        self.thumbnail_cache
+            .retain(|key, _| key.document_path != closed_path);
+        self.thumbnail_order
             .retain(|key| key.document_path != closed_path);
         self.tile_pending
             .retain(|key| key.document_path != closed_path);
@@ -842,6 +862,8 @@ impl DdPdfApp {
             self.texture_order.clear();
             self.tile_texture_cache.clear();
             self.tile_texture_order.clear();
+            self.thumbnail_cache.clear();
+            self.thumbnail_order.clear();
             self.tile_pending.clear();
             self.tile_unsupported_pages.clear();
             self.pending.clear();
@@ -1048,10 +1070,8 @@ impl DdPdfApp {
                 }
                 PdfEvent::PageRendered {
                     request,
-                    width,
-                    height,
+                    image,
                     page_size,
-                    rgba,
                     links,
                 } if request.generation == self.generation => {
                     // Clear de-duplication before any stale-variant checks so a render
@@ -1099,14 +1119,7 @@ impl DdPdfApp {
                         ctx.request_repaint();
                         continue;
                     }
-                    if width == 0
-                        || height == 0
-                        || rgba.len() != width.saturating_mul(height).saturating_mul(4)
-                    {
-                        self.last_error = Some("Renderer returned an invalid bitmap".to_owned());
-                        continue;
-                    }
-                    let image = ColorImage::from_rgba_unmultiplied([width, height], &rgba);
+                    // The worker validated the bitmap and converted it already.
                     let texture = ctx.load_texture(
                         format!(
                             "page-{}-{}-{}",
@@ -1142,7 +1155,11 @@ impl DdPdfApp {
                         };
                         self.pending.remove(&key);
                         self.background_pending.remove(&key);
-                        if !self.texture_cache.contains_key(&key) {
+                        if key.target_width == THUMBNAIL_TARGET_WIDTH {
+                            if !self.thumbnail_cache.contains_key(&key) {
+                                self.insert_thumbnail(key, texture);
+                            }
+                        } else if !self.texture_cache.contains_key(&key) {
                             self.insert_texture(key, texture);
                         }
                         if let Some(path) = self.document_path.clone() {
@@ -1305,6 +1322,34 @@ impl DdPdfApp {
         self.trim_render_caches();
     }
 
+    fn insert_thumbnail(&mut self, key: TextureKey, texture: TextureHandle) {
+        self.thumbnail_cache.insert(key.clone(), texture);
+        self.thumbnail_order.retain(|existing| existing != &key);
+        self.thumbnail_order.push_back(key);
+        while self.thumbnail_cache.len() > THUMBNAIL_CACHE_LIMIT {
+            let Some(oldest) = self.thumbnail_order.pop_front() else {
+                break;
+            };
+            self.thumbnail_cache.remove(&oldest);
+        }
+    }
+
+    /// Marks `key` as recently used in whichever cache holds it.
+    /// Returns `false` when it is not cached.
+    fn touch_cached_texture(&mut self, key: &TextureKey) -> bool {
+        let (cache, order) = if key.target_width == THUMBNAIL_TARGET_WIDTH {
+            (&self.thumbnail_cache, &mut self.thumbnail_order)
+        } else {
+            (&self.texture_cache, &mut self.texture_order)
+        };
+        if !cache.contains_key(key) {
+            return false;
+        }
+        order.retain(|existing| existing != key);
+        order.push_back(key.clone());
+        true
+    }
+
     fn insert_tile_texture(&mut self, key: TileTextureKey, texture: TextureHandle) {
         self.tile_texture_cache.insert(key.clone(), texture);
         self.tile_texture_order.retain(|existing| existing != &key);
@@ -1360,6 +1405,8 @@ impl DdPdfApp {
         self.texture_order.clear();
         self.tile_texture_cache.clear();
         self.tile_texture_order.clear();
+        self.thumbnail_cache.clear();
+        self.thumbnail_order.clear();
         self.tile_pending.clear();
         self.pending.clear();
         self.background_pending.clear();
@@ -1486,14 +1533,22 @@ impl DdPdfApp {
     }
 
     fn has_cached_preview(&self, requested: &TextureKey) -> bool {
-        self.texture_cache.keys().any(|candidate| {
-            same_render_variant(candidate, requested)
-                && candidate.target_width != requested.target_width
-        })
+        self.texture_cache
+            .keys()
+            .chain(self.thumbnail_cache.keys())
+            .any(|candidate| {
+                same_render_variant(candidate, requested)
+                    && candidate.target_width != requested.target_width
+            })
     }
 
     fn cached_texture_for_display(&mut self, requested: &TextureKey) -> Option<TextureHandle> {
-        let key = self.best_cached_texture_key(requested)?;
+        let Some(key) = self.best_cached_texture_key(requested) else {
+            // No page-sized bitmap yet: show the sidebar thumbnail as a blurry
+            // placeholder until the real render arrives.
+            let key = best_cached_resolution(requested, self.thumbnail_cache.keys())?;
+            return self.thumbnail_cache.get(key).cloned();
+        };
         self.texture_order.retain(|existing| existing != &key);
         self.texture_order.push_back(key.clone());
         self.texture_cache.get(&key).cloned()
@@ -1606,9 +1661,7 @@ impl DdPdfApp {
     }
 
     fn request_texture_with_priority(&mut self, key: &TextureKey, background: bool) {
-        if self.texture_cache.contains_key(key) {
-            self.texture_order.retain(|existing| existing != key);
-            self.texture_order.push_back(key.clone());
+        if self.touch_cached_texture(key) {
             return;
         }
         if self
@@ -2461,6 +2514,9 @@ impl DdPdfApp {
             .retain(|key, _| key.document_path != path);
         self.tile_texture_order
             .retain(|key| key.document_path != path);
+        self.thumbnail_cache
+            .retain(|key, _| key.document_path != path);
+        self.thumbnail_order.retain(|key| key.document_path != path);
         self.tile_pending.retain(|key| key.document_path != path);
         self.tile_unsupported_pages
             .retain(|(cached_path, _)| cached_path != &path);
@@ -3081,6 +3137,7 @@ impl DdPdfApp {
                         ui.label(format!("Page texture cache: up to {TEXTURE_CACHE_LIMIT} entries"));
                         ui.label(format!("Estimated texture memory budget: {} MiB", TEXTURE_CACHE_BUDGET_BYTES / (1024 * 1024)));
                         ui.label(format!("High-resolution tile cache: up to {TILE_TEXTURE_CACHE_LIMIT} tiles"));
+                        ui.label(format!("Thumbnail cache: up to {THUMBNAIL_CACHE_LIMIT} entries"));
                         ui.label(format!("Tile size: {TILE_SIZE} × {TILE_SIZE} pixels"));
                         ui.label("These limits are intentionally fixed to keep memory use predictable; advanced tuning can be added after profiling real documents.");
                     }
@@ -3649,11 +3706,11 @@ impl DdPdfApp {
         }
         egui::ScrollArea::vertical().show_rows(ui, 158.0, self.page_count, |ui, rows| {
             for page_index in rows {
-                let key = self.texture_key(page_index, 190);
+                let key = self.texture_key(page_index, THUMBNAIL_TARGET_WIDTH);
                 // Sidebar thumbnails are speculative/background work. They must
                 // never delay the full-resolution page currently in the viewport.
                 self.request_prefetch_texture(&key);
-                let texture = self.texture_cache.get(&key).cloned();
+                let texture = self.thumbnail_cache.get(&key).cloned();
                 let selected = page_index == self.page_index;
                 ui.vertical_centered(|ui| {
                     let size = Vec2::new(145.0, 128.0);
@@ -5393,7 +5450,10 @@ impl eframe::App for DdPdfApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_worker(ctx);
         self.handle_input(ctx);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen_mode));
+        if self.applied_fullscreen_mode != Some(self.fullscreen_mode) {
+            self.applied_fullscreen_mode = Some(self.fullscreen_mode);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen_mode));
+        }
 
         if !self.presentation_mode {
             self.toolbar(ctx);
