@@ -133,12 +133,48 @@ pub(in crate::app) fn install_system_filename_font(ctx: &egui::Context) -> bool 
         .cloned()
         .unwrap_or_default();
     let mut filename_fonts = Vec::with_capacity(fallback_fonts.len() + 1);
-    filename_fonts.push(font_name);
+    filename_fonts.push(font_name.clone());
     filename_fonts.extend(fallback_fonts);
     fonts.families.insert(
         egui::FontFamily::Name("ddpdf_system_filename".into()),
         filename_fonts,
     );
+    // The redesigned chrome uses the system UI font everywhere, with egui's
+    // bundled fonts kept as fallbacks for symbols and emoji.
+    if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+        family.insert(0, font_name);
+    }
+    if let Some(bytes) = first_readable_font(&monospace_font_candidates()) {
+        let mono_name = "ddpdf_system_mono".to_owned();
+        fonts
+            .font_data
+            .insert(mono_name.clone(), egui::FontData::from_owned(bytes));
+        if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+            family.insert(0, mono_name);
+        }
+    }
     ctx.set_fonts(fonts);
     true
+}
+
+fn first_readable_font(candidates: &[PathBuf]) -> Option<Vec<u8>> {
+    candidates.iter().find_map(|path| std::fs::read(path).ok())
+}
+
+/// Monospace font for page numbers, percentages and shortcut hints.
+fn monospace_font_candidates() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    #[cfg(target_os = "windows")]
+    if let Some(windir) = std::env::var_os("WINDIR") {
+        let fonts = PathBuf::from(windir).join("Fonts");
+        candidates.push(fonts.join("CascadiaMono.ttf"));
+        candidates.push(fonts.join("consola.ttf"));
+    }
+    #[cfg(target_os = "macos")]
+    candidates.push(PathBuf::from("/System/Library/Fonts/SFNSMono.ttf"));
+    #[cfg(target_os = "linux")]
+    candidates.push(PathBuf::from(
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    ));
+    candidates
 }

@@ -7,44 +7,35 @@ impl DdPdfApp {
         if !self.settings.show_sidebar || self.presentation_mode {
             return;
         }
+        let p = self.palette();
         egui::SidePanel::left("document_sidebar")
-            .default_width(205.0)
-            .width_range(150.0..=360.0)
+            .default_width(220.0)
+            .width_range(190.0..=360.0)
             .resizable(true)
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::none()
+                    .fill(p.card)
+                    .stroke(egui::Stroke::new(1.0_f32, p.stroke))
+                    .rounding(egui::Rounding::same(16.0))
+                    .inner_margin(egui::Margin::same(8.0))
+                    .outer_margin(egui::Margin {
+                        left: 12.0,
+                        right: 0.0,
+                        top: 12.0,
+                        bottom: 12.0,
+                    }),
+            )
             .show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(
-                        &mut self.settings.sidebar_mode,
-                        SidebarMode::Thumbnails,
-                        "Pages",
-                    );
-                    ui.selectable_value(
-                        &mut self.settings.sidebar_mode,
-                        SidebarMode::Outline,
-                        "Outline",
-                    );
-                    ui.selectable_value(
-                        &mut self.settings.sidebar_mode,
-                        SidebarMode::Favorites,
-                        "★",
-                    );
-                    ui.selectable_value(
-                        &mut self.settings.sidebar_mode,
-                        SidebarMode::Search,
-                        "Find",
-                    );
-                    ui.selectable_value(
-                        &mut self.settings.sidebar_mode,
-                        SidebarMode::Attachments,
-                        "Files",
-                    );
-                    ui.selectable_value(
-                        &mut self.settings.sidebar_mode,
-                        SidebarMode::Signatures,
-                        "Signatures",
-                    );
-                });
-                ui.separator();
+                self.sidebar_mode_switch(ui, &p);
+                ui.add_space(4.0);
+                let separator = ui.available_rect_before_wrap();
+                ui.painter().hline(
+                    separator.x_range(),
+                    separator.top(),
+                    egui::Stroke::new(1.0_f32, p.stroke),
+                );
+                ui.add_space(8.0);
                 match self.settings.sidebar_mode {
                     SidebarMode::Thumbnails => self.thumbnail_sidebar(ui, ctx),
                     SidebarMode::Outline => self.outline_sidebar(ui),
@@ -54,6 +45,118 @@ impl DdPdfApp {
                     SidebarMode::Signatures => self.signatures_sidebar(ui),
                 }
             });
+    }
+
+    /// One row: Pages and Outline as text, Favorites and search results as
+    /// icons, and a "more" button for the rarely used Files and Signatures views.
+    fn sidebar_mode_switch(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let icon_size = Vec2::new(28.0, 28.0);
+        let gap = 3.0;
+        let text_width = ((ui.available_width() - 3.0 * icon_size.x - 4.0 * gap) / 2.0).max(40.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (mode, label) in [
+                (SidebarMode::Thumbnails, "Pages"),
+                (SidebarMode::Outline, "Outline"),
+            ] {
+                let selected = self.settings.sidebar_mode == mode;
+                let (rect, response) =
+                    ui.allocate_exact_size(Vec2::new(text_width, 28.0), egui::Sense::click());
+                let fill = if selected {
+                    p.hover
+                } else if response.hovered() {
+                    p.raised
+                } else {
+                    Color32::TRANSPARENT
+                };
+                ui.painter().rect_filled(rect, 8.0, fill);
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    label,
+                    egui::FontId::proportional(13.0),
+                    if selected { p.text } else { p.text_muted },
+                );
+                if response.clicked() {
+                    self.settings.sidebar_mode = mode;
+                }
+            }
+            let favorites = self.settings.sidebar_mode == SidebarMode::Favorites;
+            if icon_button(ui, p, Icon::Star, icon_size, favorites, "Favorites").clicked() {
+                self.settings.sidebar_mode = SidebarMode::Favorites;
+            }
+            let search = self.settings.sidebar_mode == SidebarMode::Search;
+            if icon_button(ui, p, Icon::Search, icon_size, search, "Search results").clicked() {
+                self.settings.sidebar_mode = SidebarMode::Search;
+            }
+            let more_selected = matches!(
+                self.settings.sidebar_mode,
+                SidebarMode::Attachments | SidebarMode::Signatures
+            );
+            let more = icon_button(
+                ui,
+                p,
+                Icon::More,
+                icon_size,
+                more_selected,
+                "More views: Files and Signatures",
+            );
+            let popup_id = egui::Id::new("sidebar_more_views");
+            if more.clicked() {
+                ui.memory_mut(|memory| memory.toggle_popup(popup_id));
+            }
+            egui::popup::popup_below_widget(
+                ui,
+                popup_id,
+                &more,
+                egui::PopupCloseBehavior::CloseOnClick,
+                |ui| {
+                    ui.set_min_width(200.0);
+                    let count =
+                        |loaded: bool, n: usize| if loaded { n.to_string() } else { String::new() };
+                    let files_count = count(
+                        self.details_loaded_mask & DETAILS_ATTACHMENTS != 0,
+                        self.attachments.len(),
+                    );
+                    let signatures_count = count(
+                        self.details_loaded_mask & DETAILS_SIGNATURES != 0,
+                        self.signatures.len(),
+                    );
+                    let files_selected = self.settings.sidebar_mode == SidebarMode::Attachments;
+                    if sidebar_menu_item(
+                        ui,
+                        p,
+                        Icon::Paperclip,
+                        "Files",
+                        &files_count,
+                        files_selected,
+                    )
+                    .clicked()
+                    {
+                        self.settings.sidebar_mode = SidebarMode::Attachments;
+                    }
+                    let signatures_selected = self.settings.sidebar_mode == SidebarMode::Signatures;
+                    if sidebar_menu_item(
+                        ui,
+                        p,
+                        Icon::Signature,
+                        "Signatures",
+                        &signatures_count,
+                        signatures_selected,
+                    )
+                    .clicked()
+                    {
+                        self.settings.sidebar_mode = SidebarMode::Signatures;
+                    }
+                    ui.separator();
+                    if sidebar_menu_item(ui, p, Icon::Info, "Document properties", "", false)
+                        .clicked()
+                    {
+                        self.show_properties = true;
+                    }
+                },
+            );
+        });
     }
 
     pub(in crate::app) fn thumbnail_sidebar(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context) {
@@ -72,13 +175,7 @@ impl DdPdfApp {
                 ui.vertical_centered(|ui| {
                     let size = Vec2::new(145.0, 128.0);
                     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-                    if selected {
-                        ui.painter().rect_stroke(
-                            rect.expand(2.0),
-                            2.0,
-                            egui::Stroke::new(2.0_f32, Color32::from_rgb(70, 145, 245)),
-                        );
-                    }
+                    let accent = self.palette().accent;
                     if let Some(texture) = texture {
                         let texture_size = texture.size_vec2();
                         let scale = (rect.width() - 10.0)
@@ -86,14 +183,21 @@ impl DdPdfApp {
                             / texture_size.x.max(1.0);
                         let image_size = texture_size * scale;
                         let image_rect = Rect::from_center_size(rect.center(), image_size);
-                        ui.painter()
-                            .rect_filled(image_rect.expand(2.0), 2.0, Color32::WHITE);
-                        ui.painter().image(
-                            texture.id(),
-                            image_rect,
-                            Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)),
-                            Color32::WHITE,
-                        );
+                        if selected {
+                            ui.painter().rect_stroke(
+                                image_rect.expand(6.0),
+                                10.0,
+                                egui::Stroke::new(5.0_f32, accent.gamma_multiply(0.18)),
+                            );
+                            ui.painter().rect_stroke(
+                                image_rect.expand(3.5),
+                                9.0,
+                                egui::Stroke::new(1.5_f32, accent),
+                            );
+                        }
+                        egui::Image::new((texture.id(), image_size))
+                            .rounding(6.0)
+                            .paint_at(ui, image_rect);
                     } else {
                         ui.painter()
                             .rect_filled(rect.shrink(4.0), 2.0, Color32::from_gray(48));
@@ -108,7 +212,15 @@ impl DdPdfApp {
                     if response.clicked() {
                         self.go_to_page(page_index);
                     }
-                    ui.label(format!("{}", page_index + 1));
+                    ui.label(
+                        egui::RichText::new(format!("{}", page_index + 1))
+                            .font(mono(11.0))
+                            .color(if selected {
+                                accent
+                            } else {
+                                self.palette().text_muted
+                            }),
+                    );
                 });
                 ui.add_space(5.0);
             }
@@ -351,4 +463,51 @@ pub(in crate::app) fn format_attachment_size(size_bytes: usize) -> String {
     } else {
         format!("{} bytes", size_bytes)
     }
+}
+
+/// A row in the sidebar's "more views" menu: icon, label and an optional count.
+fn sidebar_menu_item(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    icon: Icon,
+    label: &str,
+    count: &str,
+    selected: bool,
+) -> egui::Response {
+    let width = ui.available_width().max(190.0);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), egui::Sense::click());
+    let fill = if selected {
+        p.hover
+    } else if response.hovered() {
+        p.raised
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(rect, 8.0, fill);
+    paint_icon(
+        ui.painter(),
+        Rect::from_center_size(
+            egui::pos2(rect.left() + 18.0, rect.center().y),
+            Vec2::splat(15.0),
+        ),
+        icon,
+        p.text_muted,
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 34.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(13.0),
+        p.text,
+    );
+    if !count.is_empty() {
+        ui.painter().text(
+            egui::pos2(rect.right() - 10.0, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            count,
+            mono(11.0),
+            p.text_muted,
+        );
+    }
+    response
 }

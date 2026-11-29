@@ -246,10 +246,7 @@ impl DdPdfApp {
 
         if changed {
             ctx.set_zoom_factor(self.settings.ui_scale.clamp(0.80, 1.50));
-            ctx.set_visuals(match self.settings.interface_theme {
-                UiTheme::Dark => egui::Visuals::dark(),
-                UiTheme::Light => egui::Visuals::light(),
-            });
+            apply_theme(ctx, self.settings.interface_theme);
             if let Err(error) = self.settings.save() {
                 self.status = error;
             }

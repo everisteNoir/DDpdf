@@ -1,151 +1,101 @@
-//! Search bar, status bar and appearance strip.
+//! The status line at the bottom of the window, with the reading-progress bar.
 
 use crate::app::*;
 
-impl DdPdfApp {
-    pub(in crate::app) fn search_panel(&mut self, ctx: &egui::Context) {
-        if !self.show_search || self.presentation_mode {
-            return;
-        }
-        egui::TopBottomPanel::top("search_panel")
-            .exact_height(62.0)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Find:");
-                    let response = ui.add(
-                        egui::TextEdit::singleline(&mut self.search_query)
-                            .desired_width(300.0)
-                            .hint_text("Search in document"),
-                    );
-                    if response.changed()
-                        && self.search_query.trim().is_empty()
-                        && (self.search_pending
-                            || !self.search_hits.is_empty()
-                            || !self.last_search_query.is_empty())
-                    {
-                        self.clear_search();
-                    }
-                    if response.lost_focus()
-                        && ui.input(|input| input.key_pressed(egui::Key::Enter))
-                    {
-                        if self.search_query.trim() == self.last_search_query
-                            && !self.search_hits.is_empty()
-                        {
-                            self.next_search_hit();
-                        } else {
-                            self.run_search();
-                        }
-                    }
-                    if ui.button("Find").clicked() {
-                        self.run_search();
-                    }
-                    if ui
-                        .button("↑")
-                        .on_hover_text("Previous result · Shift+F3")
-                        .clicked()
-                    {
-                        self.previous_search_hit();
-                    }
-                    if ui.button("↓").on_hover_text("Next result · F3").clicked() {
-                        self.next_search_hit();
-                    }
-                    if self.search_pending {
-                        ui.spinner();
-                    } else if !self.search_hits.is_empty() {
-                        ui.label(format!("{} matches", self.search_hits.len()));
-                    }
-                    if ui
-                        .small_button("×")
-                        .on_hover_text("Clear search text and all highlights")
-                        .clicked()
-                    {
-                        self.clear_search();
-                    }
-                    if ui
-                        .small_button("Close")
-                        .on_hover_text("Close the search bar (keeps current results)")
-                        .clicked()
-                    {
-                        self.show_search = false;
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.search_match_case, "Match case");
-                    ui.checkbox(&mut self.search_whole_word, "Whole word");
-                    if !self.last_search_query.is_empty() {
-                        ui.label(format!("Last search: {}", self.last_search_query));
-                    }
-                });
-            });
-    }
+pub(in crate::app) const STATUS_LINE_HEIGHT: f32 = 26.0;
 
+impl DdPdfApp {
     pub(in crate::app) fn status_bar(&self, ctx: &egui::Context) {
         if self.presentation_mode {
             return;
         }
-        egui::TopBottomPanel::bottom("status_bar").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(self.filename_text(self.document_name.clone(), 14.0));
-                ui.separator();
-                if self.page_count > 0 {
-                    ui.label(format!(
-                        "Page {} of {}",
-                        self.page_index + 1,
-                        self.page_count
-                    ));
-                    ui.separator();
-                    ui.label(format!(
-                        "{:.0}% read",
-                        (self.page_index + 1) as f32 / self.page_count as f32 * 100.0
-                    ));
-                    ui.separator();
-                    ui.label(format!("{:.0}%", self.settings.zoom * 100.0));
-                }
-                ui.separator();
-                ui.label(&self.status);
-                if let Some(error) = &self.last_error {
-                    ui.separator();
-                    ui.colored_label(Color32::LIGHT_RED, error);
-                }
-            });
-        });
-    }
-
-    pub(in crate::app) fn appearance_panel(&mut self, ctx: &egui::Context) {
-        if self.presentation_mode {
-            return;
-        }
-        egui::TopBottomPanel::bottom("appearance_panel")
-            .resizable(false)
+        let p = self.palette();
+        egui::TopBottomPanel::bottom("status_bar")
+            .exact_height(STATUS_LINE_HEIGHT)
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::none()
+                    .fill(p.canvas)
+                    .inner_margin(egui::Margin::symmetric(16.0, 0.0)),
+            )
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Appearance");
-                    ui.separator();
-                    let mut changed = ui
-                        .checkbox(
-                            &mut self.settings.preserve_color_pixels,
-                            "Preserve saturated colors",
-                        )
-                        .changed();
-                    if self.settings.color_mode == ColorMode::Custom {
-                        ui.label("Text");
-                        changed |= egui::color_picker::color_edit_button_srgb(
-                            ui,
-                            &mut self.settings.custom_text_rgb,
-                        )
-                        .changed();
-                        ui.label("Page");
-                        changed |= egui::color_picker::color_edit_button_srgb(
-                            ui,
-                            &mut self.settings.custom_background_rgb,
-                        )
-                        .changed();
+                let full = ui.max_rect().expand2(Vec2::new(16.0, 0.0));
+                // Reading progress: a 2 px line along the top edge.
+                ui.painter().hline(
+                    full.x_range(),
+                    full.top(),
+                    egui::Stroke::new(2.0_f32, p.stroke),
+                );
+                if self.page_count > 0 {
+                    let read = (self.page_index + 1) as f32 / self.page_count as f32;
+                    let end = full.left() + full.width() * read.clamp(0.0, 1.0);
+                    ui.painter().hline(
+                        full.left()..=end,
+                        full.top(),
+                        egui::Stroke::new(2.0_f32, p.accent),
+                    );
+                }
+
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let dot = || egui::RichText::new("·").size(12.0).color(p.text_muted);
+                    let number = |text: String| {
+                        egui::RichText::new(text)
+                            .font(mono(11.5))
+                            .color(p.text_muted)
+                    };
+                    ui.label(
+                        self.filename_text(self.document_name.clone(), 12.5)
+                            .color(p.text_soft),
+                    );
+                    if self.page_count > 0 {
+                        ui.label(dot());
+                        ui.label(number(format!(
+                            "Page {} of {}",
+                            self.page_index + 1,
+                            self.page_count
+                        )));
+                        ui.label(dot());
+                        let read = (self.page_index + 1) as f32 / self.page_count as f32 * 100.0;
+                        ui.label(number(format!("{read:.0}% read")));
+                        ui.label(dot());
+                        let zoom = if self.settings.fit_width {
+                            "Fit Width".to_owned()
+                        } else if self.settings.fit_height {
+                            "Fit Height".to_owned()
+                        } else if self.settings.fit_page {
+                            "Fit Page".to_owned()
+                        } else {
+                            format!("{:.0}%", self.settings.zoom * 100.0)
+                        };
+                        ui.label(number(zoom));
+                        ui.label(dot());
+                        ui.label(
+                            egui::RichText::new(format!("{} pages", self.page_count))
+                                .size(12.0)
+                                .color(p.text_muted),
+                        );
                     }
-                    if changed {
-                        self.invalidate_render_cache();
+                    if !self.status.is_empty() {
+                        ui.label(dot());
+                        ui.label(
+                            egui::RichText::new(&self.status)
+                                .size(12.0)
+                                .color(p.text_muted),
+                        );
+                    }
+                    if let Some(error) = &self.last_error {
+                        ui.label(dot());
+                        ui.label(egui::RichText::new(error).size(12.0).color(p.danger));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label("Display-only recoloring · source PDF is unchanged");
+                        ui.label(
+                            egui::RichText::new(
+                                "Display-only recoloring · source PDF is unchanged",
+                            )
+                            .size(12.0)
+                            .color(p.text_muted),
+                        );
                     });
                 });
             });
