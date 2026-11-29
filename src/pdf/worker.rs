@@ -1,10 +1,12 @@
 use crate::color::{transform_rgba, ColorMode, ColorOptions};
+use eframe::egui::{Color32, ColorImage};
 use pdfium_render::prelude::*;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::mpsc::{
     self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError, TrySendError,
 };
+use std::sync::Arc;
 use std::thread;
 
 const TILE_RENDER_UNSUPPORTED_FORM_WIDGETS: &str = "DDPDF_TILE_UNSUPPORTED_FORM_WIDGETS";
@@ -106,7 +108,7 @@ pub struct PdfLinkArea {
 }
 
 /// Raster output and clickable link areas produced by rendering one PDF page or tile.
-type RenderedPageData = (usize, usize, [f32; 2], Vec<u8>, Vec<PdfLinkArea>);
+type RenderedPageData = (ColorImage, [f32; 2], Vec<PdfLinkArea>);
 
 #[derive(Debug)]
 pub enum PdfEvent {
@@ -137,10 +139,10 @@ pub enum PdfEvent {
     },
     PageRendered {
         request: PdfRenderRequest,
-        width: usize,
-        height: usize,
+        /// Ready for upload: converted on the worker so the UI thread does no
+        /// per-pixel work and holds no second copy of the bitmap.
+        image: ColorImage,
         page_size: [f32; 2],
-        rgba: Vec<u8>,
         links: Vec<PdfLinkArea>,
     },
     PageRenderFailed {
@@ -238,6 +240,27 @@ enum Request {
     },
 }
 
+/// Sends worker events to the UI and wakes the UI so it processes them.
+///
+/// The UI repaints only on demand, so every event must be paired with a wake-up;
+/// otherwise a finished render would sit in the channel until the next input event.
+#[derive(Clone)]
+struct EventSender {
+    tx: Sender<PdfEvent>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl EventSender {
+    /// Returns `false` when the UI side has gone away.
+    fn send(&self, event: PdfEvent) -> bool {
+        let delivered = self.tx.send(event).is_ok();
+        if delivered {
+            (self.wake)();
+        }
+        delivered
+    }
+}
+
 pub struct PdfWorker {
     // Open/close/shutdown bypass the bounded render queue, so a tab switch is
     // never stuck behind stale page-render requests.
@@ -250,11 +273,17 @@ pub struct PdfWorker {
 }
 
 impl PdfWorker {
-    pub fn spawn() -> Self {
+    /// `wake` is called after each event is queued, so the UI can repaint and
+    /// collect it without polling.
+    pub fn spawn(wake: impl Fn() + Send + Sync + 'static) -> Self {
         let (control_tx, control_rx) = mpsc::channel::<ControlRequest>();
         let (request_tx, request_rx) = mpsc::sync_channel::<Request>(12);
         let (background_tx, background_rx) = mpsc::sync_channel::<Request>(4);
         let (event_tx, event_rx) = mpsc::channel::<PdfEvent>();
+        let event_tx = EventSender {
+            tx: event_tx,
+            wake: Arc::new(wake),
+        };
 
         let startup_error_tx = event_tx.clone();
         let spawn_result = thread::Builder::new()
@@ -419,7 +448,7 @@ fn worker_main(
     control_rx: Receiver<ControlRequest>,
     request_rx: Receiver<Request>,
     background_rx: Receiver<Request>,
-    event_tx: mpsc::Sender<PdfEvent>,
+    event_tx: EventSender,
 ) {
     let bindings = match bind_pdfium() {
         Ok(bindings) => bindings,
@@ -564,13 +593,11 @@ fn worker_main(
                     continue;
                 };
                 match render_page(document, request) {
-                    Ok((width, height, page_size, rgba, links)) => {
+                    Ok((image, page_size, links)) => {
                         let _ = event_tx.send(PdfEvent::PageRendered {
                             request,
-                            width,
-                            height,
+                            image,
                             page_size,
-                            rgba,
                             links,
                         });
                     }
@@ -1214,7 +1241,13 @@ fn render_page(
         return render_page_tile(&page, request, tile, page_size);
     }
 
-    let mut render_config = PdfRenderConfig::new().set_target_width(request.target_width.max(320));
+    // Reverse byte order makes PDFium write RGBA directly, so `as_rgba_bytes`
+    // returns its single buffer copy instead of copying again to swap channels.
+    let mut render_config = PdfRenderConfig::new()
+        // Page views request at least 420 px; sidebar thumbnails ask for 190 px
+        // and are rendered at that size instead of being inflated to 320 px.
+        .set_target_width(request.target_width.max(160))
+        .set_reverse_byte_order(true);
     let rotation = match request.rotation_quarters % 4 {
         1 => Some(PdfPageRenderRotation::Degrees90),
         2 => Some(PdfPageRenderRotation::Degrees180),
@@ -1248,8 +1281,13 @@ fn render_page(
 
     let links = collect_page_links(&page);
     let mut rgba = bitmap.as_rgba_bytes();
+    drop(bitmap);
     transform_rgba(&mut rgba, request.color_mode, request.color_options.into());
-    Ok((width, height, page_size, rgba, links))
+    Ok((
+        rgba_into_color_image(width, height, rgba)?,
+        page_size,
+        links,
+    ))
 }
 
 fn tile_output_matrix(
@@ -1389,18 +1427,61 @@ fn render_page_tile(
         .set_fixed_size(tile.full_width, tile.full_height)
         .reset_matrix(matrix)
         .map_err(|error| format!("Could not apply PDF tile transform: {error:?}"))?
-        .clip(0, 0, tile.width, tile.height);
+        .clip(0, 0, tile.width, tile.height)
+        .set_reverse_byte_order(true);
     page.render_into_bitmap_with_config(&mut bitmap, &config)
         .map_err(|error| format!("Could not render PDF tile: {error:?}"))?;
 
     let width = bitmap.width() as usize;
     let height = bitmap.height() as usize;
     let mut rgba = bitmap.as_rgba_bytes();
+    drop(bitmap);
     if request.mirror_pages {
         flip_rgba_horizontally(&mut rgba, width, height);
     }
     transform_rgba(&mut rgba, request.color_mode, request.color_options.into());
-    Ok((width, height, page_size, rgba, Vec::new()))
+    Ok((
+        rgba_into_color_image(width, height, rgba)?,
+        page_size,
+        Vec::new(),
+    ))
+}
+
+/// Turns an unmultiplied RGBA buffer into an egui image, reusing the buffer's
+/// allocation instead of building a second full-size pixel vector.
+fn rgba_into_color_image(
+    width: usize,
+    height: usize,
+    mut rgba: Vec<u8>,
+) -> Result<ColorImage, String> {
+    if width == 0 || height == 0 || rgba.len() != width.saturating_mul(height).saturating_mul(4) {
+        return Err("Renderer returned an invalid bitmap".to_owned());
+    }
+    // egui stores premultiplied alpha. Rendered pages are normally opaque, where
+    // both forms are identical, so only translucent pixels need rewriting.
+    for pixel in rgba.chunks_exact_mut(4) {
+        if pixel[3] != u8::MAX {
+            let premultiplied =
+                Color32::from_rgba_unmultiplied(pixel[0], pixel[1], pixel[2], pixel[3]);
+            pixel.copy_from_slice(&premultiplied.to_array());
+        }
+    }
+    Ok(ColorImage {
+        size: [width, height],
+        pixels: bytes_into_color32(rgba),
+    })
+}
+
+fn bytes_into_color32(bytes: Vec<u8>) -> Vec<Color32> {
+    debug_assert_eq!(bytes.len() % 4, 0);
+    // `Color32` is four `u8`s with alignment 1, so bytemuck can reuse the
+    // allocation whenever its capacity is a whole number of pixels.
+    bytemuck::allocation::try_cast_vec(bytes).unwrap_or_else(|(_, bytes)| {
+        bytes
+            .chunks_exact(4)
+            .map(|p| Color32::from_rgba_premultiplied(p[0], p[1], p[2], p[3]))
+            .collect()
+    })
 }
 
 fn flip_rgba_horizontally(rgba: &mut [u8], width: usize, height: usize) {
@@ -1599,5 +1680,48 @@ mod tests {
         let mut pixels = vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
         super::flip_rgba_horizontally(&mut pixels, 3, 1);
         assert_eq!(pixels, vec![9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn opaque_rgba_becomes_color_image_unchanged() {
+        let rgba = vec![10, 20, 30, 255, 40, 50, 60, 255];
+        let image = super::rgba_into_color_image(2, 1, rgba).unwrap();
+        assert_eq!(image.size, [2, 1]);
+        assert_eq!(
+            image.pixels,
+            vec![
+                eframe::egui::Color32::from_rgb(10, 20, 30),
+                eframe::egui::Color32::from_rgb(40, 50, 60),
+            ]
+        );
+    }
+
+    #[test]
+    fn translucent_rgba_is_premultiplied() {
+        let image = super::rgba_into_color_image(1, 1, vec![200, 100, 50, 128]).unwrap();
+        assert_eq!(
+            image.pixels[0],
+            eframe::egui::Color32::from_rgba_unmultiplied(200, 100, 50, 128)
+        );
+    }
+
+    #[test]
+    fn rgba_with_wrong_length_is_rejected() {
+        assert!(super::rgba_into_color_image(2, 2, vec![0; 12]).is_err());
+        assert!(super::rgba_into_color_image(0, 1, Vec::new()).is_err());
+    }
+
+    #[test]
+    fn spare_capacity_falls_back_to_copy() {
+        let mut bytes = Vec::with_capacity(11);
+        bytes.extend_from_slice(&[1, 2, 3, 255, 4, 5, 6, 255]);
+        let pixels = super::bytes_into_color32(bytes);
+        assert_eq!(
+            pixels,
+            vec![
+                eframe::egui::Color32::from_rgb(1, 2, 3),
+                eframe::egui::Color32::from_rgb(4, 5, 6),
+            ]
+        );
     }
 }
