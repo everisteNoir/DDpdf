@@ -4,10 +4,10 @@ use crate::pdf::{
     PdfRenderRequest, PdfTileSpec, PdfWorker, SearchHit, SignatureInfo,
 };
 use crate::settings::{
-    load_session_window, load_session_windows, new_session_window_id, remove_session_window,
-    save_session_window, AppIconVariant, AppSettings, DocumentPageState, FavoritePage, PageLayout,
-    SessionTabState, SessionWindowState, ShortcutAction, ShortcutBinding, ShortcutKey, SidebarMode,
-    UiTheme, SESSION_WINDOW_ARGUMENT,
+    any_session_window_in_use, claim_session_window, load_session_window, load_session_windows,
+    new_session_window_id, remove_session_window, save_session_window, AppIconVariant, AppSettings,
+    DocumentPageState, FavoritePage, PageLayout, SessionClaim, SessionTabState, SessionWindowState,
+    ShortcutAction, ShortcutBinding, ShortcutKey, SidebarMode, UiTheme, SESSION_WINDOW_ARGUMENT,
 };
 use eframe::egui::{self, Color32, ColorImage, Rect, TextureHandle, TextureOptions, Vec2};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -127,6 +127,11 @@ pub struct DdPdfApp {
     settings: AppSettings,
     // Each native window/process owns a separate durable session snapshot.
     session_window_id: String,
+    // Held for the life of the window so no other DDpdf process can adopt and
+    // overwrite this session. `None` means the session is not persisted.
+    session_claim: Option<SessionClaim>,
+    // What was last written, so idle checkpoints skip unchanged snapshots.
+    last_saved_session: Option<(Vec<SessionTabState>, Option<String>)>,
     last_session_checkpoint: Instant,
     tabs: Vec<OpenTab>,
     active_tab: Option<usize>,
@@ -265,9 +270,9 @@ impl DdPdfApp {
         let mut app = Self {
             worker: None,
             settings,
-            session_window_id: requested_session_id
-                .clone()
-                .unwrap_or_else(new_session_window_id),
+            session_window_id: String::new(),
+            session_claim: None,
+            last_saved_session: None,
             last_session_checkpoint: Instant::now(),
             tabs: Vec::new(),
             active_tab: None,
@@ -357,20 +362,29 @@ impl DdPdfApp {
         // previously saved window. It must not recursively spawn every window.
         let mut windows_to_spawn = Vec::<String>::new();
         if let Some(session_id) = requested_session_id {
-            app.session_window_id = session_id.clone();
-            if app.settings.restore_last_session {
-                if let Some(snapshot) = load_session_window(&session_id) {
-                    app.restore_window_session(snapshot);
+            // If another window already owns this session, start a fresh one
+            // below instead of sharing (and overwriting) its snapshot.
+            if let Some(claim) = claim_session_window(&session_id) {
+                app.adopt_session_claim(claim);
+                if app.settings.restore_last_session {
+                    if let Some(snapshot) = load_session_window(&session_id) {
+                        app.restore_window_session(snapshot);
+                    }
                 }
             }
-        } else if app.settings.restore_last_session {
+        } else if app.settings.restore_last_session && !any_session_window_in_use() {
+            // Restore only when no DDpdf window is running. While one is, its
+            // tabs are live, so this launch (e.g. a PDF opened from Explorer)
+            // is a new window rather than a second copy of the old session.
             let mut saved_windows = load_session_windows();
             if !saved_windows.is_empty() {
                 // Reuse the newest saved window as the root process. Remaining
                 // windows are recreated as isolated child processes below.
                 let primary = saved_windows.remove(0);
-                app.session_window_id = primary.id.clone();
-                app.restore_window_session(primary);
+                if let Some(claim) = claim_session_window(&primary.id) {
+                    app.adopt_session_claim(claim);
+                    app.restore_window_session(primary);
+                }
                 windows_to_spawn = saved_windows
                     .into_iter()
                     .map(|snapshot| snapshot.id)
@@ -378,6 +392,12 @@ impl DdPdfApp {
             } else if !app.settings.session_files.is_empty() {
                 // One-time migration for settings.json created by older builds.
                 app.restore_legacy_session();
+            }
+        }
+        if app.session_claim.is_none() {
+            let session_id = new_session_window_id();
+            if let Some(claim) = claim_session_window(&session_id) {
+                app.adopt_session_claim(claim);
             }
         }
 
@@ -529,8 +549,14 @@ impl DdPdfApp {
         self.activate_tab(active);
     }
 
+    fn adopt_session_claim(&mut self, claim: SessionClaim) {
+        self.session_window_id = claim.id().to_owned();
+        self.last_saved_session = None;
+        self.session_claim = Some(claim);
+    }
+
     fn persist_session_snapshot(&mut self) {
-        if !self.settings.restore_last_session || self.session_window_id.is_empty() {
+        if !self.settings.restore_last_session || self.session_claim.is_none() {
             return;
         }
         if self.page_count > 0 {
@@ -560,16 +586,21 @@ impl DdPdfApp {
             .active_tab
             .and_then(|index| self.tabs.get(index))
             .map(|tab| tab.path.to_string_lossy().into_owned());
+        self.last_session_checkpoint = Instant::now();
+        let state = (tabs, active_path);
+        if self.last_saved_session.as_ref() == Some(&state) {
+            return;
+        }
         let mut snapshot = SessionWindowState {
             id: self.session_window_id.clone(),
-            tabs,
-            active_path,
+            tabs: state.0.clone(),
+            active_path: state.1.clone(),
             updated_at_unix_ms: 0,
         };
-        if let Err(error) = save_session_window(&mut snapshot) {
-            self.last_error = Some(error);
+        match save_session_window(&mut snapshot) {
+            Ok(()) => self.last_saved_session = Some(state),
+            Err(error) => self.last_error = Some(error),
         }
-        self.last_session_checkpoint = Instant::now();
     }
 
     fn spawn_restored_session_window(&mut self, session_id: &str) {
@@ -5423,7 +5454,7 @@ impl Drop for DdPdfApp {
         }
         if self.settings.restore_last_session {
             self.persist_session_snapshot();
-        } else {
+        } else if self.session_claim.is_some() {
             remove_session_window(&self.session_window_id);
         }
         // Keep the old fields in the JSON schema for backwards compatibility,

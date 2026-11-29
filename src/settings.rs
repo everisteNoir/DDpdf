@@ -615,7 +615,7 @@ fn settings_path() -> Option<PathBuf> {
 pub const SESSION_WINDOW_ARGUMENT: &str = "--ddpdf-session-window";
 
 /// One open document inside a saved application window.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionTabState {
     pub path: String,
     pub page_index: usize,
@@ -754,6 +754,80 @@ pub fn save_session_window(session: &mut SessionWindowState) -> Result<(), Strin
     Ok(())
 }
 
+/// Exclusive ownership of one saved window session, held for the life of the
+/// window. A running DDpdf process keeps its session's lock file open without
+/// sharing, so another process cannot adopt (and later overwrite) that session.
+/// The operating system releases the lock when the process exits or crashes.
+#[derive(Debug)]
+pub struct SessionClaim {
+    id: String,
+    lock_path: PathBuf,
+    lock: Option<fs::File>,
+}
+
+impl SessionClaim {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+impl Drop for SessionClaim {
+    fn drop(&mut self) {
+        // Close the handle first; Windows cannot delete a file that is open.
+        drop(self.lock.take());
+        let _ = fs::remove_file(&self.lock_path);
+    }
+}
+
+/// Claims `id` for this process. Returns `None` when another running DDpdf
+/// window already owns it, or when the session directory is unavailable.
+/// Exclusivity is enforced on Windows, the only platform DDpdf ships for;
+/// elsewhere the claim is advisory and always succeeds.
+pub fn claim_session_window(id: &str) -> Option<SessionClaim> {
+    claim_lock_file(id, session_lock_path(id)?)
+}
+
+fn claim_lock_file(id: &str, path: PathBuf) -> Option<SessionClaim> {
+    fs::create_dir_all(path.parent()?).ok()?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // No sharing: a second open fails with a sharing violation.
+        options.share_mode(0);
+    }
+    let lock = options.open(&path).ok()?;
+    Some(SessionClaim {
+        id: id.to_owned(),
+        lock_path: path,
+        lock: Some(lock),
+    })
+}
+
+/// True when any running DDpdf window holds a session claim, including a
+/// window with no open tabs (which has a lock file but no snapshot).
+pub fn any_session_window_in_use() -> bool {
+    let Some(directory) = session_directory() else {
+        return false;
+    };
+    let Ok(entries) = fs::read_dir(directory) else {
+        return false;
+    };
+    entries.filter_map(Result::ok).any(|entry| {
+        let path = entry.path();
+        let is_lock = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("lock"));
+        is_lock
+            && path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|id| is_safe_session_id(id) && claim_session_window(id).is_none())
+    })
+}
+
 /// Removes one saved window snapshot.
 pub fn remove_session_window(id: &str) {
     if let Some(path) = session_file_path(id) {
@@ -779,6 +853,13 @@ fn session_file_path(id: &str) -> Option<PathBuf> {
         return None;
     }
     session_directory().map(|directory| directory.join(format!("{id}.json")))
+}
+
+fn session_lock_path(id: &str) -> Option<PathBuf> {
+    if !is_safe_session_id(id) {
+        return None;
+    }
+    session_directory().map(|directory| directory.join(format!("{id}.lock")))
 }
 
 #[cfg(test)]
@@ -852,6 +933,34 @@ mod tests {
         assert_eq!(decoded.tabs[0].page_index, 12);
         assert_eq!(decoded.tabs[0].scroll_offset, [5.0, 640.0]);
         assert_eq!(decoded.active_path, snapshot.active_path);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn session_claim_is_exclusive_until_released() {
+        let directory = std::env::temp_dir().join(format!(
+            "ddpdf-claim-test-{}",
+            super::new_session_window_id()
+        ));
+        let lock_path = directory.join("window-a.lock");
+
+        let first = super::claim_lock_file("window-a", lock_path.clone())
+            .expect("first claim should succeed");
+        assert_eq!(first.id(), "window-a");
+        assert!(
+            super::claim_lock_file("window-a", lock_path.clone()).is_none(),
+            "a second window must not adopt a session that is in use"
+        );
+
+        drop(first);
+        assert!(
+            !lock_path.exists(),
+            "releasing a claim removes its lock file"
+        );
+        let again = super::claim_lock_file("window-a", lock_path.clone())
+            .expect("a released session can be claimed again");
+        drop(again);
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]
