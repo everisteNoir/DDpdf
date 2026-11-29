@@ -54,6 +54,9 @@ pub struct AppSettings {
     pub interface_theme: UiTheme,
     pub restore_last_session: bool,
     pub shortcuts: Vec<ShortcutBinding>,
+    /// 0-100: how readily cached page bitmaps are released as system memory
+    /// fills up (0 = only the fixed cache limits, 100 = keep as little as possible).
+    pub memory_saving: u8,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -109,6 +112,8 @@ impl Default for AppSettings {
             interface_theme: UiTheme::Dark,
             restore_last_session: true,
             shortcuts: ShortcutBinding::defaults(),
+            // SumatraPDF's default saving level.
+            memory_saving: 50,
         }
     }
 }

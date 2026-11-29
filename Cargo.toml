@@ -21,6 +21,9 @@ pdfium-render = { version = "=0.8.37", default-features = false, features = ["pd
 rfd = "0.15"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+# System memory load for releasing cached pages under pressure. 0.35 keeps the
+# minimum Rust version at or below this crate's rust-version.
+sysinfo = { version = "=0.35.2", default-features = false, features = ["system"] }
 
 # Embed the Windows application icon and version information into ddpdf.exe.
 [target.'cfg(windows)'.build-dependencies]

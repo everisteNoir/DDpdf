@@ -7,6 +7,7 @@ mod actions;
 mod assets;
 mod input;
 mod layout;
+mod memory;
 mod navigation;
 mod render_cache;
 mod search;
@@ -222,6 +223,8 @@ pub struct DdPdfApp {
     // Last fullscreen state sent to the window. Viewport commands request a
     // repaint, so sending one every frame would keep the UI redrawing forever.
     applied_fullscreen_mode: Option<bool>,
+    // System memory readings for releasing cached bitmaps under pressure.
+    system_memory: memory::SystemMemory,
     // Handed to the PDF worker so finished work wakes the on-demand UI loop.
     egui_ctx: egui::Context,
     back_history: Vec<usize>,
@@ -357,6 +360,7 @@ impl DdPdfApp {
             presentation_mode: false,
             fullscreen_mode: false,
             applied_fullscreen_mode: None,
+            system_memory: memory::SystemMemory::new(),
             egui_ctx: cc.egui_ctx.clone(),
             back_history: Vec::new(),
             forward_history: Vec::new(),

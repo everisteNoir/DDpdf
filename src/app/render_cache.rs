@@ -20,6 +20,7 @@ impl DdPdfApp {
             };
             self.thumbnail_cache.remove(&oldest);
         }
+        self.release_cache_for_memory_pressure();
     }
 
     /// Marks `key` as recently used in whichever cache holds it.
@@ -80,6 +81,7 @@ impl DdPdfApp {
             }
             break;
         }
+        self.release_cache_for_memory_pressure();
     }
 
     pub(in crate::app) fn estimated_texture_cache_bytes(&self) -> usize {
