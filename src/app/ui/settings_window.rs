@@ -221,7 +221,15 @@ impl DdPdfApp {
                         ui.label(format!("High-resolution tile cache: up to {TILE_TEXTURE_CACHE_LIMIT} tiles"));
                         ui.label(format!("Thumbnail cache: up to {THUMBNAIL_CACHE_LIMIT} entries"));
                         ui.label(format!("Tile size: {TILE_SIZE} × {TILE_SIZE} pixels"));
-                        ui.label("These limits are intentionally fixed to keep memory use predictable; advanced tuning can be added after profiling real documents.");
+                        ui.separator();
+                        ui.label("Memory saving");
+                        if ui
+                            .add(egui::Slider::new(&mut self.settings.memory_saving, 0..=100))
+                            .changed()
+                        {
+                            self.release_cache_for_memory_pressure();
+                        }
+                        ui.label("When Windows is short of memory, DDpdf releases cached pages it is not showing. Higher values release more, sooner. 0 keeps only the limits above; 100 keeps as little as possible.");
                     }
                 });
             });
