@@ -4,8 +4,10 @@ use crate::pdf::{
     PdfRenderRequest, PdfTileSpec, PdfWorker, SearchHit, SignatureInfo,
 };
 use crate::settings::{
-    AppIconVariant, AppSettings, DocumentPageState, FavoritePage, PageLayout, ShortcutAction,
-    ShortcutBinding, ShortcutKey, SidebarMode, UiTheme,
+    load_session_window, load_session_windows, new_session_window_id, remove_session_window,
+    save_session_window, AppIconVariant, AppSettings, DocumentPageState, FavoritePage, PageLayout,
+    SessionTabState, SessionWindowState, ShortcutAction, ShortcutBinding, ShortcutKey, SidebarMode,
+    UiTheme, SESSION_WINDOW_ARGUMENT,
 };
 use eframe::egui::{self, Color32, ColorImage, Rect, TextureHandle, TextureOptions, Vec2};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -123,6 +125,9 @@ enum SettingsSection {
 pub struct DdPdfApp {
     worker: Option<PdfWorker>,
     settings: AppSettings,
+    // Each native window/process owns a separate durable session snapshot.
+    session_window_id: String,
+    last_session_checkpoint: Instant,
     tabs: Vec<OpenTab>,
     active_tab: Option<usize>,
     document_path: Option<PathBuf>,
@@ -216,7 +221,11 @@ pub struct DdPdfApp {
 }
 
 impl DdPdfApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, startup_files: Vec<PathBuf>) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        startup_files: Vec<PathBuf>,
+        requested_session_id: Option<String>,
+    ) -> Self {
         // Winit 0.29 does not forward the MK_CONTROL flag carried by Windows
         // Precision Touchpad WM_MOUSEWHEEL messages. Install a thread-local
         // message observer so pinch zoom is not mistaken for document scrolling.
@@ -256,6 +265,10 @@ impl DdPdfApp {
         let mut app = Self {
             worker: None,
             settings,
+            session_window_id: requested_session_id
+                .clone()
+                .unwrap_or_else(new_session_window_id),
+            last_session_checkpoint: Instant::now(),
             tabs: Vec::new(),
             active_tab: None,
             document_path: None,
@@ -340,20 +353,57 @@ impl DdPdfApp {
         if !touchpad_hook_installed {
             app.status = "Windows touchpad pinch detection could not be installed; standard wheel input remains available.".to_owned();
         }
-        if !startup_files.is_empty() {
-            for path in startup_files {
-                app.open_path(path);
+        // A child launched with an internal session ID recreates exactly one
+        // previously saved window. It must not recursively spawn every window.
+        let mut windows_to_spawn = Vec::<String>::new();
+        if let Some(session_id) = requested_session_id {
+            app.session_window_id = session_id.clone();
+            if app.settings.restore_last_session {
+                if let Some(snapshot) = load_session_window(&session_id) {
+                    app.restore_window_session(snapshot);
+                }
             }
         } else if app.settings.restore_last_session {
-            if !app.settings.session_files.is_empty() {
-                app.restore_session();
-            } else if let Some(recent) = app.settings.recent_files.first().cloned() {
+            let mut saved_windows = load_session_windows();
+            if !saved_windows.is_empty() {
+                // Reuse the newest saved window as the root process. Remaining
+                // windows are recreated as isolated child processes below.
+                let primary = saved_windows.remove(0);
+                app.session_window_id = primary.id.clone();
+                app.restore_window_session(primary);
+                windows_to_spawn = saved_windows
+                    .into_iter()
+                    .map(|snapshot| snapshot.id)
+                    .collect();
+            } else if !app.settings.session_files.is_empty() {
+                // One-time migration for settings.json created by older builds.
+                app.restore_legacy_session();
+            }
+        }
+
+        // Always append documents passed by Explorer/the command line after
+        // restoring the previous session. Opening a new PDF must never replace
+        // the restored tabs.
+        let had_startup_files = !startup_files.is_empty();
+        for path in startup_files {
+            app.open_path(path);
+        }
+
+        // Preserve the old recent-file convenience only when no session or
+        // explicit startup document produced an open tab.
+        if app.tabs.is_empty() && !had_startup_files && app.settings.restore_last_session {
+            if let Some(recent) = app.settings.recent_files.first().cloned() {
                 let path = PathBuf::from(recent);
-                if path.exists() {
+                if path.is_file() {
                     app.open_path(path);
                 }
             }
         }
+
+        for session_id in windows_to_spawn {
+            app.spawn_restored_session_window(&session_id);
+        }
+        app.persist_session_snapshot();
         app
     }
 
@@ -426,7 +476,125 @@ impl DdPdfApp {
         self.activate_tab(index);
     }
 
-    fn restore_session(&mut self) {
+    fn restore_window_session(&mut self, snapshot: SessionWindowState) {
+        let active_path = snapshot.active_path.map(|path| {
+            let path = PathBuf::from(path);
+            path.canonicalize().unwrap_or(path)
+        });
+
+        for saved_tab in snapshot.tabs {
+            let path = PathBuf::from(saved_tab.path);
+            if !path.is_file() {
+                continue;
+            }
+            let canonical = path.canonicalize().unwrap_or(path);
+            if self.tabs.iter().any(|tab| tab.path == canonical) {
+                continue;
+            }
+
+            let name = canonical
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "PDF document".to_owned());
+            let scroll_offset = saved_tab.scroll_offset.map(|value| {
+                if value.is_finite() {
+                    value.max(0.0)
+                } else {
+                    0.0
+                }
+            });
+            let continuous_row_fraction = saved_tab
+                .continuous_row_fraction
+                .filter(|fraction| fraction.is_finite())
+                .map(|fraction| fraction.clamp(0.0, 1.0));
+
+            self.tabs.push(OpenTab {
+                path: canonical,
+                name,
+                last_page: saved_tab.page_index,
+                page_count: 0,
+                scroll_offset,
+                continuous_row_fraction,
+                page_sizes: Vec::new(),
+                page_sizes_known: Vec::new(),
+            });
+        }
+
+        if self.tabs.is_empty() {
+            return;
+        }
+        let active = active_path
+            .and_then(|path| self.tabs.iter().position(|tab| tab.path == path))
+            .unwrap_or(0);
+        self.activate_tab(active);
+    }
+
+    fn persist_session_snapshot(&mut self) {
+        if !self.settings.restore_last_session || self.session_window_id.is_empty() {
+            return;
+        }
+        if self.page_count > 0 {
+            self.save_active_page();
+        }
+
+        let tabs = self
+            .tabs
+            .iter()
+            .map(|tab| SessionTabState {
+                path: tab.path.to_string_lossy().into_owned(),
+                page_index: tab.last_page,
+                scroll_offset: tab.scroll_offset.map(|value| {
+                    if value.is_finite() {
+                        value.max(0.0)
+                    } else {
+                        0.0
+                    }
+                }),
+                continuous_row_fraction: tab
+                    .continuous_row_fraction
+                    .filter(|fraction| fraction.is_finite())
+                    .map(|fraction| fraction.clamp(0.0, 1.0)),
+            })
+            .collect();
+        let active_path = self
+            .active_tab
+            .and_then(|index| self.tabs.get(index))
+            .map(|tab| tab.path.to_string_lossy().into_owned());
+        let mut snapshot = SessionWindowState {
+            id: self.session_window_id.clone(),
+            tabs,
+            active_path,
+            updated_at_unix_ms: 0,
+        };
+        if let Err(error) = save_session_window(&mut snapshot) {
+            self.last_error = Some(error);
+        }
+        self.last_session_checkpoint = Instant::now();
+    }
+
+    fn spawn_restored_session_window(&mut self, session_id: &str) {
+        let executable = match std::env::current_exe() {
+            Ok(path) => path,
+            Err(error) => {
+                self.last_error = Some(format!("Could not locate DDpdf executable: {error}"));
+                return;
+            }
+        };
+        match Command::new(executable)
+            .arg(SESSION_WINDOW_ARGUMENT)
+            .arg(session_id)
+            .spawn()
+        {
+            Ok(_) => {}
+            Err(error) => {
+                self.last_error = Some(format!(
+                    "Could not restore another DDpdf window ({session_id}): {error}"
+                ));
+            }
+        }
+    }
+
+    fn restore_legacy_session(&mut self) {
         let active_path = self.settings.active_session_file.clone();
         for path in self.settings.session_files.clone() {
             let path = PathBuf::from(path);
@@ -588,6 +756,7 @@ impl DdPdfApp {
                 self.last_error = Some(error);
             }
         }
+        self.persist_session_snapshot();
     }
 
     fn close_tab(&mut self, index: usize) {
@@ -648,6 +817,7 @@ impl DdPdfApp {
             self.background_pending.clear();
             self.page_links.clear();
             self.status = "Ready".to_owned();
+            self.persist_session_snapshot();
         } else {
             let next = match self.active_tab {
                 Some(active) if active > index => active - 1,
@@ -2235,7 +2405,9 @@ impl DdPdfApp {
                 return;
             }
         };
+        let new_session_id = new_session_window_id();
         let mut command = Command::new(executable);
+        command.arg(SESSION_WINDOW_ARGUMENT).arg(new_session_id);
         if let Some(path) = &self.document_path {
             command.arg(path);
         }
@@ -5207,6 +5379,17 @@ impl eframe::App for DdPdfApp {
         self.properties_window(ctx);
         self.settings_window(ctx);
 
+        // A short checkpoint interval protects the current tab/page position
+        // against crashes or forced process termination without writing every
+        // rendered frame.
+        if self.settings.restore_last_session {
+            if self.last_session_checkpoint.elapsed() >= Duration::from_secs(2) {
+                self.persist_session_snapshot();
+            }
+            // Keep the checkpoint alive even while the window is otherwise idle.
+            ctx.request_repaint_after(Duration::from_secs(2));
+        }
+
         if self.pending_favorite_page.is_some() && self.page_count > 0 {
             if let Some(page) = self.pending_favorite_page.take() {
                 self.go_to_page(page);
@@ -5238,15 +5421,15 @@ impl Drop for DdPdfApp {
         if self.page_count > 0 {
             self.save_active_page();
         }
-        self.settings.session_files = self
-            .tabs
-            .iter()
-            .map(|tab| tab.path.to_string_lossy().into_owned())
-            .collect();
-        self.settings.active_session_file = self
-            .active_tab
-            .and_then(|index| self.tabs.get(index))
-            .map(|tab| tab.path.to_string_lossy().into_owned());
+        if self.settings.restore_last_session {
+            self.persist_session_snapshot();
+        } else {
+            remove_session_window(&self.session_window_id);
+        }
+        // Keep the old fields in the JSON schema for backwards compatibility,
+        // but stop using the single global list now that each window owns a file.
+        self.settings.session_files.clear();
+        self.settings.active_session_file = None;
         let _ = self.settings.save();
     }
 }

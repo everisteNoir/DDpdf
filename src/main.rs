@@ -13,11 +13,30 @@ mod color;
 mod pdf;
 mod settings;
 
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+fn parse_startup_arguments<I>(args: I) -> (Vec<PathBuf>, Option<String>)
+where
+    I: IntoIterator<Item = OsString>,
+{
+    let mut startup_files = Vec::<PathBuf>::new();
+    let mut requested_session_id = None;
+    let mut args = args.into_iter();
+    while let Some(argument) = args.next() {
+        if argument == OsStr::new(settings::SESSION_WINDOW_ARGUMENT) {
+            requested_session_id = args.next().and_then(|value| value.into_string().ok());
+        } else {
+            startup_files.push(PathBuf::from(argument));
+        }
+    }
+    (startup_files, requested_session_id)
+}
+
 fn main() -> eframe::Result<()> {
-    let startup_files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    let (startup_files, requested_session_id) =
+        parse_startup_arguments(std::env::args_os().skip(1));
     let icon = image::load_from_memory(include_bytes!("../assets/ddpdf-icon.png"))
         .expect("embedded DDpdf application icon must be a valid PNG")
         .into_rgba8();
@@ -42,6 +61,46 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "DDpdf",
         options,
-        Box::new(move |cc| Ok(Box::new(app::DdPdfApp::new(cc, startup_files)))),
+        Box::new(move |cc| {
+            Ok(Box::new(app::DdPdfApp::new(
+                cc,
+                startup_files,
+                requested_session_id,
+            )))
+        }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_startup_arguments;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    #[test]
+    fn internal_session_argument_is_not_opened_as_a_pdf() {
+        let args = [
+            OsString::from("--ddpdf-session-window"),
+            OsString::from("window-123"),
+            OsString::from(r"C:\PDFs\new-document.pdf"),
+        ];
+
+        let (files, session_id) = parse_startup_arguments(args);
+        assert_eq!(session_id.as_deref(), Some("window-123"));
+        assert_eq!(files, vec![PathBuf::from(r"C:\PDFs\new-document.pdf")]);
+    }
+
+    #[test]
+    fn ordinary_pdf_arguments_remain_unchanged() {
+        let args = [
+            OsString::from(r"C:\PDFs\one.pdf"),
+            OsString::from(r"C:\PDFs\two.pdf"),
+        ];
+
+        let (files, session_id) = parse_startup_arguments(args);
+        assert!(session_id.is_none());
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0], PathBuf::from(r"C:\PDFs\one.pdf"));
+        assert_eq!(files[1], PathBuf::from(r"C:\PDFs\two.pdf"));
+    }
 }
