@@ -232,6 +232,9 @@ pub struct DdPdfApp {
     // screen only makes it render again, over and over.
     on_screen: OnScreen,
     drawing: OnScreen,
+    /// Page the thumbnail list last scrolled to, and the rows it showed.
+    thumbnail_followed: Option<usize>,
+    thumbnail_rows: std::ops::Range<usize>,
     // System memory readings for releasing cached bitmaps under pressure.
     system_memory: memory::SystemMemory,
     // Handed to the PDF worker so finished work wakes the on-demand UI loop.
@@ -370,6 +373,8 @@ impl DdPdfApp {
             appearance_open: false,
             on_screen: OnScreen::default(),
             drawing: OnScreen::default(),
+            thumbnail_followed: None,
+            thumbnail_rows: 0..0,
             system_memory: memory::SystemMemory::new(),
             egui_ctx: cc.egui_ctx.clone(),
             back_history: Vec::new(),

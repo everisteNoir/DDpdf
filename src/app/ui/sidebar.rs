@@ -18,6 +18,9 @@ const TEXT_PANEL_WIDTH: f32 = 232.0;
 /// Page number under each thumbnail, and the gap before the next one.
 const THUMBNAIL_LABEL: f32 = 18.0;
 const THUMBNAIL_GAP: f32 = 8.0;
+/// Room above each thumbnail for the selection glow, which reaches 8.5 px
+/// past the image; without it the scroll area clipped the top of the ring.
+const THUMBNAIL_TOP: f32 = 6.0;
 
 /// A page of `size` scaled to fit the thumbnail box.
 fn fit_thumbnail(size: Vec2) -> Vec2 {
@@ -81,7 +84,7 @@ impl DdPdfApp {
                         egui::pos2(rail.right() + 1.0 + panel_width, area.bottom()),
                     );
                     let inner = if self.settings.sidebar_mode == SidebarMode::Thumbnails {
-                        panel.shrink2(Vec2::new(0.0, 10.0))
+                        panel.shrink2(Vec2::new(0.0, 6.0))
                     } else {
                         panel.shrink(10.0)
                     };
@@ -301,89 +304,107 @@ impl DdPdfApp {
         }
         let p = self.palette();
         let cell = self.thumbnail_cell();
-        let row_height = THUMBNAIL_FRAME + cell.y + THUMBNAIL_LABEL + THUMBNAIL_GAP;
+        let row_height = THUMBNAIL_TOP + THUMBNAIL_FRAME + cell.y + THUMBNAIL_LABEL + THUMBNAIL_GAP;
         ui.spacing_mut().item_spacing.y = 0.0;
-        egui::ScrollArea::vertical()
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-            .show_rows(ui, row_height, self.page_count, |ui, rows| {
-                for page_index in rows {
-                    let key = self.texture_key(page_index, THUMBNAIL_TARGET_WIDTH);
-                    self.drawing.textures.insert(key.clone());
-                    // Sidebar thumbnails are speculative/background work. They must
-                    // never delay the full-resolution page currently in the viewport.
-                    self.request_prefetch_texture(&key);
-                    let texture = self.thumbnail_cache.get(&key).cloned();
-                    let selected = page_index == self.page_index;
-                    let (row, _) = ui.allocate_exact_size(
-                        Vec2::new(ui.available_width(), row_height),
-                        egui::Sense::hover(),
+        let mut scroll = egui::ScrollArea::vertical()
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded);
+        // Follow the current page: when it changes (or a document opens) and
+        // its thumbnail is not fully in view, centre it in the list.
+        if self.thumbnail_followed != Some(self.page_index) {
+            self.thumbnail_followed = Some(self.page_index);
+            let rows = &self.thumbnail_rows;
+            let fully_visible = rows.start < self.page_index && self.page_index + 1 < rows.end;
+            if !fully_visible {
+                let view = ui.available_height();
+                let offset = row_height * self.page_index as f32 - (view - row_height) / 2.0;
+                scroll = scroll.vertical_scroll_offset(offset.max(0.0));
+            }
+        }
+        scroll.show_rows(ui, row_height, self.page_count, |ui, rows| {
+            self.thumbnail_rows = rows.clone();
+            for page_index in rows {
+                let key = self.texture_key(page_index, THUMBNAIL_TARGET_WIDTH);
+                self.drawing.textures.insert(key.clone());
+                // Sidebar thumbnails are speculative/background work. They must
+                // never delay the full-resolution page currently in the viewport.
+                self.request_prefetch_texture(&key);
+                let texture = self.thumbnail_cache.get(&key).cloned();
+                let selected = page_index == self.page_index;
+                let (row, _) = ui.allocate_exact_size(
+                    Vec2::new(ui.available_width(), row_height),
+                    egui::Sense::hover(),
+                );
+                let page_size = match &texture {
+                    Some(texture) => texture.size_vec2(),
+                    None => self
+                        .page_sizes
+                        .get(page_index)
+                        .map(|[width, height]| Vec2::new(*width, *height))
+                        .unwrap_or(cell),
+                };
+                let image_size = fit_thumbnail(page_size);
+                let cell_center = egui::pos2(
+                    row.center().x,
+                    row.top() + THUMBNAIL_TOP + THUMBNAIL_FRAME / 2.0 + cell.y / 2.0,
+                );
+                let image_rect = Rect::from_center_size(cell_center, image_size);
+                let response = ui.interact(
+                    image_rect.expand(THUMBNAIL_FRAME / 2.0),
+                    ui.id().with(("thumbnail", page_index)),
+                    egui::Sense::click(),
+                );
+                if selected {
+                    ui.painter().rect_stroke(
+                        image_rect.expand(6.0),
+                        10.0,
+                        egui::Stroke::new(5.0_f32, p.accent.gamma_multiply(0.18)),
                     );
-                    let page_size = match &texture {
-                        Some(texture) => texture.size_vec2(),
-                        None => self
-                            .page_sizes
-                            .get(page_index)
-                            .map(|[width, height]| Vec2::new(*width, *height))
-                            .unwrap_or(cell),
-                    };
-                    let image_size = fit_thumbnail(page_size);
-                    let cell_center = egui::pos2(
-                        row.center().x,
-                        row.top() + THUMBNAIL_FRAME / 2.0 + cell.y / 2.0,
+                    ui.painter().rect_stroke(
+                        image_rect.expand(3.75),
+                        9.0,
+                        egui::Stroke::new(1.5_f32, p.accent),
                     );
-                    let image_rect = Rect::from_center_size(cell_center, image_size);
-                    let response = ui.interact(
-                        image_rect.expand(THUMBNAIL_FRAME / 2.0),
-                        ui.id().with(("thumbnail", page_index)),
-                        egui::Sense::click(),
-                    );
-                    if selected {
-                        ui.painter().rect_stroke(
-                            image_rect.expand(6.0),
-                            10.0,
-                            egui::Stroke::new(5.0_f32, p.accent.gamma_multiply(0.18)),
-                        );
-                        ui.painter().rect_stroke(
-                            image_rect.expand(3.75),
-                            9.0,
-                            egui::Stroke::new(1.5_f32, p.accent),
-                        );
-                    } else if response.hovered() {
-                        ui.painter().rect_stroke(
-                            image_rect.expand(3.75),
-                            9.0,
-                            egui::Stroke::new(1.0_f32, p.stroke_strong),
-                        );
-                    }
-                    if let Some(texture) = texture {
-                        egui::Image::new((texture.id(), image_size))
-                            .rounding(6.0)
-                            .paint_at(ui, image_rect);
-                    } else {
-                        ui.painter().rect_filled(image_rect, 6.0, p.raised);
-                        ui.painter().text(
-                            image_rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            "…",
-                            egui::FontId::proportional(18.0),
-                            p.text_muted,
-                        );
-                    }
-                    if response.clicked() {
-                        self.go_to_page(page_index);
-                    }
-                    ui.painter().text(
-                        egui::pos2(
-                            row.center().x,
-                            row.top() + THUMBNAIL_FRAME + cell.y + THUMBNAIL_LABEL / 2.0 + 1.0,
-                        ),
-                        egui::Align2::CENTER_CENTER,
-                        format!("{}", page_index + 1),
-                        mono(11.0),
-                        if selected { p.accent } else { p.text_muted },
+                } else if response.hovered() {
+                    ui.painter().rect_stroke(
+                        image_rect.expand(3.75),
+                        9.0,
+                        egui::Stroke::new(1.0_f32, p.stroke_strong),
                     );
                 }
-            });
+                if let Some(texture) = texture {
+                    egui::Image::new((texture.id(), image_size))
+                        .rounding(6.0)
+                        .paint_at(ui, image_rect);
+                } else {
+                    ui.painter().rect_filled(image_rect, 6.0, p.raised);
+                    ui.painter().text(
+                        image_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "…",
+                        egui::FontId::proportional(18.0),
+                        p.text_muted,
+                    );
+                }
+                if response.clicked() {
+                    self.go_to_page(page_index);
+                }
+                ui.painter().text(
+                    egui::pos2(
+                        row.center().x,
+                        row.top()
+                            + THUMBNAIL_TOP
+                            + THUMBNAIL_FRAME
+                            + cell.y
+                            + THUMBNAIL_LABEL / 2.0
+                            + 1.0,
+                    ),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{}", page_index + 1),
+                    mono(11.0),
+                    if selected { p.accent } else { p.text_muted },
+                );
+            }
+        });
     }
 
     pub(in crate::app) fn outline_sidebar(&mut self, ui: &mut egui::Ui) {
