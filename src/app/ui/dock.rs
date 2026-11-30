@@ -1,19 +1,15 @@
 //! The floating reading dock at the bottom of the document view.
 //!
 //! It replaces the old second toolbar row, the appearance strip and the page
-//! badge: sidebar and hand toggles, page navigation, zoom with the fit and
-//! preset menu, and the appearance (colour mode) panel. While the document is
-//! being scrolled it shrinks to the page position so it covers less of the page;
-//! the user can also collapse it to that size, which is remembered.
+//! badge: pointer tools, page navigation, zoom with the fit and preset menu,
+//! and the appearance (colour mode) panel. The user can collapse it to page
+//! navigation, and from there move it into the sidebar rail; both are
+//! remembered.
 
 use crate::app::*;
 
 const DOCK_HEIGHT: f32 = 48.0;
 const DOCK_BOTTOM_GAP: f32 = 18.0;
-/// The dock stays compact this long after the last scroll.
-const COMPACT_AFTER_SCROLL: Duration = Duration::from_millis(1200);
-/// Moving the pointer this close to the dock expands it again.
-const DOCK_HOT_ZONE: f32 = 110.0;
 
 const ZOOM_PRESETS: [(&str, f32); 8] = [
     ("50%", 0.5),
@@ -47,37 +43,13 @@ impl DdPdfApp {
     }
 
     pub(in crate::app) fn reading_dock(&mut self, ctx: &egui::Context, viewport: Rect) {
-        if self.page_count == 0 {
+        if self.page_count == 0 || self.dock_in_sidebar() {
             return;
         }
         let p = self.palette();
-        let now = Instant::now();
-        let pointer = ctx.input(|input| input.pointer.hover_pos());
-        let scrolled = ctx.input(|input| {
-            input.raw_scroll_delta != Vec2::ZERO || input.smooth_scroll_delta != Vec2::ZERO
-        });
-        if scrolled && pointer.is_some_and(|pos| viewport.contains(pos)) {
-            self.last_document_scroll = Some(now);
-        }
-        let near_dock = pointer.is_some_and(|pos| {
-            viewport.contains(pos) && pos.y >= viewport.bottom() - DOCK_HOT_ZONE
-        });
-        let recently_scrolled = self
-            .last_document_scroll
-            .is_some_and(|at| now.duration_since(at) < COMPACT_AFTER_SCROLL);
-        // Collapsed by the user (remembered), or briefly while the page scrolls.
+        // Only the user collapses the dock; scrolling leaves it as it is.
         let collapsed = self.settings.dock_collapsed;
-        let compact = self.presentation_mode
-            || collapsed
-            || (recently_scrolled && !near_dock && !self.appearance_open);
-        if recently_scrolled {
-            let remaining = COMPACT_AFTER_SCROLL.saturating_sub(
-                self.last_document_scroll
-                    .map(|at| now.duration_since(at))
-                    .unwrap_or_default(),
-            );
-            ctx.request_repaint_after(remaining + Duration::from_millis(16));
-        }
+        let compact = self.presentation_mode || collapsed;
 
         let anchor = egui::pos2(viewport.center().x, viewport.bottom() - DOCK_BOTTOM_GAP);
         let frame = egui::Frame::none()
@@ -119,8 +91,22 @@ impl DdPdfApp {
                             divider(ui, &p, 22.0);
                             appearance_button = Some(self.dock_appearance_button(ui, &p));
                         }
-                        if !self.presentation_mode && (collapsed || !compact) {
+                        if !self.presentation_mode {
                             divider(ui, &p, 22.0);
+                            if collapsed
+                                && self.settings.show_sidebar
+                                && icon_button(
+                                    ui,
+                                    &p,
+                                    Icon::PanelClose,
+                                    Vec2::new(28.0, 30.0),
+                                    false,
+                                    "Move the page controls into the sidebar",
+                                )
+                                .clicked()
+                            {
+                                self.settings.dock_in_sidebar = true;
+                            }
                             let (icon, tip) = if collapsed {
                                 (Icon::Grow, "Expand the dock")
                             } else {

@@ -43,30 +43,35 @@ impl DdPdfApp {
         };
         // Rail, a 1 px divider and the panel, inside a 1 px card border.
         let content_width = RAIL_WIDTH + if expanded { 1.0 + panel_width } else { 0.0 };
-        let outer_left = 12.0;
+        let gap = 12.0;
+        // The card is painted here rather than by the panel frame: egui sizes a
+        // panel's contents without its outer margin, which pushed the card's
+        // right edge past the panel and clipped it.
         egui::SidePanel::left("document_sidebar")
-            .exact_width(outer_left + content_width + 2.0)
+            .exact_width(gap + content_width + 2.0)
             .resizable(false)
             .show_separator_line(false)
-            .frame(
-                egui::Frame::none()
-                    .fill(p.card)
-                    .stroke(egui::Stroke::new(1.0_f32, p.stroke))
-                    .rounding(egui::Rounding::same(16.0))
-                    .inner_margin(egui::Margin::same(1.0))
-                    .outer_margin(egui::Margin {
-                        left: outer_left,
-                        right: 0.0,
-                        top: 12.0,
-                        bottom: 12.0,
-                    }),
-            )
+            .frame(egui::Frame::none().inner_margin(egui::Margin {
+                left: gap,
+                right: 0.0,
+                top: gap,
+                bottom: gap,
+            }))
             .show(ctx, |ui| {
-                let area = ui.available_rect_before_wrap();
+                let card = Rect::from_min_size(
+                    ui.max_rect().min,
+                    Vec2::new(content_width + 2.0, ui.max_rect().height()),
+                );
+                ui.painter()
+                    .rect(card, 16.0, p.card, egui::Stroke::new(1.0_f32, p.stroke));
+                let area = card.shrink(1.0);
                 let rail = Rect::from_min_size(area.min, Vec2::new(RAIL_WIDTH, area.height()));
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rail), |ui| {
                     self.sidebar_rail(ui, &p);
                 });
+                if self.dock_in_sidebar() {
+                    self.rail_page_controls(ui, &p, rail);
+                }
                 if expanded {
                     let x = rail.right() + 0.5;
                     ui.painter()
@@ -91,8 +96,80 @@ impl DdPdfApp {
                         }
                     });
                 }
-                ui.allocate_rect(area, egui::Sense::hover());
+                ui.allocate_rect(card, egui::Sense::hover());
             });
+    }
+
+    /// The reading controls were moved into the sidebar, and the sidebar is
+    /// there to hold them.
+    pub(in crate::app) fn dock_in_sidebar(&self) -> bool {
+        self.settings.dock_in_sidebar
+            && self.settings.show_sidebar
+            && !self.presentation_mode
+            && self.page_count > 0
+    }
+
+    /// The last collapse level of the reading controls: previous / next page and
+    /// the page position at the foot of the rail. Clicking the position brings
+    /// the dock back.
+    fn rail_page_controls(&mut self, ui: &mut egui::Ui, p: &Palette, rail: Rect) {
+        let height = 36.0 * 2.0 + 44.0 + 2.0 * 4.0 + 10.0;
+        let bottom = Rect::from_min_max(egui::pos2(rail.left(), rail.bottom() - height), rail.max);
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(bottom), |ui| {
+            ui.vertical_centered(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                let size = Vec2::new(36.0, 36.0);
+                let back = ui
+                    .add_enabled_ui(self.page_index > 0, |ui| {
+                        icon_button(ui, p, Icon::ChevronUp, size, false, "Previous page")
+                    })
+                    .inner;
+                if back.clicked() {
+                    self.previous_page();
+                }
+                let (rect, response) =
+                    ui.allocate_exact_size(Vec2::new(44.0, 44.0), egui::Sense::click());
+                let fill = if response.hovered() {
+                    p.raised
+                } else {
+                    p.page_field
+                };
+                ui.painter().rect(
+                    rect,
+                    10.0,
+                    fill,
+                    egui::Stroke::new(1.0_f32, p.stroke_strong),
+                );
+                ui.painter().text(
+                    egui::pos2(rect.center().x, rect.top() + 15.0),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{}", self.page_index + 1),
+                    mono(13.0),
+                    p.text,
+                );
+                ui.painter().text(
+                    egui::pos2(rect.center().x, rect.bottom() - 12.0),
+                    egui::Align2::CENTER_CENTER,
+                    format!("/{}", self.page_count),
+                    mono(10.0),
+                    p.text_muted,
+                );
+                if response
+                    .on_hover_text("Bring back the reading controls")
+                    .clicked()
+                {
+                    self.settings.dock_in_sidebar = false;
+                }
+                let forward = ui
+                    .add_enabled_ui(self.page_index + 1 < self.page_count, |ui| {
+                        icon_button(ui, p, Icon::ChevronDown, size, false, "Next page")
+                    })
+                    .inner;
+                if forward.clicked() {
+                    self.next_page();
+                }
+            });
+        });
     }
 
     /// The icon rail: collapse/expand, then one button per view, and a "more"

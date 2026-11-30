@@ -227,7 +227,6 @@ pub struct DdPdfApp {
     applied_fullscreen_mode: Option<bool>,
     search_bar_was_open: bool,
     appearance_open: bool,
-    last_document_scroll: Option<Instant>,
     // Bitmaps drawn (or prefetched) in the last finished frame and in the one
     // being drawn. Cache trimming never drops these: dropping a page that is on
     // screen only makes it render again, over and over.
@@ -369,7 +368,6 @@ impl DdPdfApp {
             applied_fullscreen_mode: None,
             search_bar_was_open: false,
             appearance_open: false,
-            last_document_scroll: None,
             on_screen: OnScreen::default(),
             drawing: OnScreen::default(),
             system_memory: memory::SystemMemory::new(),
