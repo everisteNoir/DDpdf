@@ -4,6 +4,7 @@ use crate::app::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum Icon {
+    Pointer,
     Hand,
     Search,
     Settings,
@@ -41,6 +42,13 @@ pub(in crate::app) fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon
         ));
     };
     match icon {
+        Icon::Pointer => poly(&[
+            (6.0, 4.0),
+            (19.0, 11.0),
+            (13.0, 13.0),
+            (10.5, 19.5),
+            (6.0, 4.0),
+        ]),
         Icon::Hand => {
             for (x, top) in [(8.0, 6.0), (11.0, 4.0), (14.0, 5.0), (17.0, 8.0)] {
                 line((x, top), (x, 13.0));

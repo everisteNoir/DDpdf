@@ -126,16 +126,27 @@ impl DdPdfApp {
         }
     }
 
+    /// Pointer tools as a two-way switch: select text, or drag to pan.
     fn dock_tools(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let hand_hint = shortcut_hint(&self.settings.shortcuts, ShortcutAction::ToggleHandTool);
-        if labelled_icon_button(ui, p, Icon::Hand, "Hand", self.hand_tool)
-            .on_hover_text(format!(
-                "Hand tool: drag to pan · {hand_hint}, or hold Space"
-            ))
-            .clicked()
-        {
-            self.hand_tool = !self.hand_tool;
-        }
+        let size = Vec2::new(32.0, 30.0);
+        let (tray, _) =
+            ui.allocate_exact_size(Vec2::new(size.x * 2.0 + 8.0, 36.0), egui::Sense::hover());
+        ui.painter()
+            .rect(tray, 12.0, p.field, egui::Stroke::new(1.0_f32, p.stroke));
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(tray.shrink(3.0)), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.horizontal_centered(|ui| {
+                if icon_button(ui, p, Icon::Pointer, size, !self.hand_tool, "Select text").clicked()
+                {
+                    self.hand_tool = false;
+                }
+                let hand_tip = format!("Hand: drag to pan · {hand_hint}, or hold Space");
+                if icon_button(ui, p, Icon::Hand, size, self.hand_tool, &hand_tip).clicked() {
+                    self.hand_tool = true;
+                }
+            });
+        });
     }
 
     fn dock_pages(&mut self, ui: &mut egui::Ui, p: &Palette, compact: bool) {
@@ -422,47 +433,6 @@ fn chevron_button(ui: &mut egui::Ui, p: &Palette, label: &str) -> egui::Response
         ),
         Icon::ChevronDown,
         p.text_muted,
-    );
-    response
-}
-
-/// Icon plus label, for the dock's Hand toggle.
-fn labelled_icon_button(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    icon: Icon,
-    label: &str,
-    selected: bool,
-) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(
-        label.to_owned(),
-        egui::FontId::proportional(12.5),
-        p.text_soft,
-    );
-    let size = Vec2::new(galley.size().x + 38.0, 32.0);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let fill = if selected {
-        p.hover
-    } else if response.hovered() {
-        p.raised
-    } else {
-        Color32::TRANSPARENT
-    };
-    ui.painter().rect_filled(rect, 16.0, fill);
-    let color = if selected { p.text } else { p.text_soft };
-    paint_icon(
-        ui.painter(),
-        Rect::from_center_size(
-            egui::pos2(rect.left() + 18.0, rect.center().y),
-            Vec2::splat(16.0),
-        ),
-        icon,
-        if selected { p.accent } else { color },
-    );
-    ui.painter().galley(
-        egui::pos2(rect.left() + 30.0, rect.center().y - galley.size().y / 2.0),
-        galley,
-        color,
     );
     response
 }
