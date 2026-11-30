@@ -44,46 +44,19 @@ impl DdPdfApp {
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(right), |ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        let settings = if compact {
-                            icon_button(
-                                ui,
-                                &p,
-                                Icon::Settings,
-                                Vec2::new(34.0, 32.0),
-                                false,
-                                "Settings",
-                            )
-                        } else {
-                            let response = ghost_button(ui, "      Settings", Vec2::new(0.0, 32.0));
-                            paint_icon(
-                                ui.painter(),
-                                Rect::from_center_size(
-                                    egui::pos2(
-                                        response.rect.left() + 18.0,
-                                        response.rect.center().y,
-                                    ),
-                                    Vec2::splat(15.0),
-                                ),
-                                Icon::Settings,
-                                p.text_soft,
-                            );
-                            response
-                        };
-                        if settings.clicked() {
-                            self.show_settings_window = true;
-                        }
-                        let open_hint =
-                            shortcut_hint(&self.settings.shortcuts, ShortcutAction::Open);
-                        let open = if compact {
-                            icon_button(ui, &p, Icon::Folder, Vec2::new(34.0, 32.0), false, "Open")
-                        } else {
-                            outline_button(ui, &p, "Open")
-                        };
-                        if open
-                            .on_hover_text(format!("Open a PDF · {open_hint}"))
-                            .clicked()
+                        // "+" in the tab row, File > Open and Ctrl+O open documents,
+                        // so the toolbar keeps only the settings button.
+                        if icon_button(
+                            ui,
+                            &p,
+                            Icon::Settings,
+                            Vec2::new(34.0, 32.0),
+                            self.show_settings_window,
+                            "Settings",
+                        )
+                        .clicked()
                         {
-                            self.open_dialog();
+                            self.show_settings_window = true;
                         }
                     });
                 });
@@ -167,6 +140,10 @@ impl DdPdfApp {
             {
                 ui.close_menu();
                 self.show_properties = true;
+            }
+            if ui.button("Settings…").clicked() {
+                ui.close_menu();
+                self.show_settings_window = true;
             }
             ui.separator();
             ui.menu_button("Recent files", |ui| {

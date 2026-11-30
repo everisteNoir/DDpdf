@@ -10,7 +10,6 @@ pub(in crate::app) enum Icon {
     Hand,
     Search,
     Settings,
-    Folder,
     Plus,
     Minus,
     Close,
@@ -82,31 +81,12 @@ pub(in crate::app) fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon
             line((16.0, 16.0), (20.0, 20.0));
         }
         Icon::Settings => {
+            // A small circle inside a rounded hexagon.
+            painter.add(egui::Shape::closed_line(
+                rounded_hexagon(c, 9.5 * s, 2.2 * s),
+                stroke,
+            ));
             painter.circle_stroke(c, 3.0 * s, stroke);
-            painter.circle_stroke(c, 7.5 * s, stroke);
-            for k in 0..8 {
-                let angle = k as f32 * std::f32::consts::FRAC_PI_4;
-                let (sin, cos) = angle.sin_cos();
-                painter.line_segment(
-                    [
-                        c + Vec2::new(cos, sin) * 7.5 * s,
-                        c + Vec2::new(cos, sin) * 10.0 * s,
-                    ],
-                    stroke,
-                );
-            }
-        }
-        Icon::Folder => {
-            poly(&[
-                (3.0, 7.0),
-                (3.0, 18.0),
-                (21.0, 18.0),
-                (21.0, 9.0),
-                (11.5, 9.0),
-                (9.5, 6.5),
-                (3.0, 6.5),
-                (3.0, 7.0),
-            ]);
         }
         Icon::Plus => {
             line((12.0, 5.0), (12.0, 19.0));
@@ -195,6 +175,32 @@ pub(in crate::app) fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon
             painter.circle_filled(p(12.0, 7.8), 1.1 * s, color);
         }
     }
+}
+
+/// Outline of a pointy-top hexagon around `center` with rounded corners.
+fn rounded_hexagon(center: egui::Pos2, radius: f32, corner: f32) -> Vec<egui::Pos2> {
+    let vertices: Vec<egui::Pos2> = (0..6)
+        .map(|k| {
+            let angle = -std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::FRAC_PI_3;
+            center + Vec2::new(angle.cos(), angle.sin()) * radius
+        })
+        .collect();
+    let mut points = Vec::with_capacity(6 * 5);
+    for k in 0..6 {
+        let vertex = vertices[k];
+        let previous = vertices[(k + 5) % 6];
+        let next = vertices[(k + 1) % 6];
+        let start = vertex + (previous - vertex).normalized() * corner;
+        let end = vertex + (next - vertex).normalized() * corner;
+        // Quadratic curve through the corner, sampled at five points.
+        for step in 0..5 {
+            let t = step as f32 / 4.0;
+            let a = start + (vertex - start) * t;
+            let b = vertex + (end - vertex) * t;
+            points.push(a + (b - a) * t);
+        }
+    }
+    points
 }
 
 /// A square icon button: transparent until hovered, `selected` keeps it lit.

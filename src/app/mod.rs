@@ -29,7 +29,7 @@ use self::layout::{
 use self::render_cache::{tile_raster_dimensions, visible_tile_specs, OnScreen};
 use self::shortcuts::{find_shortcut_conflict, shortcut_hint, shortcut_pressed};
 use self::ui::icons::{icon_button, paint_icon, Icon};
-use self::ui::theme::{apply_theme, divider, ghost_button, mono, outline_button, Palette};
+use self::ui::theme::{apply_theme, divider, mono, Palette};
 use crate::color::{ColorMode, ColorOptions};
 use crate::pdf::{
     safe_attachment_filename, AttachmentInfo, ColorOptionsKey, OutlineEntry, PdfEvent, PdfLinkArea,

@@ -148,36 +148,6 @@ pub(in crate::app) fn apply_theme(ctx: &egui::Context, theme: UiTheme) {
     });
 }
 
-/// Thin outline button used for secondary actions such as "Open".
-pub(in crate::app) fn outline_button(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    text: impl Into<egui::WidgetText>,
-) -> egui::Response {
-    ui.add(
-        egui::Button::new(text)
-            .fill(Color32::TRANSPARENT)
-            .stroke(egui::Stroke::new(1.0_f32, p.stroke_strong))
-            .rounding(9.0)
-            .min_size(Vec2::new(0.0, 32.0)),
-    )
-}
-
-/// Borderless button that only shows a background on hover.
-pub(in crate::app) fn ghost_button(
-    ui: &mut egui::Ui,
-    text: impl Into<egui::WidgetText>,
-    min_size: Vec2,
-) -> egui::Response {
-    ui.add(
-        egui::Button::new(text)
-            .fill(Color32::TRANSPARENT)
-            .stroke(egui::Stroke::NONE)
-            .rounding(8.0)
-            .min_size(min_size),
-    )
-}
-
 /// A vertical hairline between groups of controls.
 pub(in crate::app) fn divider(ui: &mut egui::Ui, p: &Palette, height: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(9.0, height), egui::Sense::hover());
