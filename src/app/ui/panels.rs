@@ -69,12 +69,6 @@ impl DdPdfApp {
                             format!("{:.0}%", self.settings.zoom * 100.0)
                         };
                         ui.label(number(zoom));
-                        ui.label(dot());
-                        ui.label(
-                            egui::RichText::new(format!("{} pages", self.page_count))
-                                .size(12.0)
-                                .color(p.text_muted),
-                        );
                     }
                     if !self.status.is_empty() {
                         ui.label(dot());
