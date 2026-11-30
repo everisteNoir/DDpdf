@@ -1,8 +1,8 @@
 # DDpdf — Project Plan
 
 > **Status snapshot:** 2026-11-28  
-> **Current code baseline discussed in this plan:** `0.3.2`  
-> **Next planned release:** `0.3.3` — preparation and validation pending; do not consider it released until its Git tag and GitHub Release have been created successfully.
+> **Current code baseline discussed in this plan:** `0.3.4`
+> **Target release:** `0.3.4` — final validation and publication pending.
 
 ## Product definition
 

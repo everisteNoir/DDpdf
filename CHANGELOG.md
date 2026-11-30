@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.4 — Interface and performance improvements
+
+- Refreshed the application interface.
+- Improved application performance.
+- Updated release and installer version metadata.
+
 ## 0.3.2 — M1.6 rotated-tile matrix correction
 
 - Correct the pre-rotation translation vectors used by direct PDFium tile rendering at 90° and 270°. `PdfMatrix` rotates the translation vector as part of composition; the previous offsets moved the page outside the full raster quadrant and caused the all-quarter-turn bounds regression test to fail.
