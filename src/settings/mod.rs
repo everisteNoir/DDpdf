@@ -57,6 +57,10 @@ pub struct AppSettings {
     /// 0-100: how readily cached page bitmaps are released as system memory
     /// fills up (0 = only the fixed cache limits, 100 = keep as little as possible).
     pub memory_saving: u8,
+    /// The reading dock was collapsed to page navigation by the user.
+    pub dock_collapsed: bool,
+    /// The sidebar was collapsed to its icon rail by the user.
+    pub sidebar_collapsed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,6 +118,8 @@ impl Default for AppSettings {
             shortcuts: ShortcutBinding::defaults(),
             // SumatraPDF's default saving level.
             memory_saving: 50,
+            dock_collapsed: false,
+            sidebar_collapsed: false,
         }
     }
 }

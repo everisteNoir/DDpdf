@@ -3,7 +3,8 @@
 //! It replaces the old second toolbar row, the appearance strip and the page
 //! badge: sidebar and hand toggles, page navigation, zoom with the fit and
 //! preset menu, and the appearance (colour mode) panel. While the document is
-//! being scrolled it shrinks to the page position so it covers less of the page.
+//! being scrolled it shrinks to the page position so it covers less of the page;
+//! the user can also collapse it to that size, which is remembered.
 
 use crate::app::*;
 
@@ -64,8 +65,11 @@ impl DdPdfApp {
         let recently_scrolled = self
             .last_document_scroll
             .is_some_and(|at| now.duration_since(at) < COMPACT_AFTER_SCROLL);
-        let compact =
-            self.presentation_mode || (recently_scrolled && !near_dock && !self.appearance_open);
+        // Collapsed by the user (remembered), or briefly while the page scrolls.
+        let collapsed = self.settings.dock_collapsed;
+        let compact = self.presentation_mode
+            || collapsed
+            || (recently_scrolled && !near_dock && !self.appearance_open);
         if recently_scrolled {
             let remaining = COMPACT_AFTER_SCROLL.saturating_sub(
                 self.last_document_scroll
@@ -115,6 +119,19 @@ impl DdPdfApp {
                             divider(ui, &p, 22.0);
                             appearance_button = Some(self.dock_appearance_button(ui, &p));
                         }
+                        if !self.presentation_mode && (collapsed || !compact) {
+                            divider(ui, &p, 22.0);
+                            let (icon, tip) = if collapsed {
+                                (Icon::Grow, "Expand the dock")
+                            } else {
+                                (Icon::Shrink, "Collapse the dock to page navigation")
+                            };
+                            if icon_button(ui, &p, icon, Vec2::new(28.0, 30.0), false, tip)
+                                .clicked()
+                            {
+                                self.settings.dock_collapsed = !collapsed;
+                            }
+                        }
                     });
                 });
             });
@@ -126,23 +143,27 @@ impl DdPdfApp {
         }
     }
 
+    /// Pointer tools as a two-way switch: select text, or drag to pan.
     fn dock_tools(&mut self, ui: &mut egui::Ui, p: &Palette) {
-        let sidebar_hint = shortcut_hint(&self.settings.shortcuts, ShortcutAction::ToggleSidebar);
         let hand_hint = shortcut_hint(&self.settings.shortcuts, ShortcutAction::ToggleHandTool);
-        if labelled_icon_button(ui, p, Icon::Sidebar, "Sidebar", self.settings.show_sidebar)
-            .on_hover_text(format!("Show or hide the sidebar · {sidebar_hint}"))
-            .clicked()
-        {
-            self.settings.show_sidebar = !self.settings.show_sidebar;
-        }
-        if labelled_icon_button(ui, p, Icon::Hand, "Hand", self.hand_tool)
-            .on_hover_text(format!(
-                "Hand tool: drag to pan · {hand_hint}, or hold Space"
-            ))
-            .clicked()
-        {
-            self.hand_tool = !self.hand_tool;
-        }
+        let size = Vec2::new(32.0, 30.0);
+        let (tray, _) =
+            ui.allocate_exact_size(Vec2::new(size.x * 2.0 + 8.0, 36.0), egui::Sense::hover());
+        ui.painter()
+            .rect(tray, 12.0, p.field, egui::Stroke::new(1.0_f32, p.stroke));
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(tray.shrink(3.0)), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.horizontal_centered(|ui| {
+                if icon_button(ui, p, Icon::Pointer, size, !self.hand_tool, "Select text").clicked()
+                {
+                    self.hand_tool = false;
+                }
+                let hand_tip = format!("Hand: drag to pan · {hand_hint}, or hold Space");
+                if icon_button(ui, p, Icon::Hand, size, self.hand_tool, &hand_tip).clicked() {
+                    self.hand_tool = true;
+                }
+            });
+        });
     }
 
     fn dock_pages(&mut self, ui: &mut egui::Ui, p: &Palette, compact: bool) {
@@ -161,10 +182,13 @@ impl DdPdfApp {
         let changed = ui
             .scope(|ui| {
                 ui.style_mut().override_font_id = Some(mono(13.0));
-                ui.visuals_mut().override_text_color = Some(p.accent);
-                ui.visuals_mut().widgets.inactive.weak_bg_fill = p.field;
-                ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, p.stroke);
-                let width = if compact { 40.0 } else { 46.0 };
+                ui.visuals_mut().override_text_color = Some(p.text);
+                let widgets = &mut ui.visuals_mut().widgets;
+                widgets.inactive.weak_bg_fill = p.page_field;
+                widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, p.stroke_strong);
+                widgets.hovered.weak_bg_fill = p.page_field;
+                widgets.active.weak_bg_fill = p.page_field;
+                let width = if compact { 40.0 } else { 44.0 };
                 ui.add_sized(
                     [width, 26.0],
                     egui::DragValue::new(&mut page_number)
@@ -289,58 +313,26 @@ impl DdPdfApp {
     }
 
     fn dock_appearance_button(&mut self, ui: &mut egui::Ui, p: &Palette) -> egui::Response {
+        // One line: the saturated-colours switch lives in the panel it opens.
         let title = format!("Appearance: {}", self.settings.color_mode.label());
         let title_galley =
             ui.painter()
                 .layout_no_wrap(title, egui::FontId::proportional(13.0), p.text);
-        let detail = if self.settings.preserve_color_pixels {
-            "Preserve saturated colors"
-        } else {
-            "Saturated colors recolored"
-        };
-        let detail_galley = ui.painter().layout_no_wrap(
-            detail.to_owned(),
-            egui::FontId::proportional(11.0),
-            p.text_muted,
-        );
-        let detail_indent = if self.settings.preserve_color_pixels {
-            15.0
-        } else {
-            0.0
-        };
-        let width =
-            (title_galley.size().x + 18.0).max(detail_galley.size().x + detail_indent) + 24.0;
-        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 36.0), egui::Sense::click());
+        let title_size = title_galley.size();
+        let width = title_size.x + 18.0 + 24.0;
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), egui::Sense::click());
         if response.hovered() || self.appearance_open {
-            ui.painter().rect_filled(rect, 18.0, p.hover);
+            ui.painter().rect_filled(rect, 16.0, p.hover);
         }
-        let top = rect.top() + 3.0;
-        let title_width = title_galley.size().x;
-        ui.painter()
-            .galley(egui::pos2(rect.left() + 12.0, top), title_galley, p.text);
+        let text_pos = egui::pos2(rect.left() + 12.0, rect.center().y - title_size.y / 2.0);
+        ui.painter().galley(text_pos, title_galley, p.text);
         paint_icon(
             ui.painter(),
-            Rect::from_min_size(
-                egui::pos2(rect.left() + 16.0 + title_width, top + 2.0),
+            Rect::from_center_size(
+                egui::pos2(text_pos.x + title_size.x + 10.0, rect.center().y),
                 Vec2::splat(12.0),
             ),
             Icon::ChevronDown,
-            p.text_muted,
-        );
-        if self.settings.preserve_color_pixels {
-            paint_icon(
-                ui.painter(),
-                Rect::from_min_size(
-                    egui::pos2(rect.left() + 11.0, top + 19.0),
-                    Vec2::splat(12.0),
-                ),
-                Icon::Check,
-                p.accent,
-            );
-        }
-        ui.painter().galley(
-            egui::pos2(rect.left() + 12.0 + detail_indent, top + 18.0),
-            detail_galley,
             p.text_muted,
         );
         if response.clicked() {
@@ -458,47 +450,6 @@ fn chevron_button(ui: &mut egui::Ui, p: &Palette, label: &str) -> egui::Response
         ),
         Icon::ChevronDown,
         p.text_muted,
-    );
-    response
-}
-
-/// Icon plus label, for the dock's Sidebar and Hand toggles.
-fn labelled_icon_button(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    icon: Icon,
-    label: &str,
-    selected: bool,
-) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(
-        label.to_owned(),
-        egui::FontId::proportional(12.5),
-        p.text_soft,
-    );
-    let size = Vec2::new(galley.size().x + 38.0, 32.0);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let fill = if selected {
-        p.hover
-    } else if response.hovered() {
-        p.raised
-    } else {
-        Color32::TRANSPARENT
-    };
-    ui.painter().rect_filled(rect, 16.0, fill);
-    let color = if selected { p.text } else { p.text_soft };
-    paint_icon(
-        ui.painter(),
-        Rect::from_center_size(
-            egui::pos2(rect.left() + 18.0, rect.center().y),
-            Vec2::splat(16.0),
-        ),
-        icon,
-        if selected { p.accent } else { color },
-    );
-    ui.painter().galley(
-        egui::pos2(rect.left() + 30.0, rect.center().y - galley.size().y / 2.0),
-        galley,
-        color,
     );
     response
 }

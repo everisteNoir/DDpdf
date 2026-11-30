@@ -4,11 +4,16 @@ use crate::app::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum Icon {
-    Sidebar,
+    Pointer,
+    Shrink,
+    PanelOpen,
+    PanelClose,
+    Pages,
+    Outline,
+    Grow,
     Hand,
     Search,
     Settings,
-    Folder,
     Plus,
     Minus,
     Close,
@@ -24,7 +29,6 @@ pub(in crate::app) enum Icon {
     Paperclip,
     Signature,
     Info,
-    Check,
 }
 
 /// Paints `icon` centred in `rect` with a stroke of `color`.
@@ -43,14 +47,54 @@ pub(in crate::app) fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon
         ));
     };
     match icon {
-        Icon::Sidebar => {
+        Icon::PanelOpen | Icon::PanelClose => {
             painter.rect_stroke(
-                Rect::from_min_max(p(3.0, 4.5), p(21.0, 19.5)),
+                Rect::from_two_pos(p(3.0, 4.0), p(21.0, 20.0)),
                 3.0 * s,
                 stroke,
             );
-            line((9.0, 4.5), (9.0, 19.5));
+            line((9.0, 4.0), (9.0, 20.0));
+            if icon == Icon::PanelOpen {
+                poly(&[(13.0, 9.0), (16.0, 12.0), (13.0, 15.0)]);
+            } else {
+                poly(&[(16.0, 9.0), (13.0, 12.0), (16.0, 15.0)]);
+            }
         }
+        Icon::Pages => {
+            poly(&[
+                (6.0, 3.0),
+                (14.0, 3.0),
+                (19.0, 8.0),
+                (19.0, 21.0),
+                (6.0, 21.0),
+                (6.0, 3.0),
+            ]);
+            poly(&[(14.0, 3.0), (14.0, 8.0), (19.0, 8.0)]);
+        }
+        Icon::Outline => {
+            line((4.0, 6.0), (20.0, 6.0));
+            line((8.0, 12.0), (20.0, 12.0));
+            line((8.0, 18.0), (20.0, 18.0));
+        }
+        Icon::Shrink => {
+            poly(&[(4.0, 14.0), (10.0, 14.0), (10.0, 20.0)]);
+            poly(&[(20.0, 10.0), (14.0, 10.0), (14.0, 4.0)]);
+            line((14.0, 10.0), (21.0, 3.0));
+            line((3.0, 21.0), (10.0, 14.0));
+        }
+        Icon::Grow => {
+            poly(&[(15.0, 3.0), (21.0, 3.0), (21.0, 9.0)]);
+            poly(&[(9.0, 21.0), (3.0, 21.0), (3.0, 15.0)]);
+            line((21.0, 3.0), (14.0, 10.0));
+            line((3.0, 21.0), (10.0, 14.0));
+        }
+        Icon::Pointer => poly(&[
+            (6.0, 4.0),
+            (19.0, 11.0),
+            (13.0, 13.0),
+            (10.5, 19.5),
+            (6.0, 4.0),
+        ]),
         Icon::Hand => {
             for (x, top) in [(8.0, 6.0), (11.0, 4.0), (14.0, 5.0), (17.0, 8.0)] {
                 line((x, top), (x, 13.0));
@@ -70,31 +114,12 @@ pub(in crate::app) fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon
             line((16.0, 16.0), (20.0, 20.0));
         }
         Icon::Settings => {
+            // A small circle inside a rounded hexagon.
+            painter.add(egui::Shape::closed_line(
+                rounded_hexagon(c, 9.5 * s, 2.2 * s),
+                stroke,
+            ));
             painter.circle_stroke(c, 3.0 * s, stroke);
-            painter.circle_stroke(c, 7.5 * s, stroke);
-            for k in 0..8 {
-                let angle = k as f32 * std::f32::consts::FRAC_PI_4;
-                let (sin, cos) = angle.sin_cos();
-                painter.line_segment(
-                    [
-                        c + Vec2::new(cos, sin) * 7.5 * s,
-                        c + Vec2::new(cos, sin) * 10.0 * s,
-                    ],
-                    stroke,
-                );
-            }
-        }
-        Icon::Folder => {
-            poly(&[
-                (3.0, 7.0),
-                (3.0, 18.0),
-                (21.0, 18.0),
-                (21.0, 9.0),
-                (11.5, 9.0),
-                (9.5, 6.5),
-                (3.0, 6.5),
-                (3.0, 7.0),
-            ]);
         }
         Icon::Plus => {
             line((12.0, 5.0), (12.0, 19.0));
@@ -177,13 +202,38 @@ pub(in crate::app) fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon
             ]);
             line((3.0, 20.0), (21.0, 20.0));
         }
-        Icon::Check => poly(&[(5.0, 12.5), (10.0, 17.5), (19.0, 7.0)]),
         Icon::Info => {
             painter.circle_stroke(c, 9.0 * s, stroke);
             line((12.0, 11.0), (12.0, 16.5));
             painter.circle_filled(p(12.0, 7.8), 1.1 * s, color);
         }
     }
+}
+
+/// Outline of a pointy-top hexagon around `center` with rounded corners.
+fn rounded_hexagon(center: egui::Pos2, radius: f32, corner: f32) -> Vec<egui::Pos2> {
+    let vertices: Vec<egui::Pos2> = (0..6)
+        .map(|k| {
+            let angle = -std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::FRAC_PI_3;
+            center + Vec2::new(angle.cos(), angle.sin()) * radius
+        })
+        .collect();
+    let mut points = Vec::with_capacity(6 * 5);
+    for k in 0..6 {
+        let vertex = vertices[k];
+        let previous = vertices[(k + 5) % 6];
+        let next = vertices[(k + 1) % 6];
+        let start = vertex + (previous - vertex).normalized() * corner;
+        let end = vertex + (next - vertex).normalized() * corner;
+        // Quadratic curve through the corner, sampled at five points.
+        for step in 0..5 {
+            let t = step as f32 / 4.0;
+            let a = start + (vertex - start) * t;
+            let b = vertex + (end - vertex) * t;
+            points.push(a + (b - a) * t);
+        }
+    }
+    points
 }
 
 /// A square icon button: transparent until hovered, `selected` keeps it lit.

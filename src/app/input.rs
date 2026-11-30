@@ -378,6 +378,7 @@ impl DdPdfApp {
         }
         if show_outline_shortcut {
             self.settings.show_sidebar = true;
+            self.settings.sidebar_collapsed = false;
             self.settings.sidebar_mode = SidebarMode::Outline;
         }
         if fit_page {

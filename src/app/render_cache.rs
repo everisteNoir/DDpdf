@@ -311,7 +311,7 @@ impl DdPdfApp {
         };
         // Load expensive ancillary information only when the user opens the UI
         // that needs it. Normal reading does not pay for attachment/signature scans.
-        let sidebar_visible = self.settings.show_sidebar;
+        let sidebar_visible = self.settings.show_sidebar && !self.settings.sidebar_collapsed;
         let want_outline = (sidebar_visible && self.settings.sidebar_mode == SidebarMode::Outline)
             || self.show_command_palette;
         let want_metadata = self.show_properties;

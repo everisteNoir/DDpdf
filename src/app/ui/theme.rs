@@ -24,8 +24,10 @@ pub(in crate::app) struct Palette {
     pub text: Color32,
     pub text_soft: Color32,
     pub text_muted: Color32,
-    /// Field background inside a card (page number box, search field).
+    /// Field background inside a card (search field).
     pub field: Color32,
+    /// The page-number box: a lighter surface so it reads as a control, not a hole.
+    pub page_field: Color32,
     pub danger: Color32,
 }
 
@@ -46,6 +48,7 @@ pub(in crate::app) fn palette(theme: UiTheme) -> Palette {
             text_soft: Color32::from_rgb(0xD4, 0xD4, 0xD8),
             text_muted: Color32::from_rgb(0xA1, 0xA1, 0xAA),
             field: Color32::from_rgb(0x0E, 0x0E, 0x10),
+            page_field: Color32::from_rgb(0x27, 0x27, 0x2A),
             danger: Color32::from_rgb(0xF8, 0x71, 0x71),
         },
         UiTheme::Light => Palette {
@@ -61,6 +64,7 @@ pub(in crate::app) fn palette(theme: UiTheme) -> Palette {
             text_soft: Color32::from_rgb(0x3F, 0x3F, 0x46),
             text_muted: Color32::from_rgb(0x52, 0x52, 0x5B),
             field: Color32::from_rgb(0xF4, 0xF4, 0xF5),
+            page_field: Color32::from_rgb(0xFF, 0xFF, 0xFF),
             danger: Color32::from_rgb(0xB9, 0x1C, 0x1C),
         },
     }
@@ -142,36 +146,6 @@ pub(in crate::app) fn apply_theme(ctx: &egui::Context, theme: UiTheme) {
         style.spacing.scroll.bar_width = 6.0;
         style.spacing.scroll.floating = true;
     });
-}
-
-/// Thin outline button used for secondary actions such as "Open".
-pub(in crate::app) fn outline_button(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    text: impl Into<egui::WidgetText>,
-) -> egui::Response {
-    ui.add(
-        egui::Button::new(text)
-            .fill(Color32::TRANSPARENT)
-            .stroke(egui::Stroke::new(1.0_f32, p.stroke_strong))
-            .rounding(9.0)
-            .min_size(Vec2::new(0.0, 32.0)),
-    )
-}
-
-/// Borderless button that only shows a background on hover.
-pub(in crate::app) fn ghost_button(
-    ui: &mut egui::Ui,
-    text: impl Into<egui::WidgetText>,
-    min_size: Vec2,
-) -> egui::Response {
-    ui.add(
-        egui::Button::new(text)
-            .fill(Color32::TRANSPARENT)
-            .stroke(egui::Stroke::NONE)
-            .rounding(8.0)
-            .min_size(min_size),
-    )
 }
 
 /// A vertical hairline between groups of controls.
