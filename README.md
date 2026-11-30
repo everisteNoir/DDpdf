@@ -8,7 +8,7 @@
 
 The project is inspired by the everyday reading workflow of [SumatraPDF](https://www.sumatrapdfreader.org/), while remaining an independent implementation. DDpdf does not embed or redistribute SumatraPDF source code, executables, icons, logos, or artwork. See [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md).
 
-> **Current source version: 0.3.3** — tab usability, settings customization, and Windows application polish. The repository's Windows release workflow is configured to build and publish Windows x64 assets when a matching `vMAJOR.MINOR.PATCH` tag is pushed. See [GitHub Releases](https://github.com/everisteNoir/DDpdf/releases) for published builds.
+> **Current source version: 0.3.4** — refreshed interface and performance improvements.
 
 ## Features
 
@@ -180,13 +180,12 @@ To publish a new version:
 1. Update `version` in `Cargo.toml` and the corresponding release notes/changelog.
 2. Commit and push the changes to `main`.
 3. Wait for the **CI** workflow to pass.
-4. Create and push the matching tag. For example, when `Cargo.toml` says `0.3.3`:
+4. Create and push the matching tag. For the current `0.3.4` release:
 
    ```powershell
-   git tag -a v0.3.3 -m "DDpdf 0.3.3"
-   git push origin v0.3.3
-   ```
-
+   git tag -a v0.3.4 -m "DDpdf 0.3.4"
+   git push origin v0.3.4
+   
 5. Open the **Actions** tab and monitor **Release Windows**. When it succeeds, the Portable ZIP, Windows installer, and checksum file appear under [GitHub Releases](https://github.com/everisteNoir/DDpdf/releases).
 
 Do not push a release tag until the matching source version has passed CI and has been tested locally. Re-publishing an existing version tag is not the intended update path; increment the package version for a new release.
