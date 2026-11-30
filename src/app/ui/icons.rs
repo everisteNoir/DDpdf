@@ -4,7 +4,6 @@ use crate::app::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum Icon {
-    Sidebar,
     Hand,
     Search,
     Settings,
@@ -24,7 +23,6 @@ pub(in crate::app) enum Icon {
     Paperclip,
     Signature,
     Info,
-    Check,
 }
 
 /// Paints `icon` centred in `rect` with a stroke of `color`.
@@ -43,14 +41,6 @@ pub(in crate::app) fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon
         ));
     };
     match icon {
-        Icon::Sidebar => {
-            painter.rect_stroke(
-                Rect::from_min_max(p(3.0, 4.5), p(21.0, 19.5)),
-                3.0 * s,
-                stroke,
-            );
-            line((9.0, 4.5), (9.0, 19.5));
-        }
         Icon::Hand => {
             for (x, top) in [(8.0, 6.0), (11.0, 4.0), (14.0, 5.0), (17.0, 8.0)] {
                 line((x, top), (x, 13.0));
@@ -177,7 +167,6 @@ pub(in crate::app) fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon
             ]);
             line((3.0, 20.0), (21.0, 20.0));
         }
-        Icon::Check => poly(&[(5.0, 12.5), (10.0, 17.5), (19.0, 7.0)]),
         Icon::Info => {
             painter.circle_stroke(c, 9.0 * s, stroke);
             line((12.0, 11.0), (12.0, 16.5));
