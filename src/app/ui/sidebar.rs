@@ -47,16 +47,17 @@ impl DdPdfApp {
         // Rail, a 1 px divider and the panel, inside a 1 px card border.
         let content_width = RAIL_WIDTH + if expanded { 1.0 + panel_width } else { 0.0 };
         let gap = 12.0;
-        // The card is painted here rather than by the panel frame: egui sizes a
-        // panel's contents without its outer margin, which pushed the card's
-        // right edge past the panel and clipped it.
+        // The card is painted here rather than by the panel frame, and the
+        // panel keeps a few pixels of slack on the right: the panel clips at its
+        // edge, so a card flush with it lost its right border.
+        let slack = 4.0;
         egui::SidePanel::left("document_sidebar")
-            .exact_width(gap + content_width + 2.0)
+            .exact_width(gap + content_width + 2.0 + slack)
             .resizable(false)
             .show_separator_line(false)
             .frame(egui::Frame::none().inner_margin(egui::Margin {
                 left: gap,
-                right: 0.0,
+                right: slack,
                 top: gap,
                 bottom: gap,
             }))
