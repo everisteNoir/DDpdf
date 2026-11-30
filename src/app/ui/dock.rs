@@ -3,7 +3,8 @@
 //! It replaces the old second toolbar row, the appearance strip and the page
 //! badge: sidebar and hand toggles, page navigation, zoom with the fit and
 //! preset menu, and the appearance (colour mode) panel. While the document is
-//! being scrolled it shrinks to the page position so it covers less of the page.
+//! being scrolled it shrinks to the page position so it covers less of the page;
+//! the user can also collapse it to that size, which is remembered.
 
 use crate::app::*;
 
@@ -64,8 +65,11 @@ impl DdPdfApp {
         let recently_scrolled = self
             .last_document_scroll
             .is_some_and(|at| now.duration_since(at) < COMPACT_AFTER_SCROLL);
-        let compact =
-            self.presentation_mode || (recently_scrolled && !near_dock && !self.appearance_open);
+        // Collapsed by the user (remembered), or briefly while the page scrolls.
+        let collapsed = self.settings.dock_collapsed;
+        let compact = self.presentation_mode
+            || collapsed
+            || (recently_scrolled && !near_dock && !self.appearance_open);
         if recently_scrolled {
             let remaining = COMPACT_AFTER_SCROLL.saturating_sub(
                 self.last_document_scroll
@@ -114,6 +118,19 @@ impl DdPdfApp {
                             self.dock_zoom(ui, &p);
                             divider(ui, &p, 22.0);
                             appearance_button = Some(self.dock_appearance_button(ui, &p));
+                        }
+                        if !self.presentation_mode && (collapsed || !compact) {
+                            divider(ui, &p, 22.0);
+                            let (icon, tip) = if collapsed {
+                                (Icon::Grow, "Expand the dock")
+                            } else {
+                                (Icon::Shrink, "Collapse the dock to page navigation")
+                            };
+                            if icon_button(ui, &p, icon, Vec2::new(28.0, 30.0), false, tip)
+                                .clicked()
+                            {
+                                self.settings.dock_collapsed = !collapsed;
+                            }
                         }
                     });
                 });
