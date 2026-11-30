@@ -29,6 +29,7 @@ impl DdPdfApp {
         self.last_search_query = query.clone();
         self.settings.sidebar_mode = SidebarMode::Search;
         self.settings.show_sidebar = true;
+        self.settings.sidebar_collapsed = false;
         self.status = "Searching document…".to_owned();
         if let Some(worker) = self.worker.as_ref() {
             if let Err(error) = worker.search(

@@ -59,6 +59,8 @@ pub struct AppSettings {
     pub memory_saving: u8,
     /// The reading dock was collapsed to page navigation by the user.
     pub dock_collapsed: bool,
+    /// The sidebar was collapsed to its icon rail by the user.
+    pub sidebar_collapsed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,6 +119,7 @@ impl Default for AppSettings {
             // SumatraPDF's default saving level.
             memory_saving: 50,
             dock_collapsed: false,
+            sidebar_collapsed: false,
         }
     }
 }

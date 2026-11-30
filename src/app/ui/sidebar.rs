@@ -1,6 +1,31 @@
-//! Sidebar: thumbnails, outline, favorites, search results, attachments and signatures.
+//! Sidebar: an icon rail, and beside it in the same card the panel for the
+//! chosen view: thumbnails, outline, favorites, search results, attachments
+//! and signatures. The first rail button collapses the card to the rail.
 
 use crate::app::*;
+
+/// Width of the icon rail.
+const RAIL_WIDTH: f32 = 52.0;
+/// Thumbnails fit inside this box: landscape pages come out 150 wide, portrait
+/// pages 128 tall.
+const THUMBNAIL_MAX: Vec2 = Vec2::new(150.0, 128.0);
+/// Selection frame around a thumbnail: 3 px padding and a 1.5 px border a side.
+const THUMBNAIL_FRAME: f32 = 9.0;
+/// Space between the thumbnail frame and the panel edge, on each side.
+const THUMBNAIL_SIDE_MARGIN: f32 = 18.5;
+/// Panel width for the text views (outline, search results, files…).
+const TEXT_PANEL_WIDTH: f32 = 232.0;
+/// Page number under each thumbnail, and the gap before the next one.
+const THUMBNAIL_LABEL: f32 = 18.0;
+const THUMBNAIL_GAP: f32 = 8.0;
+
+/// A page of `size` scaled to fit the thumbnail box.
+fn fit_thumbnail(size: Vec2) -> Vec2 {
+    if size.x <= 0.0 || size.y <= 0.0 {
+        return THUMBNAIL_MAX;
+    }
+    size * (THUMBNAIL_MAX.x / size.x).min(THUMBNAIL_MAX.y / size.y)
+}
 
 impl DdPdfApp {
     pub(in crate::app) fn sidebar(&mut self, ctx: &egui::Context) {
@@ -8,96 +33,111 @@ impl DdPdfApp {
             return;
         }
         let p = self.palette();
+        let expanded = !self.settings.sidebar_collapsed;
+        let panel_width = if !expanded {
+            0.0
+        } else if self.settings.sidebar_mode == SidebarMode::Thumbnails {
+            self.thumbnail_cell().x + THUMBNAIL_FRAME + 2.0 * THUMBNAIL_SIDE_MARGIN
+        } else {
+            TEXT_PANEL_WIDTH
+        };
+        // Rail, a 1 px divider and the panel, inside a 1 px card border.
+        let content_width = RAIL_WIDTH + if expanded { 1.0 + panel_width } else { 0.0 };
+        let outer_left = 12.0;
         egui::SidePanel::left("document_sidebar")
-            .default_width(220.0)
-            .width_range(190.0..=360.0)
-            .resizable(true)
+            .exact_width(outer_left + content_width + 2.0)
+            .resizable(false)
             .show_separator_line(false)
             .frame(
                 egui::Frame::none()
                     .fill(p.card)
                     .stroke(egui::Stroke::new(1.0_f32, p.stroke))
                     .rounding(egui::Rounding::same(16.0))
-                    .inner_margin(egui::Margin::same(8.0))
+                    .inner_margin(egui::Margin::same(1.0))
                     .outer_margin(egui::Margin {
-                        left: 12.0,
+                        left: outer_left,
                         right: 0.0,
                         top: 12.0,
                         bottom: 12.0,
                     }),
             )
             .show(ctx, |ui| {
-                self.sidebar_mode_switch(ui, &p);
-                ui.add_space(4.0);
-                let separator = ui.available_rect_before_wrap();
-                ui.painter().hline(
-                    separator.x_range(),
-                    separator.top(),
-                    egui::Stroke::new(1.0_f32, p.stroke),
-                );
-                ui.add_space(8.0);
-                match self.settings.sidebar_mode {
-                    SidebarMode::Thumbnails => self.thumbnail_sidebar(ui, ctx),
-                    SidebarMode::Outline => self.outline_sidebar(ui),
-                    SidebarMode::Favorites => self.favorites_sidebar(ui),
-                    SidebarMode::Search => self.search_sidebar(ui),
-                    SidebarMode::Attachments => self.attachments_sidebar(ui),
-                    SidebarMode::Signatures => self.signatures_sidebar(ui),
+                let area = ui.available_rect_before_wrap();
+                let rail = Rect::from_min_size(area.min, Vec2::new(RAIL_WIDTH, area.height()));
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rail), |ui| {
+                    self.sidebar_rail(ui, &p);
+                });
+                if expanded {
+                    let x = rail.right() + 0.5;
+                    ui.painter()
+                        .vline(x, area.y_range(), egui::Stroke::new(1.0_f32, p.stroke));
+                    let panel = Rect::from_min_max(
+                        egui::pos2(rail.right() + 1.0, area.top()),
+                        egui::pos2(rail.right() + 1.0 + panel_width, area.bottom()),
+                    );
+                    let inner = if self.settings.sidebar_mode == SidebarMode::Thumbnails {
+                        panel.shrink2(Vec2::new(0.0, 10.0))
+                    } else {
+                        panel.shrink(10.0)
+                    };
+                    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
+                        match self.settings.sidebar_mode {
+                            SidebarMode::Thumbnails => self.thumbnail_sidebar(ui, ctx),
+                            SidebarMode::Outline => self.outline_sidebar(ui),
+                            SidebarMode::Favorites => self.favorites_sidebar(ui),
+                            SidebarMode::Search => self.search_sidebar(ui),
+                            SidebarMode::Attachments => self.attachments_sidebar(ui),
+                            SidebarMode::Signatures => self.signatures_sidebar(ui),
+                        }
+                    });
                 }
+                ui.allocate_rect(area, egui::Sense::hover());
             });
     }
 
-    /// One row: Pages and Outline as text, Favorites and search results as
-    /// icons, and a "more" button for the rarely used Files and Signatures views.
-    fn sidebar_mode_switch(&mut self, ui: &mut egui::Ui, p: &Palette) {
-        let icon_size = Vec2::new(28.0, 28.0);
-        let gap = 3.0;
-        let text_width = ((ui.available_width() - 3.0 * icon_size.x - 4.0 * gap) / 2.0).max(40.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for (mode, label) in [
-                (SidebarMode::Thumbnails, "Pages"),
-                (SidebarMode::Outline, "Outline"),
+    /// The icon rail: collapse/expand, then one button per view, and a "more"
+    /// menu for the rarely used Files and Signatures views.
+    fn sidebar_rail(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let size = Vec2::new(36.0, 36.0);
+        let expanded = !self.settings.sidebar_collapsed;
+        ui.vertical_centered(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.add_space(7.0);
+            let (icon, tip) = if expanded {
+                (Icon::PanelClose, "Collapse the sidebar")
+            } else {
+                (Icon::PanelOpen, "Expand the sidebar")
+            };
+            if icon_button(ui, p, icon, size, false, tip).clicked() {
+                self.settings.sidebar_collapsed = expanded;
+            }
+            ui.add_space(3.0);
+            let line = ui.available_rect_before_wrap();
+            ui.painter().hline(
+                (line.left() + 12.0)..=(line.right() - 12.0),
+                line.top(),
+                egui::Stroke::new(1.0_f32, p.stroke),
+            );
+            ui.add_space(7.0);
+            let mode = self.settings.sidebar_mode;
+            for (view, icon, tip) in [
+                (SidebarMode::Thumbnails, Icon::Pages, "Pages"),
+                (SidebarMode::Outline, Icon::Outline, "Outline"),
+                (SidebarMode::Favorites, Icon::Star, "Favorites"),
+                (SidebarMode::Search, Icon::Search, "Search results"),
             ] {
-                let selected = self.settings.sidebar_mode == mode;
-                let (rect, response) =
-                    ui.allocate_exact_size(Vec2::new(text_width, 28.0), egui::Sense::click());
-                let fill = if selected {
-                    p.hover
-                } else if response.hovered() {
-                    p.raised
-                } else {
-                    Color32::TRANSPARENT
-                };
-                ui.painter().rect_filled(rect, 8.0, fill);
-                ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    label,
-                    egui::FontId::proportional(13.0),
-                    if selected { p.text } else { p.text_muted },
-                );
-                if response.clicked() {
-                    self.settings.sidebar_mode = mode;
+                if icon_button(ui, p, icon, size, expanded && mode == view, tip).clicked() {
+                    self.settings.sidebar_mode = view;
+                    self.settings.sidebar_collapsed = false;
                 }
             }
-            let favorites = self.settings.sidebar_mode == SidebarMode::Favorites;
-            if icon_button(ui, p, Icon::Star, icon_size, favorites, "Favorites").clicked() {
-                self.settings.sidebar_mode = SidebarMode::Favorites;
-            }
-            let search = self.settings.sidebar_mode == SidebarMode::Search;
-            if icon_button(ui, p, Icon::Search, icon_size, search, "Search results").clicked() {
-                self.settings.sidebar_mode = SidebarMode::Search;
-            }
-            let more_selected = matches!(
-                self.settings.sidebar_mode,
-                SidebarMode::Attachments | SidebarMode::Signatures
-            );
+            let more_selected =
+                expanded && matches!(mode, SidebarMode::Attachments | SidebarMode::Signatures);
             let more = icon_button(
                 ui,
                 p,
                 Icon::More,
-                icon_size,
+                size,
                 more_selected,
                 "More views: Files and Signatures",
             );
@@ -122,7 +162,7 @@ impl DdPdfApp {
                         self.details_loaded_mask & DETAILS_SIGNATURES != 0,
                         self.signatures.len(),
                     );
-                    let files_selected = self.settings.sidebar_mode == SidebarMode::Attachments;
+                    let files_selected = mode == SidebarMode::Attachments;
                     if sidebar_menu_item(
                         ui,
                         p,
@@ -134,8 +174,9 @@ impl DdPdfApp {
                     .clicked()
                     {
                         self.settings.sidebar_mode = SidebarMode::Attachments;
+                        self.settings.sidebar_collapsed = false;
                     }
-                    let signatures_selected = self.settings.sidebar_mode == SidebarMode::Signatures;
+                    let signatures_selected = mode == SidebarMode::Signatures;
                     if sidebar_menu_item(
                         ui,
                         p,
@@ -147,6 +188,7 @@ impl DdPdfApp {
                     .clicked()
                     {
                         self.settings.sidebar_mode = SidebarMode::Signatures;
+                        self.settings.sidebar_collapsed = false;
                     }
                     ui.separator();
                     if sidebar_menu_item(ui, p, Icon::Info, "Document properties", "", false)
@@ -159,73 +201,112 @@ impl DdPdfApp {
         });
     }
 
+    /// The thumbnail cell: every page fitted to the thumbnail box, widest and
+    /// tallest of them, so a portrait document gets a narrower panel.
+    fn thumbnail_cell(&self) -> Vec2 {
+        let cell = self
+            .page_sizes
+            .iter()
+            .map(|[width, height]| fit_thumbnail(Vec2::new(*width, *height)))
+            .fold(Vec2::ZERO, |cell, size| cell.max(size));
+        if cell.x <= 0.0 {
+            fit_thumbnail(Vec2::new(612.0, 792.0))
+        } else {
+            cell
+        }
+    }
+
     pub(in crate::app) fn thumbnail_sidebar(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context) {
         if self.page_count == 0 {
-            ui.label("Open a PDF to see pages.");
+            ui.add_space(8.0);
+            ui.vertical_centered(|ui| ui.label("Open a PDF to see pages."));
             return;
         }
-        egui::ScrollArea::vertical().show_rows(ui, 158.0, self.page_count, |ui, rows| {
-            for page_index in rows {
-                let key = self.texture_key(page_index, THUMBNAIL_TARGET_WIDTH);
-                self.drawing.textures.insert(key.clone());
-                // Sidebar thumbnails are speculative/background work. They must
-                // never delay the full-resolution page currently in the viewport.
-                self.request_prefetch_texture(&key);
-                let texture = self.thumbnail_cache.get(&key).cloned();
-                let selected = page_index == self.page_index;
-                ui.vertical_centered(|ui| {
-                    let size = Vec2::new(145.0, 128.0);
-                    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-                    let accent = self.palette().accent;
+        let p = self.palette();
+        let cell = self.thumbnail_cell();
+        let row_height = THUMBNAIL_FRAME + cell.y + THUMBNAIL_LABEL + THUMBNAIL_GAP;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        egui::ScrollArea::vertical()
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+            .show_rows(ui, row_height, self.page_count, |ui, rows| {
+                for page_index in rows {
+                    let key = self.texture_key(page_index, THUMBNAIL_TARGET_WIDTH);
+                    self.drawing.textures.insert(key.clone());
+                    // Sidebar thumbnails are speculative/background work. They must
+                    // never delay the full-resolution page currently in the viewport.
+                    self.request_prefetch_texture(&key);
+                    let texture = self.thumbnail_cache.get(&key).cloned();
+                    let selected = page_index == self.page_index;
+                    let (row, _) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), row_height),
+                        egui::Sense::hover(),
+                    );
+                    let page_size = match &texture {
+                        Some(texture) => texture.size_vec2(),
+                        None => self
+                            .page_sizes
+                            .get(page_index)
+                            .map(|[width, height]| Vec2::new(*width, *height))
+                            .unwrap_or(cell),
+                    };
+                    let image_size = fit_thumbnail(page_size);
+                    let cell_center = egui::pos2(
+                        row.center().x,
+                        row.top() + THUMBNAIL_FRAME / 2.0 + cell.y / 2.0,
+                    );
+                    let image_rect = Rect::from_center_size(cell_center, image_size);
+                    let response = ui.interact(
+                        image_rect.expand(THUMBNAIL_FRAME / 2.0),
+                        ui.id().with(("thumbnail", page_index)),
+                        egui::Sense::click(),
+                    );
+                    if selected {
+                        ui.painter().rect_stroke(
+                            image_rect.expand(6.0),
+                            10.0,
+                            egui::Stroke::new(5.0_f32, p.accent.gamma_multiply(0.18)),
+                        );
+                        ui.painter().rect_stroke(
+                            image_rect.expand(3.75),
+                            9.0,
+                            egui::Stroke::new(1.5_f32, p.accent),
+                        );
+                    } else if response.hovered() {
+                        ui.painter().rect_stroke(
+                            image_rect.expand(3.75),
+                            9.0,
+                            egui::Stroke::new(1.0_f32, p.stroke_strong),
+                        );
+                    }
                     if let Some(texture) = texture {
-                        let texture_size = texture.size_vec2();
-                        let scale = (rect.width() - 10.0)
-                            .min((rect.height() - 8.0) * texture_size.x / texture_size.y.max(1.0))
-                            / texture_size.x.max(1.0);
-                        let image_size = texture_size * scale;
-                        let image_rect = Rect::from_center_size(rect.center(), image_size);
-                        if selected {
-                            ui.painter().rect_stroke(
-                                image_rect.expand(6.0),
-                                10.0,
-                                egui::Stroke::new(5.0_f32, accent.gamma_multiply(0.18)),
-                            );
-                            ui.painter().rect_stroke(
-                                image_rect.expand(3.5),
-                                9.0,
-                                egui::Stroke::new(1.5_f32, accent),
-                            );
-                        }
                         egui::Image::new((texture.id(), image_size))
                             .rounding(6.0)
                             .paint_at(ui, image_rect);
                     } else {
-                        ui.painter()
-                            .rect_filled(rect.shrink(4.0), 2.0, Color32::from_gray(48));
+                        ui.painter().rect_filled(image_rect, 6.0, p.raised);
                         ui.painter().text(
-                            rect.center(),
+                            image_rect.center(),
                             egui::Align2::CENTER_CENTER,
                             "…",
                             egui::FontId::proportional(18.0),
-                            Color32::LIGHT_GRAY,
+                            p.text_muted,
                         );
                     }
                     if response.clicked() {
                         self.go_to_page(page_index);
                     }
-                    ui.label(
-                        egui::RichText::new(format!("{}", page_index + 1))
-                            .font(mono(11.0))
-                            .color(if selected {
-                                accent
-                            } else {
-                                self.palette().text_muted
-                            }),
+                    ui.painter().text(
+                        egui::pos2(
+                            row.center().x,
+                            row.top() + THUMBNAIL_FRAME + cell.y + THUMBNAIL_LABEL / 2.0 + 1.0,
+                        ),
+                        egui::Align2::CENTER_CENTER,
+                        format!("{}", page_index + 1),
+                        mono(11.0),
+                        if selected { p.accent } else { p.text_muted },
                     );
-                });
-                ui.add_space(5.0);
-            }
-        });
+                }
+            });
     }
 
     pub(in crate::app) fn outline_sidebar(&mut self, ui: &mut egui::Ui) {

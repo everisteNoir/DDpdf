@@ -6,6 +6,10 @@ use crate::app::*;
 pub(in crate::app) enum Icon {
     Pointer,
     Shrink,
+    PanelOpen,
+    PanelClose,
+    Pages,
+    Outline,
     Grow,
     Hand,
     Search,
@@ -43,6 +47,35 @@ pub(in crate::app) fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon
         ));
     };
     match icon {
+        Icon::PanelOpen | Icon::PanelClose => {
+            painter.rect_stroke(
+                Rect::from_two_pos(p(3.0, 4.0), p(21.0, 20.0)),
+                3.0 * s,
+                stroke,
+            );
+            line((9.0, 4.0), (9.0, 20.0));
+            if icon == Icon::PanelOpen {
+                poly(&[(13.0, 9.0), (16.0, 12.0), (13.0, 15.0)]);
+            } else {
+                poly(&[(16.0, 9.0), (13.0, 12.0), (16.0, 15.0)]);
+            }
+        }
+        Icon::Pages => {
+            poly(&[
+                (6.0, 3.0),
+                (14.0, 3.0),
+                (19.0, 8.0),
+                (19.0, 21.0),
+                (6.0, 21.0),
+                (6.0, 3.0),
+            ]);
+            poly(&[(14.0, 3.0), (14.0, 8.0), (19.0, 8.0)]);
+        }
+        Icon::Outline => {
+            line((4.0, 6.0), (20.0, 6.0));
+            line((8.0, 12.0), (20.0, 12.0));
+            line((8.0, 18.0), (20.0, 18.0));
+        }
         Icon::Shrink => {
             poly(&[(4.0, 14.0), (10.0, 14.0), (10.0, 20.0)]);
             poly(&[(20.0, 10.0), (14.0, 10.0), (14.0, 4.0)]);
