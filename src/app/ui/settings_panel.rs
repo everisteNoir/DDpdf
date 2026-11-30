@@ -1,27 +1,67 @@
-//! The Settings window.
+//! Settings, shown as a left panel in place of the document sidebar.
 
 use crate::app::*;
 
+/// Width of the section list.
+const SETTINGS_NAV_WIDTH: f32 = 150.0;
+/// Width of the chosen section's content.
+const SETTINGS_CONTENT_WIDTH: f32 = 400.0;
+
 impl DdPdfApp {
-    pub(in crate::app) fn settings_window(&mut self, ctx: &egui::Context) {
+    /// Settings open as a left panel in the sidebar's place: a card with the
+    /// sections listed on the left and the chosen section beside them.
+    pub(in crate::app) fn settings_panel(&mut self, ctx: &egui::Context) {
         if !self.show_settings_window {
             return;
         }
 
-        let mut open = self.show_settings_window;
+        let p = self.palette();
+        let mut open = true;
         let mut changed = false;
         let mut pending_icon: Option<egui::IconData> = None;
         let mut restore_default_icon = false;
 
-        egui::Window::new("DDpdf Settings")
-            .id(egui::Id::new("ddpdf_settings_window"))
-            .open(&mut open)
-            .default_size([760.0, 610.0])
-            .min_width(620.0)
-            .min_height(460.0)
-            .resizable(true)
+        let gap = 12.0;
+        let slack = 4.0;
+        let card_width = SETTINGS_NAV_WIDTH + 1.0 + SETTINGS_CONTENT_WIDTH + 2.0;
+        egui::SidePanel::left("settings_panel")
+            .exact_width(gap + card_width + slack)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::none().inner_margin(egui::Margin {
+                left: gap,
+                right: slack,
+                top: gap,
+                bottom: gap,
+            }))
             .show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
+                let card = Rect::from_min_size(
+                    ui.max_rect().min,
+                    Vec2::new(card_width, ui.max_rect().height()),
+                );
+                ui.painter()
+                    .rect(card, 16.0, p.card, egui::Stroke::new(1.0_f32, p.stroke));
+                let area = card.shrink(1.0);
+                let nav = Rect::from_min_size(area.min, Vec2::new(SETTINGS_NAV_WIDTH, area.height()));
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(nav.shrink(8.0)), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new("Settings")
+                                .size(15.0)
+                                .strong()
+                                .color(p.text),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if icon_button(ui, &p, Icon::Close, Vec2::new(28.0, 28.0), false, "Close settings · Esc")
+                                .clicked()
+                            {
+                                open = false;
+                            }
+                        });
+                    });
+                    ui.add_space(10.0);
+                    ui.spacing_mut().item_spacing.y = 2.0;
                     for (section, label) in [
                         (SettingsSection::General, "General"),
                         (SettingsSection::Appearance, "Appearance"),
@@ -29,12 +69,20 @@ impl DdPdfApp {
                         (SettingsSection::Shortcuts, "Shortcuts"),
                         (SettingsSection::Performance, "Performance"),
                     ] {
-                        ui.selectable_value(&mut self.settings_section, section, label);
+                        if settings_nav_item(ui, &p, label, self.settings_section == section).clicked() {
+                            self.settings_section = section;
+                        }
                     }
                 });
-                ui.separator();
-
-                egui::ScrollArea::vertical().show(ui, |ui| match self.settings_section {
+                ui.painter().vline(
+                    nav.right() + 0.5,
+                    area.y_range(),
+                    egui::Stroke::new(1.0_f32, p.stroke),
+                );
+                let content = Rect::from_min_max(egui::pos2(nav.right() + 1.0, area.top()), area.max)
+                    .shrink2(Vec2::new(16.0, 14.0));
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(content), |ui| {
+                egui::ScrollArea::vertical().id_salt("settings_panel_scroll").auto_shrink([false, false]).show(ui, |ui| match self.settings_section {
                     SettingsSection::General => {
                         ui.heading("General");
                         ui.label("Application behaviour and accessibility.");
@@ -232,8 +280,13 @@ impl DdPdfApp {
                         ui.label("When Windows is short of memory, DDpdf releases cached pages it is not showing. Higher values release more, sooner. 0 keeps only the limits above; 100 keeps as little as possible.");
                     }
                 });
+                });
+                ui.allocate_rect(card, egui::Sense::hover());
             });
 
+        if ctx.input(|input| input.key_pressed(egui::Key::Escape)) && !ctx.wants_keyboard_input() {
+            open = false;
+        }
         self.show_settings_window = open;
 
         if let Some(icon) = pending_icon {
@@ -252,4 +305,31 @@ impl DdPdfApp {
             }
         }
     }
+}
+
+/// A section row in the settings list: lit when selected, soft when hovered.
+fn settings_nav_item(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    label: &str,
+    selected: bool,
+) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.0), egui::Sense::click());
+    let fill = if selected {
+        p.hover
+    } else if response.hovered() {
+        p.raised
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(rect, 8.0, fill);
+    ui.painter().text(
+        egui::pos2(rect.left() + 12.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(13.0),
+        if selected { p.text } else { p.text_soft },
+    );
+    response
 }

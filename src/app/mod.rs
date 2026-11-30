@@ -470,7 +470,12 @@ impl eframe::App for DdPdfApp {
             self.window_resize_edges(ctx);
             self.title_bar(ctx);
             self.toolbar(ctx);
-            self.sidebar(ctx);
+            // Settings take the sidebar's place while open.
+            if self.show_settings_window {
+                self.settings_panel(ctx);
+            } else {
+                self.sidebar(ctx);
+            }
             self.status_bar(ctx);
         }
         self.document_area(ctx);
@@ -479,7 +484,6 @@ impl eframe::App for DdPdfApp {
         self.command_palette(ctx);
         self.goto_dialog(ctx);
         self.properties_window(ctx);
-        self.settings_window(ctx);
 
         // A short checkpoint interval protects the current tab/page position
         // against crashes or forced process termination without writing every

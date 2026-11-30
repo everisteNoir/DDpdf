@@ -56,7 +56,7 @@ impl DdPdfApp {
                         )
                         .clicked()
                         {
-                            self.show_settings_window = true;
+                            self.show_settings_window = !self.show_settings_window;
                         }
                     });
                 });
