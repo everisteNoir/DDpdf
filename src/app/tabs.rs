@@ -97,6 +97,7 @@ impl DdPdfApp {
         self.page_index = tab_last_page;
         self.page_pan_offset = Vec2::ZERO;
         self.page_count = tab_page_count;
+        self.thumbnail_followed = None;
         self.document_ready = false;
         self.page_sizes = self.tabs[index].page_sizes.clone();
         self.page_sizes_known = self.tabs[index].page_sizes_known.clone();

@@ -6,7 +6,7 @@ mod dock;
 mod document_view;
 pub(in crate::app) mod icons;
 mod panels;
-mod settings_window;
+mod settings_panel;
 mod sidebar;
 pub(in crate::app) mod theme;
 mod title_bar;

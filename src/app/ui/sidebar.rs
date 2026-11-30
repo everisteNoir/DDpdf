@@ -18,6 +18,9 @@ const TEXT_PANEL_WIDTH: f32 = 232.0;
 /// Page number under each thumbnail, and the gap before the next one.
 const THUMBNAIL_LABEL: f32 = 18.0;
 const THUMBNAIL_GAP: f32 = 8.0;
+/// Room above each thumbnail for the selection glow, which reaches 8.5 px
+/// past the image; without it the scroll area clipped the top of the ring.
+const THUMBNAIL_TOP: f32 = 6.0;
 
 /// A page of `size` scaled to fit the thumbnail box.
 fn fit_thumbnail(size: Vec2) -> Vec2 {
@@ -43,30 +46,36 @@ impl DdPdfApp {
         };
         // Rail, a 1 px divider and the panel, inside a 1 px card border.
         let content_width = RAIL_WIDTH + if expanded { 1.0 + panel_width } else { 0.0 };
-        let outer_left = 12.0;
+        let gap = 12.0;
+        // The card is painted here rather than by the panel frame, and the
+        // panel keeps a few pixels of slack on the right: the panel clips at its
+        // edge, so a card flush with it lost its right border.
+        let slack = 4.0;
         egui::SidePanel::left("document_sidebar")
-            .exact_width(outer_left + content_width + 2.0)
+            .exact_width(gap + content_width + 2.0 + slack)
             .resizable(false)
             .show_separator_line(false)
-            .frame(
-                egui::Frame::none()
-                    .fill(p.card)
-                    .stroke(egui::Stroke::new(1.0_f32, p.stroke))
-                    .rounding(egui::Rounding::same(16.0))
-                    .inner_margin(egui::Margin::same(1.0))
-                    .outer_margin(egui::Margin {
-                        left: outer_left,
-                        right: 0.0,
-                        top: 12.0,
-                        bottom: 12.0,
-                    }),
-            )
+            .frame(egui::Frame::none().inner_margin(egui::Margin {
+                left: gap,
+                right: slack,
+                top: gap,
+                bottom: gap,
+            }))
             .show(ctx, |ui| {
-                let area = ui.available_rect_before_wrap();
+                let card = Rect::from_min_size(
+                    ui.max_rect().min,
+                    Vec2::new(content_width + 2.0, ui.max_rect().height()),
+                );
+                ui.painter()
+                    .rect(card, 16.0, p.card, egui::Stroke::new(1.0_f32, p.stroke));
+                let area = card.shrink(1.0);
                 let rail = Rect::from_min_size(area.min, Vec2::new(RAIL_WIDTH, area.height()));
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rail), |ui| {
                     self.sidebar_rail(ui, &p);
                 });
+                if self.dock_in_sidebar() {
+                    self.rail_page_controls(ui, &p, rail);
+                }
                 if expanded {
                     let x = rail.right() + 0.5;
                     ui.painter()
@@ -76,7 +85,7 @@ impl DdPdfApp {
                         egui::pos2(rail.right() + 1.0 + panel_width, area.bottom()),
                     );
                     let inner = if self.settings.sidebar_mode == SidebarMode::Thumbnails {
-                        panel.shrink2(Vec2::new(0.0, 10.0))
+                        panel.shrink2(Vec2::new(0.0, 6.0))
                     } else {
                         panel.shrink(10.0)
                     };
@@ -91,8 +100,80 @@ impl DdPdfApp {
                         }
                     });
                 }
-                ui.allocate_rect(area, egui::Sense::hover());
+                ui.allocate_rect(card, egui::Sense::hover());
             });
+    }
+
+    /// The reading controls were moved into the sidebar, and the sidebar is
+    /// there to hold them.
+    pub(in crate::app) fn dock_in_sidebar(&self) -> bool {
+        self.settings.dock_in_sidebar
+            && self.settings.show_sidebar
+            && !self.presentation_mode
+            && self.page_count > 0
+    }
+
+    /// The last collapse level of the reading controls: previous / next page and
+    /// the page position at the foot of the rail. Clicking the position brings
+    /// the dock back.
+    fn rail_page_controls(&mut self, ui: &mut egui::Ui, p: &Palette, rail: Rect) {
+        let height = 36.0 * 2.0 + 44.0 + 2.0 * 4.0 + 10.0;
+        let bottom = Rect::from_min_max(egui::pos2(rail.left(), rail.bottom() - height), rail.max);
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(bottom), |ui| {
+            ui.vertical_centered(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                let size = Vec2::new(36.0, 36.0);
+                let back = ui
+                    .add_enabled_ui(self.page_index > 0, |ui| {
+                        icon_button(ui, p, Icon::ChevronUp, size, false, "Previous page")
+                    })
+                    .inner;
+                if back.clicked() {
+                    self.previous_page();
+                }
+                let (rect, response) =
+                    ui.allocate_exact_size(Vec2::new(44.0, 44.0), egui::Sense::click());
+                let fill = if response.hovered() {
+                    p.raised
+                } else {
+                    p.page_field
+                };
+                ui.painter().rect(
+                    rect,
+                    10.0,
+                    fill,
+                    egui::Stroke::new(1.0_f32, p.stroke_strong),
+                );
+                ui.painter().text(
+                    egui::pos2(rect.center().x, rect.top() + 15.0),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{}", self.page_index + 1),
+                    mono(13.0),
+                    p.text,
+                );
+                ui.painter().text(
+                    egui::pos2(rect.center().x, rect.bottom() - 12.0),
+                    egui::Align2::CENTER_CENTER,
+                    format!("/{}", self.page_count),
+                    mono(10.0),
+                    p.text_muted,
+                );
+                if response
+                    .on_hover_text("Bring back the reading controls")
+                    .clicked()
+                {
+                    self.settings.dock_in_sidebar = false;
+                }
+                let forward = ui
+                    .add_enabled_ui(self.page_index + 1 < self.page_count, |ui| {
+                        icon_button(ui, p, Icon::ChevronDown, size, false, "Next page")
+                    })
+                    .inner;
+                if forward.clicked() {
+                    self.next_page();
+                }
+            });
+        });
     }
 
     /// The icon rail: collapse/expand, then one button per view, and a "more"
@@ -224,89 +305,107 @@ impl DdPdfApp {
         }
         let p = self.palette();
         let cell = self.thumbnail_cell();
-        let row_height = THUMBNAIL_FRAME + cell.y + THUMBNAIL_LABEL + THUMBNAIL_GAP;
+        let row_height = THUMBNAIL_TOP + THUMBNAIL_FRAME + cell.y + THUMBNAIL_LABEL + THUMBNAIL_GAP;
         ui.spacing_mut().item_spacing.y = 0.0;
-        egui::ScrollArea::vertical()
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-            .show_rows(ui, row_height, self.page_count, |ui, rows| {
-                for page_index in rows {
-                    let key = self.texture_key(page_index, THUMBNAIL_TARGET_WIDTH);
-                    self.drawing.textures.insert(key.clone());
-                    // Sidebar thumbnails are speculative/background work. They must
-                    // never delay the full-resolution page currently in the viewport.
-                    self.request_prefetch_texture(&key);
-                    let texture = self.thumbnail_cache.get(&key).cloned();
-                    let selected = page_index == self.page_index;
-                    let (row, _) = ui.allocate_exact_size(
-                        Vec2::new(ui.available_width(), row_height),
-                        egui::Sense::hover(),
+        let mut scroll = egui::ScrollArea::vertical()
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded);
+        // Follow the current page: when it changes (or a document opens) and
+        // its thumbnail is not fully in view, centre it in the list.
+        if self.thumbnail_followed != Some(self.page_index) {
+            self.thumbnail_followed = Some(self.page_index);
+            let rows = &self.thumbnail_rows;
+            let fully_visible = rows.start < self.page_index && self.page_index + 1 < rows.end;
+            if !fully_visible {
+                let view = ui.available_height();
+                let offset = row_height * self.page_index as f32 - (view - row_height) / 2.0;
+                scroll = scroll.vertical_scroll_offset(offset.max(0.0));
+            }
+        }
+        scroll.show_rows(ui, row_height, self.page_count, |ui, rows| {
+            self.thumbnail_rows = rows.clone();
+            for page_index in rows {
+                let key = self.texture_key(page_index, THUMBNAIL_TARGET_WIDTH);
+                self.drawing.textures.insert(key.clone());
+                // Sidebar thumbnails are speculative/background work. They must
+                // never delay the full-resolution page currently in the viewport.
+                self.request_prefetch_texture(&key);
+                let texture = self.thumbnail_cache.get(&key).cloned();
+                let selected = page_index == self.page_index;
+                let (row, _) = ui.allocate_exact_size(
+                    Vec2::new(ui.available_width(), row_height),
+                    egui::Sense::hover(),
+                );
+                let page_size = match &texture {
+                    Some(texture) => texture.size_vec2(),
+                    None => self
+                        .page_sizes
+                        .get(page_index)
+                        .map(|[width, height]| Vec2::new(*width, *height))
+                        .unwrap_or(cell),
+                };
+                let image_size = fit_thumbnail(page_size);
+                let cell_center = egui::pos2(
+                    row.center().x,
+                    row.top() + THUMBNAIL_TOP + THUMBNAIL_FRAME / 2.0 + cell.y / 2.0,
+                );
+                let image_rect = Rect::from_center_size(cell_center, image_size);
+                let response = ui.interact(
+                    image_rect.expand(THUMBNAIL_FRAME / 2.0),
+                    ui.id().with(("thumbnail", page_index)),
+                    egui::Sense::click(),
+                );
+                if selected {
+                    ui.painter().rect_stroke(
+                        image_rect.expand(6.0),
+                        10.0,
+                        egui::Stroke::new(5.0_f32, p.accent.gamma_multiply(0.18)),
                     );
-                    let page_size = match &texture {
-                        Some(texture) => texture.size_vec2(),
-                        None => self
-                            .page_sizes
-                            .get(page_index)
-                            .map(|[width, height]| Vec2::new(*width, *height))
-                            .unwrap_or(cell),
-                    };
-                    let image_size = fit_thumbnail(page_size);
-                    let cell_center = egui::pos2(
-                        row.center().x,
-                        row.top() + THUMBNAIL_FRAME / 2.0 + cell.y / 2.0,
+                    ui.painter().rect_stroke(
+                        image_rect.expand(3.75),
+                        9.0,
+                        egui::Stroke::new(1.5_f32, p.accent),
                     );
-                    let image_rect = Rect::from_center_size(cell_center, image_size);
-                    let response = ui.interact(
-                        image_rect.expand(THUMBNAIL_FRAME / 2.0),
-                        ui.id().with(("thumbnail", page_index)),
-                        egui::Sense::click(),
-                    );
-                    if selected {
-                        ui.painter().rect_stroke(
-                            image_rect.expand(6.0),
-                            10.0,
-                            egui::Stroke::new(5.0_f32, p.accent.gamma_multiply(0.18)),
-                        );
-                        ui.painter().rect_stroke(
-                            image_rect.expand(3.75),
-                            9.0,
-                            egui::Stroke::new(1.5_f32, p.accent),
-                        );
-                    } else if response.hovered() {
-                        ui.painter().rect_stroke(
-                            image_rect.expand(3.75),
-                            9.0,
-                            egui::Stroke::new(1.0_f32, p.stroke_strong),
-                        );
-                    }
-                    if let Some(texture) = texture {
-                        egui::Image::new((texture.id(), image_size))
-                            .rounding(6.0)
-                            .paint_at(ui, image_rect);
-                    } else {
-                        ui.painter().rect_filled(image_rect, 6.0, p.raised);
-                        ui.painter().text(
-                            image_rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            "…",
-                            egui::FontId::proportional(18.0),
-                            p.text_muted,
-                        );
-                    }
-                    if response.clicked() {
-                        self.go_to_page(page_index);
-                    }
-                    ui.painter().text(
-                        egui::pos2(
-                            row.center().x,
-                            row.top() + THUMBNAIL_FRAME + cell.y + THUMBNAIL_LABEL / 2.0 + 1.0,
-                        ),
-                        egui::Align2::CENTER_CENTER,
-                        format!("{}", page_index + 1),
-                        mono(11.0),
-                        if selected { p.accent } else { p.text_muted },
+                } else if response.hovered() {
+                    ui.painter().rect_stroke(
+                        image_rect.expand(3.75),
+                        9.0,
+                        egui::Stroke::new(1.0_f32, p.stroke_strong),
                     );
                 }
-            });
+                if let Some(texture) = texture {
+                    egui::Image::new((texture.id(), image_size))
+                        .rounding(6.0)
+                        .paint_at(ui, image_rect);
+                } else {
+                    ui.painter().rect_filled(image_rect, 6.0, p.raised);
+                    ui.painter().text(
+                        image_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "…",
+                        egui::FontId::proportional(18.0),
+                        p.text_muted,
+                    );
+                }
+                if response.clicked() {
+                    self.go_to_page(page_index);
+                }
+                ui.painter().text(
+                    egui::pos2(
+                        row.center().x,
+                        row.top()
+                            + THUMBNAIL_TOP
+                            + THUMBNAIL_FRAME
+                            + cell.y
+                            + THUMBNAIL_LABEL / 2.0
+                            + 1.0,
+                    ),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{}", page_index + 1),
+                    mono(11.0),
+                    if selected { p.accent } else { p.text_muted },
+                );
+            }
+        });
     }
 
     pub(in crate::app) fn outline_sidebar(&mut self, ui: &mut egui::Ui) {

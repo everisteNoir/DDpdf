@@ -61,6 +61,8 @@ pub struct AppSettings {
     pub dock_collapsed: bool,
     /// The sidebar was collapsed to its icon rail by the user.
     pub sidebar_collapsed: bool,
+    /// The collapsed dock was moved into the sidebar rail.
+    pub dock_in_sidebar: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,6 +122,7 @@ impl Default for AppSettings {
             memory_saving: 50,
             dock_collapsed: false,
             sidebar_collapsed: false,
+            dock_in_sidebar: false,
         }
     }
 }

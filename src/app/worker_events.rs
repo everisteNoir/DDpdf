@@ -21,6 +21,7 @@ impl DdPdfApp {
                     first_page_size,
                 } if generation == self.generation => {
                     self.page_count = page_count;
+                    self.thumbnail_followed = None;
                     self.document_ready = true;
                     if let Some(index) = self.active_tab {
                         if let Some(tab) = self.tabs.get_mut(index) {
