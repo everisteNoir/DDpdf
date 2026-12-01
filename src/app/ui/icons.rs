@@ -220,7 +220,7 @@ pub(in crate::app) fn paint_icon(
     }
 }
 
-/// Geometric, square-ended glyphs for Classic 2010. These deliberately avoid
+/// Geometric, square-ended glyphs for Classic Respect. These deliberately avoid
 /// rounded caps, rounded boxes and contemporary outline-icon details.
 fn paint_classic_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
     let center = rect.center();

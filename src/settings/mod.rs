@@ -275,17 +275,28 @@ mod tests {
     #[test]
     fn interface_style_and_colour_mode_round_trip_independently() {
         let mut settings = AppSettings::default();
-        settings.interface_style = UiStyle::Classic2010;
+        settings.interface_style = UiStyle::ClassicRespect;
         settings.interface_theme = UiTheme::Light;
 
         let encoded = serde_json::to_string(&settings).expect("settings should serialize");
         let decoded: AppSettings =
             serde_json::from_str(&encoded).expect("settings should deserialize");
 
-        assert_eq!(decoded.interface_style, UiStyle::Classic2010);
+        assert_eq!(decoded.interface_style, UiStyle::ClassicRespect);
         assert_eq!(decoded.interface_theme, UiTheme::Light);
         assert_eq!(UiStyle::ALL.len(), 2);
         assert_eq!(UiTheme::ALL.len(), 2);
+    }
+
+    #[test]
+    fn classic_2010_setting_name_migrates_to_classic_respect() {
+        let old_style: UiStyle = serde_json::from_str("\"classic_2010\"")
+            .expect("previous Classic 2010 setting should remain readable");
+        assert_eq!(old_style, UiStyle::ClassicRespect);
+
+        let new_name =
+            serde_json::to_string(&old_style).expect("Classic Respect setting should serialize");
+        assert_eq!(new_name, "\"classic_respect\"");
     }
 
     #[test]

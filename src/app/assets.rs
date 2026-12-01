@@ -37,12 +37,21 @@ impl DdPdfApp {
 }
 
 pub(in crate::app) fn store_custom_icon(source: &std::path::Path) -> Result<PathBuf, String> {
+    let extension = source
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .map(str::to_ascii_lowercase)
+        .ok_or_else(|| "Choose an application icon in PNG or ICO format.".to_owned())?;
+    if extension != "png" && extension != "ico" {
+        return Err("Only PNG and Windows ICO application icons are supported.".to_owned());
+    }
+
     let project_dirs = directories::ProjectDirs::from("com", "DarkDragon", "DDpdf")
         .ok_or_else(|| "Could not determine the application config directory.".to_owned())?;
     let icon_dir = project_dirs.config_dir().join("appearance");
     std::fs::create_dir_all(&icon_dir)
         .map_err(|error| format!("Could not create icon settings directory: {error}"))?;
-    let destination = icon_dir.join("custom-icon.png");
+    let destination = icon_dir.join(format!("custom-icon.{extension}"));
 
     let source = source
         .canonicalize()
@@ -53,11 +62,24 @@ pub(in crate::app) fn store_custom_icon(source: &std::path::Path) -> Result<Path
             .map_err(|error| format!("Could not store the custom application icon: {error}"))?;
     }
 
+    // Keep only the currently selected custom format so switching between PNG
+    // and ICO does not leave stale copies in the appearance directory.
+    let unused_extension = if extension == "png" { "ico" } else { "png" };
+    let unused_icon = icon_dir.join(format!("custom-icon.{unused_extension}"));
+    let _ = std::fs::remove_file(unused_icon);
+
     Ok(destination)
 }
 
+/// Decode a custom PNG or Windows ICO into the single RGBA image expected by
+/// egui/winit. Keep the decoder's image at its original dimensions to avoid
+/// unnecessary resampling and preserve transparent pixels.
 pub(in crate::app) fn load_icon_data_from_path(path: &str) -> Option<egui::IconData> {
-    let decoded = image::open(path).ok()?.into_rgba8();
+    let reader = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?;
+    let decoded = reader.decode().ok()?.into_rgba8();
     let (width, height) = decoded.dimensions();
     if width == 0 || height == 0 || width > 1024 || height > 1024 {
         return None;

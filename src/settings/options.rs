@@ -60,17 +60,17 @@ impl UiTheme {
 pub enum UiStyle {
     #[default]
     Modern,
-    #[serde(rename = "classic_2010")]
-    Classic2010,
+    #[serde(rename = "classic_respect", alias = "classic_2010")]
+    ClassicRespect,
 }
 
 impl UiStyle {
-    pub const ALL: [Self; 2] = [Self::Modern, Self::Classic2010];
+    pub const ALL: [Self; 2] = [Self::Modern, Self::ClassicRespect];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Modern => "Modern",
-            Self::Classic2010 => "Classic 2010",
+            Self::ClassicRespect => "Classic Respect",
         }
     }
 }

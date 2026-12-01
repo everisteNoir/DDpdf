@@ -1,4 +1,4 @@
-//! Low-cost palettes and egui styles for the Modern and Classic 2010 interfaces.
+//! Low-cost palettes and egui styles for the Modern and Classic Respect interfaces.
 //!
 //! Visual style and Dark / Light colour mode are independent preferences. The
 //! Classic palette uses flat fills, square corners and no blurred shadows.
@@ -32,7 +32,7 @@ pub(in crate::app) struct Palette {
     pub card_rounding: f32,
     /// Small control corner radius used by custom-painted chrome. Zero in Classic.
     pub control_rounding: f32,
-    /// Enables the compact, flat Classic 2010 treatment.
+    /// Enables the compact, flat Classic Respect treatment.
     pub classic: bool,
 }
 
@@ -78,7 +78,7 @@ pub(in crate::app) fn palette(style: UiStyle, theme: UiTheme) -> Palette {
             control_rounding: 8.0,
             classic: false,
         },
-        (UiStyle::Classic2010, UiTheme::Light) => Palette {
+        (UiStyle::ClassicRespect, UiTheme::Light) => Palette {
             // Restrained steel-blue / silver palette from early desktop readers.
             // Flat fills and one-pixel borders keep the theme inexpensive to draw.
             canvas: Color32::from_rgb(0xD9, 0xE0, 0xE7),
@@ -99,7 +99,7 @@ pub(in crate::app) fn palette(style: UiStyle, theme: UiTheme) -> Palette {
             control_rounding: 0.0,
             classic: true,
         },
-        (UiStyle::Classic2010, UiTheme::Dark) => Palette {
+        (UiStyle::ClassicRespect, UiTheme::Dark) => Palette {
             // Near-black graphite with restrained steel-blue focus accents.
             // Surfaces are deliberately close in luminance to avoid a layered,
             // modern card look and keep the reading canvas visually quiet.
