@@ -246,15 +246,27 @@ pub(in crate::app) fn icon_button(
     tooltip: &str,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let fill = if selected || response.is_pointer_button_down_on() {
+    let pressed = response.is_pointer_button_down_on();
+    let fill = if selected || pressed {
         palette.hover
     } else if response.hovered() {
         palette.raised
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter()
-        .rect_filled(rect, palette.control_rounding, fill);
+    if palette.classic {
+        paint_classic_control(
+            ui.painter(),
+            palette,
+            rect,
+            response.hovered(),
+            pressed,
+            selected,
+        );
+    } else {
+        ui.painter()
+            .rect_filled(rect, palette.control_rounding, fill);
+    }
     let color = if selected || response.hovered() {
         palette.text
     } else {

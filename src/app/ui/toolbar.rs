@@ -41,6 +41,13 @@ impl DdPdfApp {
                     });
                 });
                 self.search_pill(ui, pill, &p, compact);
+                if p.classic {
+                    ui.painter().hline(
+                        bar.x_range(),
+                        bar.bottom() - 0.5,
+                        egui::Stroke::new(1.0_f32, p.stroke),
+                    );
+                }
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(right), |ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
@@ -369,8 +376,18 @@ impl DdPdfApp {
         let painter = ui.painter();
         painter.rect(
             rect,
-            if p.classic { p.control_rounding } else { 10.0 },
-            if response.hovered() { p.raised } else { p.card },
+            if p.classic { 0.0 } else { 10.0 },
+            if p.classic {
+                if response.hovered() {
+                    p.hover
+                } else {
+                    p.raised
+                }
+            } else if response.hovered() {
+                p.raised
+            } else {
+                p.card
+            },
             egui::Stroke::new(
                 1.0_f32,
                 if response.hovered() {
@@ -435,9 +452,9 @@ impl DdPdfApp {
     fn search_field(&mut self, ui: &mut egui::Ui, rect: Rect, p: &Palette, focus: bool) {
         ui.painter().rect(
             rect,
-            if p.classic { p.control_rounding } else { 10.0 },
+            if p.classic { 0.0 } else { 10.0 },
             p.field,
-            egui::Stroke::new(1.0_f32, p.accent),
+            egui::Stroke::new(1.0_f32, if p.classic { p.stroke_strong } else { p.accent }),
         );
         paint_icon(
             ui.painter(),

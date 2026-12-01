@@ -62,7 +62,7 @@ impl DdPdfApp {
             ))
             .stroke(egui::Stroke::new(1.0_f32, p.stroke))
             .rounding(egui::Rounding::same(if p.classic {
-                3.0
+                0.0
             } else {
                 DOCK_HEIGHT / 2.0
             }))
@@ -325,12 +325,17 @@ impl DdPdfApp {
         let title_size = title_galley.size();
         let width = title_size.x + 18.0 + 24.0;
         let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), egui::Sense::click());
-        if response.hovered() || self.appearance_open {
-            ui.painter().rect_filled(
+        if p.classic {
+            paint_classic_control(
+                ui.painter(),
+                p,
                 rect,
-                if p.classic { p.control_rounding } else { 16.0 },
-                p.hover,
+                response.hovered(),
+                response.is_pointer_button_down_on(),
+                self.appearance_open,
             );
+        } else if response.hovered() || self.appearance_open {
+            ui.painter().rect_filled(rect, 16.0, p.hover);
         }
         let text_pos = egui::pos2(rect.left() + 12.0, rect.center().y - title_size.y / 2.0);
         ui.painter().galley(text_pos, title_galley, p.text);
@@ -441,7 +446,16 @@ fn chevron_button(ui: &mut egui::Ui, p: &Palette, label: &str) -> egui::Response
             .layout_no_wrap(label.to_owned(), egui::FontId::proportional(13.0), p.text);
     let size = Vec2::new(galley.size().x + 34.0, 30.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    if response.hovered() {
+    if p.classic {
+        paint_classic_control(
+            ui.painter(),
+            p,
+            rect,
+            response.hovered(),
+            response.is_pointer_button_down_on(),
+            false,
+        );
+    } else if response.hovered() {
         ui.painter().rect_filled(rect, p.control_rounding, p.raised);
     }
     let text_width = galley.size().x;

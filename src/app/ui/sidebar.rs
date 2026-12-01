@@ -359,20 +359,29 @@ impl DdPdfApp {
                     egui::Sense::click(),
                 );
                 if selected {
-                    ui.painter().rect_stroke(
-                        image_rect.expand(6.0),
-                        10.0,
-                        egui::Stroke::new(5.0_f32, p.accent.gamma_multiply(0.18)),
-                    );
-                    ui.painter().rect_stroke(
-                        image_rect.expand(3.75),
-                        9.0,
-                        egui::Stroke::new(1.5_f32, p.accent),
-                    );
+                    if p.classic {
+                        // Flat one-pixel focus frame; no glow or rounded halo.
+                        ui.painter().rect_stroke(
+                            image_rect.expand(3.0),
+                            0.0,
+                            egui::Stroke::new(1.5_f32, p.accent),
+                        );
+                    } else {
+                        ui.painter().rect_stroke(
+                            image_rect.expand(6.0),
+                            10.0,
+                            egui::Stroke::new(5.0_f32, p.accent.gamma_multiply(0.18)),
+                        );
+                        ui.painter().rect_stroke(
+                            image_rect.expand(3.75),
+                            9.0,
+                            egui::Stroke::new(1.5_f32, p.accent),
+                        );
+                    }
                 } else if response.hovered() {
                     ui.painter().rect_stroke(
-                        image_rect.expand(3.75),
-                        9.0,
+                        image_rect.expand(3.0),
+                        if p.classic { 0.0 } else { 9.0 },
                         egui::Stroke::new(1.0_f32, p.stroke_strong),
                     );
                 }
@@ -672,7 +681,25 @@ fn sidebar_menu_item(
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect_filled(rect, p.control_rounding, fill);
+    if p.classic {
+        paint_classic_control(
+            ui.painter(),
+            p,
+            rect,
+            response.hovered(),
+            response.is_pointer_button_down_on(),
+            selected,
+        );
+        if selected {
+            ui.painter().vline(
+                rect.left() + 1.0,
+                rect.y_range().shrink(1.0),
+                egui::Stroke::new(2.0_f32, p.accent),
+            );
+        }
+    } else {
+        ui.painter().rect_filled(rect, p.control_rounding, fill);
+    }
     paint_icon(
         ui.painter(),
         Rect::from_center_size(

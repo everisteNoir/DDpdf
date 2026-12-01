@@ -374,8 +374,21 @@ impl DdPdfApp {
                 ),
                 display_size,
             );
-            ui.painter()
-                .rect_filled(image_rect.expand(5.0), 2.0, Color32::from_black_alpha(65));
+            let palette = self.palette();
+            if palette.classic {
+                // The Classic reader uses a crisp page edge instead of a soft shadow.
+                ui.painter().rect_stroke(
+                    image_rect.expand(1.0),
+                    0.0,
+                    egui::Stroke::new(1.0_f32, palette.stroke_strong),
+                );
+            } else {
+                ui.painter().rect_filled(
+                    image_rect.expand(5.0),
+                    2.0,
+                    Color32::from_black_alpha(65),
+                );
+            }
             ui.painter().rect_filled(image_rect, 0.0, Color32::WHITE);
             if let Some(texture) = texture {
                 ui.painter().image(
@@ -617,8 +630,20 @@ impl DdPdfApp {
                         egui::Id::new(("clear_text_selection", self.generation, page_index)),
                         egui::Sense::click(),
                     );
-                    ui.painter()
-                        .rect_filled(close_rect, 5.0, Color32::from_rgb(35, 82, 145));
+                    let palette = self.palette();
+                    if palette.classic {
+                        paint_classic_control(
+                            ui.painter(),
+                            &palette,
+                            close_rect,
+                            close_response.hovered(),
+                            close_response.is_pointer_button_down_on(),
+                            false,
+                        );
+                    } else {
+                        ui.painter()
+                            .rect_filled(close_rect, 5.0, Color32::from_rgb(35, 82, 145));
+                    }
                     ui.painter().text(
                         close_rect.center(),
                         egui::Align2::CENTER_CENTER,

@@ -79,44 +79,45 @@ pub(in crate::app) fn palette(style: UiStyle, theme: UiTheme) -> Palette {
             classic: false,
         },
         (UiStyle::Classic2010, UiTheme::Light) => Palette {
-            // Muted Windows 7 / Office 2010-inspired blue-grey light palette.
-            // Flat fills avoid gradient/texture painting and keep this theme cheap.
-            canvas: Color32::from_rgb(0xD8, 0xE2, 0xEE),
-            title_bar: Color32::from_rgb(0xC9, 0xD9, 0xEC),
-            card: Color32::from_rgb(0xF3, 0xF6, 0xFA),
-            raised: Color32::from_rgb(0xE4, 0xEC, 0xF5),
-            hover: Color32::from_rgb(0xD1, 0xE2, 0xF4),
-            stroke: Color32::from_rgb(0xA8, 0xB9, 0xCC),
-            stroke_strong: Color32::from_rgb(0x78, 0x96, 0xB8),
-            accent: Color32::from_rgb(0x2B, 0x6C, 0xA8),
-            text: Color32::from_rgb(0x1D, 0x2C, 0x3B),
-            text_soft: Color32::from_rgb(0x3D, 0x50, 0x64),
-            text_muted: Color32::from_rgb(0x52, 0x65, 0x79),
-            field: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            page_field: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            danger: Color32::from_rgb(0xA4, 0x2B, 0x25),
-            card_rounding: 2.0,
-            control_rounding: 2.0,
+            // Restrained steel-blue / silver palette from early desktop readers.
+            // Flat fills and one-pixel borders keep the theme inexpensive to draw.
+            canvas: Color32::from_rgb(0xD9, 0xE0, 0xE7),
+            title_bar: Color32::from_rgb(0xC9, 0xD3, 0xDD),
+            card: Color32::from_rgb(0xF0, 0xF3, 0xF6),
+            raised: Color32::from_rgb(0xE1, 0xE7, 0xED),
+            hover: Color32::from_rgb(0xD0, 0xDC, 0xE7),
+            stroke: Color32::from_rgb(0xA4, 0xB1, 0xBE),
+            stroke_strong: Color32::from_rgb(0x70, 0x88, 0x9F),
+            accent: Color32::from_rgb(0x2D, 0x63, 0x8E),
+            text: Color32::from_rgb(0x1D, 0x29, 0x35),
+            text_soft: Color32::from_rgb(0x3B, 0x4B, 0x5B),
+            text_muted: Color32::from_rgb(0x5A, 0x6A, 0x79),
+            field: Color32::from_rgb(0xFA, 0xFB, 0xFC),
+            page_field: Color32::from_rgb(0xFA, 0xFB, 0xFC),
+            danger: Color32::from_rgb(0xA8, 0x3C, 0x35),
+            card_rounding: 0.0,
+            control_rounding: 0.0,
             classic: true,
         },
         (UiStyle::Classic2010, UiTheme::Dark) => Palette {
-            // Blue-grey Classic palette in dark mode; no light-only fallback.
-            canvas: Color32::from_rgb(0x1C, 0x27, 0x34),
-            title_bar: Color32::from_rgb(0x20, 0x2D, 0x3C),
-            card: Color32::from_rgb(0x27, 0x37, 0x49),
-            raised: Color32::from_rgb(0x32, 0x45, 0x59),
-            hover: Color32::from_rgb(0x3B, 0x53, 0x6B),
-            stroke: Color32::from_rgb(0x4A, 0x5F, 0x75),
-            stroke_strong: Color32::from_rgb(0x6F, 0x8E, 0xAE),
-            accent: Color32::from_rgb(0x79, 0xB8, 0xE8),
-            text: Color32::from_rgb(0xF0, 0xF5, 0xFA),
-            text_soft: Color32::from_rgb(0xD3, 0xDF, 0xEB),
-            text_muted: Color32::from_rgb(0xA4, 0xB6, 0xC8),
-            field: Color32::from_rgb(0x18, 0x22, 0x2E),
-            page_field: Color32::from_rgb(0x35, 0x49, 0x5E),
-            danger: Color32::from_rgb(0xFF, 0x91, 0x86),
-            card_rounding: 2.0,
-            control_rounding: 2.0,
+            // Neutral graphite with a muted blue steel cast. Avoids a navy-heavy
+            // look, keeps the reading canvas dark, and reserves blue for focus.
+            canvas: Color32::from_rgb(0x1B, 0x20, 0x26),
+            title_bar: Color32::from_rgb(0x24, 0x2B, 0x33),
+            card: Color32::from_rgb(0x25, 0x2D, 0x36),
+            raised: Color32::from_rgb(0x30, 0x39, 0x43),
+            hover: Color32::from_rgb(0x3A, 0x48, 0x56),
+            stroke: Color32::from_rgb(0x48, 0x56, 0x64),
+            stroke_strong: Color32::from_rgb(0x6B, 0x80, 0x93),
+            accent: Color32::from_rgb(0x76, 0xA8, 0xD0),
+            text: Color32::from_rgb(0xEC, 0xF1, 0xF5),
+            text_soft: Color32::from_rgb(0xD0, 0xD9, 0xE1),
+            text_muted: Color32::from_rgb(0xA9, 0xB6, 0xC2),
+            field: Color32::from_rgb(0x1A, 0x21, 0x28),
+            page_field: Color32::from_rgb(0x30, 0x3A, 0x44),
+            danger: Color32::from_rgb(0xE0, 0x88, 0x80),
+            card_rounding: 0.0,
+            control_rounding: 0.0,
             classic: true,
         },
     }
@@ -136,8 +137,15 @@ pub(in crate::app) fn apply_theme(ctx: &egui::Context, style: UiStyle, theme: Ui
     visuals.faint_bg_color = p.raised;
     visuals.code_bg_color = p.raised;
     visuals.window_stroke = egui::Stroke::new(1.0_f32, p.stroke);
-    visuals.window_rounding = egui::Rounding::same(if p.classic { 3.0 } else { 14.0 });
-    visuals.menu_rounding = egui::Rounding::same(if p.classic { 2.0 } else { 10.0 });
+    visuals.window_rounding = egui::Rounding::same(if p.classic { 0.0 } else { 14.0 });
+    visuals.menu_rounding = egui::Rounding::same(if p.classic { 0.0 } else { 10.0 });
+    if p.classic {
+        // Make standard egui buttons look like compact, bordered desktop controls.
+        visuals.button_frame = true;
+        visuals.collapsing_header_frame = true;
+        visuals.indent_has_left_vline = true;
+        visuals.striped = false;
+    }
 
     // Classic mode deliberately skips blurred shadows.
     visuals.window_shadow = if p.classic {
@@ -200,8 +208,12 @@ pub(in crate::app) fn apply_theme(ctx: &egui::Context, style: UiStyle, theme: Ui
     widgets.hovered.rounding = rounding;
     widgets.hovered.expansion = 0.0;
 
-    widgets.active.bg_fill = p.hover;
-    widgets.active.weak_bg_fill = p.hover;
+    widgets.active.bg_fill = if p.classic {
+        p.accent.gamma_multiply(0.24)
+    } else {
+        p.hover
+    };
+    widgets.active.weak_bg_fill = widgets.active.bg_fill;
     widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, p.accent);
     widgets.active.fg_stroke = egui::Stroke::new(1.5_f32, p.text);
     widgets.active.rounding = rounding;
@@ -228,10 +240,45 @@ pub(in crate::app) fn apply_theme(ctx: &egui::Context, style: UiStyle, theme: Ui
         current_style.spacing.menu_margin = egui::Margin::same(if p.classic { 4.0 } else { 6.0 });
         current_style.spacing.window_margin =
             egui::Margin::same(if p.classic { 8.0 } else { 14.0 });
-        current_style.spacing.interact_size.y = if p.classic { 24.0 } else { 26.0 };
+        current_style.spacing.interact_size = if p.classic {
+            Vec2::new(34.0, 24.0)
+        } else {
+            Vec2::new(40.0, 26.0)
+        };
         current_style.spacing.scroll.bar_width = if p.classic { 8.0 } else { 6.0 };
         current_style.spacing.scroll.floating = !p.classic;
     });
+}
+
+/// Paints the raised, rectangular face used by hand-drawn Classic controls.
+/// Standard egui widgets get the same treatment from `apply_theme`.
+pub(in crate::app) fn paint_classic_control(
+    painter: &egui::Painter,
+    p: &Palette,
+    rect: Rect,
+    hovered: bool,
+    pressed: bool,
+    selected: bool,
+) {
+    if !p.classic {
+        return;
+    }
+
+    let fill = if pressed {
+        p.accent.gamma_multiply(0.24)
+    } else if hovered || selected {
+        p.hover
+    } else {
+        p.raised
+    };
+    let stroke = if pressed || selected {
+        p.accent
+    } else if hovered {
+        p.stroke_strong
+    } else {
+        p.stroke
+    };
+    painter.rect(rect, 0.0, fill, egui::Stroke::new(1.0_f32, stroke));
 }
 
 /// A vertical hairline between groups of controls.

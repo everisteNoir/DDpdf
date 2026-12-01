@@ -362,7 +362,25 @@ fn settings_nav_item(
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect_filled(rect, p.control_rounding, fill);
+    if p.classic {
+        paint_classic_control(
+            ui.painter(),
+            p,
+            rect,
+            response.hovered(),
+            response.is_pointer_button_down_on(),
+            selected,
+        );
+        if selected {
+            ui.painter().vline(
+                rect.left() + 1.0,
+                rect.y_range().shrink(1.0),
+                egui::Stroke::new(2.0_f32, p.accent),
+            );
+        }
+    } else {
+        ui.painter().rect_filled(rect, p.control_rounding, fill);
+    }
     ui.painter().text(
         egui::pos2(rect.left() + 12.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
