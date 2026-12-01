@@ -15,6 +15,9 @@ impl DdPdfApp {
             return;
         }
 
+        let previous_style = self.settings.interface_style;
+        let previous_theme = self.settings.interface_theme;
+        let previous_ui_scale = self.settings.ui_scale;
         let p = self.palette();
         let mut open = true;
         let mut changed = false;
@@ -40,7 +43,7 @@ impl DdPdfApp {
                     Vec2::new(card_width, ui.max_rect().height()),
                 );
                 ui.painter()
-                    .rect(card, 16.0, p.card, egui::Stroke::new(1.0_f32, p.stroke));
+                    .rect(card, p.card_rounding, p.card, egui::Stroke::new(1.0_f32, p.stroke));
                 let area = card.shrink(1.0);
                 let nav = Rect::from_min_size(area.min, Vec2::new(SETTINGS_NAV_WIDTH, area.height()));
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(nav.shrink(8.0)), |ui| {
@@ -115,18 +118,42 @@ impl DdPdfApp {
                     }
                     SettingsSection::Appearance => {
                         ui.heading("Appearance");
-                        ui.label("Choose a light or dark interface theme.");
-                        egui::ComboBox::from_id_salt("ddpdf_interface_theme")
-                            .selected_text(self.settings.interface_theme.label())
-                            .show_ui(ui, |ui| {
-                                for theme in UiTheme::ALL {
-                                    changed |= ui.selectable_value(
-                                        &mut self.settings.interface_theme,
-                                        theme,
-                                        theme.label(),
-                                    ).changed();
-                                }
-                            });
+                        ui.label(
+                            "Choose the visual style and colour mode independently. PDF page rendering is not affected.",
+                        );
+                        ui.horizontal(|ui| {
+                            ui.label("Visual style");
+                            egui::ComboBox::from_id_salt("ddpdf_interface_style")
+                                .selected_text(self.settings.interface_style.label())
+                                .show_ui(ui, |ui| {
+                                    for style in UiStyle::ALL {
+                                        changed |= ui.selectable_value(
+                                            &mut self.settings.interface_style,
+                                            style,
+                                            style.label(),
+                                        ).changed();
+                                    }
+                                });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Colour mode");
+                            egui::ComboBox::from_id_salt("ddpdf_interface_theme")
+                                .selected_text(self.settings.interface_theme.label())
+                                .show_ui(ui, |ui| {
+                                    for theme in UiTheme::ALL {
+                                        changed |= ui.selectable_value(
+                                            &mut self.settings.interface_theme,
+                                            theme,
+                                            theme.label(),
+                                        ).changed();
+                                    }
+                                });
+                        });
+                        if self.settings.interface_style == UiStyle::Classic2010 {
+                            ui.label(
+                                "Classic 2010 keeps the selected Dark / Light mode while using compact controls, square corners and flat colours. It skips blur, shadows and decorative effects.",
+                            );
+                        }
                         ui.separator();
                         ui.heading("Application icon");
                         ui.label("Choose a built-in DDpdf dragon style or import your own transparent PNG.");
@@ -298,8 +325,20 @@ impl DdPdfApp {
         }
 
         if changed {
-            ctx.set_zoom_factor(self.settings.ui_scale.clamp(0.80, 1.50));
-            apply_theme(ctx, self.settings.interface_theme);
+            if (self.settings.ui_scale - previous_ui_scale).abs() > f32::EPSILON {
+                ctx.set_zoom_factor(self.settings.ui_scale.clamp(0.80, 1.50));
+            }
+            // Updating egui's style invalidates layout work, so do it only when
+            // the visual style or colour mode changed—not for unrelated settings.
+            if self.settings.interface_style != previous_style
+                || self.settings.interface_theme != previous_theme
+            {
+                apply_theme(
+                    ctx,
+                    self.settings.interface_style,
+                    self.settings.interface_theme,
+                );
+            }
             if let Err(error) = self.settings.save() {
                 self.status = error;
             }
@@ -323,7 +362,7 @@ fn settings_nav_item(
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect_filled(rect, 8.0, fill);
+    ui.painter().rect_filled(rect, p.control_rounding, fill);
     ui.painter().text(
         egui::pos2(rect.left() + 12.0, rect.center().y),
         egui::Align2::LEFT_CENTER,

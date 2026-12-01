@@ -66,8 +66,12 @@ impl DdPdfApp {
                     ui.max_rect().min,
                     Vec2::new(content_width + 2.0, ui.max_rect().height()),
                 );
-                ui.painter()
-                    .rect(card, 16.0, p.card, egui::Stroke::new(1.0_f32, p.stroke));
+                ui.painter().rect(
+                    card,
+                    p.card_rounding,
+                    p.card,
+                    egui::Stroke::new(1.0_f32, p.stroke),
+                );
                 let area = card.shrink(1.0);
                 let rail = Rect::from_min_size(area.min, Vec2::new(RAIL_WIDTH, area.height()));
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rail), |ui| {
@@ -374,10 +378,14 @@ impl DdPdfApp {
                 }
                 if let Some(texture) = texture {
                     egui::Image::new((texture.id(), image_size))
-                        .rounding(6.0)
+                        .rounding(if p.classic { p.control_rounding } else { 6.0 })
                         .paint_at(ui, image_rect);
                 } else {
-                    ui.painter().rect_filled(image_rect, 6.0, p.raised);
+                    ui.painter().rect_filled(
+                        image_rect,
+                        if p.classic { p.control_rounding } else { 6.0 },
+                        p.raised,
+                    );
                     ui.painter().text(
                         image_rect.center(),
                         egui::Align2::CENTER_CENTER,
@@ -664,7 +672,7 @@ fn sidebar_menu_item(
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect_filled(rect, 8.0, fill);
+    ui.painter().rect_filled(rect, p.control_rounding, fill);
     paint_icon(
         ui.painter(),
         Rect::from_center_size(

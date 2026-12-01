@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use self::options::{AppIconVariant, PageLayout, SidebarMode, UiTheme};
+pub use self::options::{AppIconVariant, PageLayout, SidebarMode, UiStyle, UiTheme};
 pub use self::session::{
     any_session_window_in_use, claim_session_window, load_session_window, load_session_windows,
     new_session_window_id, remove_session_window, save_session_window, SessionClaim,
@@ -51,6 +51,7 @@ pub struct AppSettings {
     pub app_icon_variant: AppIconVariant,
     pub use_system_filename_font: bool,
     pub ui_scale: f32,
+    pub interface_style: UiStyle,
     pub interface_theme: UiTheme,
     pub restore_last_session: bool,
     pub shortcuts: Vec<ShortcutBinding>,
@@ -115,6 +116,7 @@ impl Default for AppSettings {
             app_icon_variant: AppIconVariant::default(),
             use_system_filename_font: true,
             ui_scale: 1.0,
+            interface_style: UiStyle::Modern,
             interface_theme: UiTheme::Dark,
             restore_last_session: true,
             shortcuts: ShortcutBinding::defaults(),
@@ -172,7 +174,10 @@ fn settings_path() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppIconVariant, AppSettings, DocumentPageState, ShortcutAction, ShortcutBinding};
+    use super::{
+        AppIconVariant, AppSettings, DocumentPageState, ShortcutAction, ShortcutBinding, UiStyle,
+        UiTheme,
+    };
 
     #[test]
     fn legacy_page_state_without_scroll_offset_remains_readable() {
@@ -265,5 +270,29 @@ mod tests {
                 1
             );
         }
+    }
+
+    #[test]
+    fn interface_style_and_colour_mode_round_trip_independently() {
+        let mut settings = AppSettings::default();
+        settings.interface_style = UiStyle::Classic2010;
+        settings.interface_theme = UiTheme::Light;
+
+        let encoded = serde_json::to_string(&settings).expect("settings should serialize");
+        let decoded: AppSettings =
+            serde_json::from_str(&encoded).expect("settings should deserialize");
+
+        assert_eq!(decoded.interface_style, UiStyle::Classic2010);
+        assert_eq!(decoded.interface_theme, UiTheme::Light);
+        assert_eq!(UiStyle::ALL.len(), 2);
+        assert_eq!(UiTheme::ALL.len(), 2);
+    }
+
+    #[test]
+    fn legacy_settings_without_interface_style_still_default_to_modern_dark() {
+        let settings: AppSettings = serde_json::from_str(r#"{"interface_theme":"light"}"#)
+            .expect("legacy settings should retain the saved colour mode");
+        assert_eq!(settings.interface_style, UiStyle::Modern);
+        assert_eq!(settings.interface_theme, UiTheme::Light);
     }
 }

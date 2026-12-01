@@ -369,7 +369,7 @@ impl DdPdfApp {
         let painter = ui.painter();
         painter.rect(
             rect,
-            10.0,
+            if p.classic { p.control_rounding } else { 10.0 },
             if response.hovered() { p.raised } else { p.card },
             egui::Stroke::new(
                 1.0_f32,
@@ -433,8 +433,12 @@ impl DdPdfApp {
     }
 
     fn search_field(&mut self, ui: &mut egui::Ui, rect: Rect, p: &Palette, focus: bool) {
-        ui.painter()
-            .rect(rect, 10.0, p.field, egui::Stroke::new(1.0_f32, p.accent));
+        ui.painter().rect(
+            rect,
+            if p.classic { p.control_rounding } else { 10.0 },
+            p.field,
+            egui::Stroke::new(1.0_f32, p.accent),
+        );
         paint_icon(
             ui.painter(),
             Rect::from_center_size(

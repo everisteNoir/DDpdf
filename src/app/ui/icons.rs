@@ -253,7 +253,8 @@ pub(in crate::app) fn icon_button(
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect_filled(rect, 8.0, fill);
+    ui.painter()
+        .rect_filled(rect, palette.control_rounding, fill);
     let color = if selected || response.hovered() {
         palette.text
     } else {

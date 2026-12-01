@@ -176,8 +176,8 @@ impl DdPdfApp {
                     let painter = ui.painter();
                     if active {
                         let shape = egui::Rounding {
-                            nw: 10.0,
-                            ne: 10.0,
+                            nw: if p.classic { p.control_rounding } else { 10.0 },
+                            ne: if p.classic { p.control_rounding } else { 10.0 },
                             sw: 0.0,
                             se: 0.0,
                         };
@@ -196,7 +196,11 @@ impl DdPdfApp {
                         );
                     } else {
                         if response.hovered() {
-                            painter.rect_filled(rect.shrink2(Vec2::new(0.0, 2.0)), 8.0, p.raised);
+                            painter.rect_filled(
+                                rect.shrink2(Vec2::new(0.0, 2.0)),
+                                p.control_rounding,
+                                p.raised,
+                            );
                         }
                         let previous_active =
                             position > 0 && self.active_tab == Some(shown[position - 1]);
@@ -220,7 +224,11 @@ impl DdPdfApp {
                         text_color,
                     );
                     if close.hovered() {
-                        painter.rect_filled(close_rect, 6.0, p.hover);
+                        painter.rect_filled(
+                            close_rect,
+                            if p.classic { p.control_rounding } else { 6.0 },
+                            p.hover,
+                        );
                     }
                     if active || response.hovered() || close.hovered() {
                         paint_icon(
@@ -304,7 +312,11 @@ impl DdPdfApp {
                     .interact(plus, egui::Id::new("doc_tab_new"), egui::Sense::click())
                     .on_hover_text("Open a document in a new tab");
                 if plus_response.hovered() {
-                    ui.painter().rect_filled(plus, 7.0, p.raised);
+                    ui.painter().rect_filled(
+                        plus,
+                        if p.classic { p.control_rounding } else { 7.0 },
+                        p.raised,
+                    );
                 }
                 paint_icon(ui.painter(), plus.shrink(5.0), Icon::Plus, p.text_muted);
                 if plus_response.clicked() {

@@ -52,20 +52,34 @@ impl DdPdfApp {
         let compact = self.presentation_mode || collapsed;
 
         let anchor = egui::pos2(viewport.center().x, viewport.bottom() - DOCK_BOTTOM_GAP);
+        let dock_alpha = if p.classic { 255 } else { 236 };
         let frame = egui::Frame::none()
             .fill(Color32::from_rgba_unmultiplied(
                 p.card.r(),
                 p.card.g(),
                 p.card.b(),
-                236,
+                dock_alpha,
             ))
             .stroke(egui::Stroke::new(1.0_f32, p.stroke))
-            .rounding(egui::Rounding::same(DOCK_HEIGHT / 2.0))
-            .shadow(egui::epaint::Shadow {
-                offset: Vec2::new(0.0, 12.0),
-                blur: 32.0,
-                spread: 0.0,
-                color: Color32::from_black_alpha(140),
+            .rounding(egui::Rounding::same(if p.classic {
+                3.0
+            } else {
+                DOCK_HEIGHT / 2.0
+            }))
+            .shadow(if p.classic {
+                egui::epaint::Shadow {
+                    offset: Vec2::new(0.0, 0.0),
+                    blur: 0.0,
+                    spread: 0.0,
+                    color: Color32::TRANSPARENT,
+                }
+            } else {
+                egui::epaint::Shadow {
+                    offset: Vec2::new(0.0, 12.0),
+                    blur: 32.0,
+                    spread: 0.0,
+                    color: Color32::from_black_alpha(140),
+                }
             })
             .inner_margin(egui::Margin::symmetric(10.0, 6.0));
 
@@ -135,8 +149,12 @@ impl DdPdfApp {
         let size = Vec2::new(32.0, 30.0);
         let (tray, _) =
             ui.allocate_exact_size(Vec2::new(size.x * 2.0 + 8.0, 36.0), egui::Sense::hover());
-        ui.painter()
-            .rect(tray, 12.0, p.field, egui::Stroke::new(1.0_f32, p.stroke));
+        ui.painter().rect(
+            tray,
+            if p.classic { p.control_rounding } else { 12.0 },
+            p.field,
+            egui::Stroke::new(1.0_f32, p.stroke),
+        );
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(tray.shrink(3.0)), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.horizontal_centered(|ui| {
@@ -308,7 +326,11 @@ impl DdPdfApp {
         let width = title_size.x + 18.0 + 24.0;
         let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), egui::Sense::click());
         if response.hovered() || self.appearance_open {
-            ui.painter().rect_filled(rect, 16.0, p.hover);
+            ui.painter().rect_filled(
+                rect,
+                if p.classic { p.control_rounding } else { 16.0 },
+                p.hover,
+            );
         }
         let text_pos = egui::pos2(rect.left() + 12.0, rect.center().y - title_size.y / 2.0);
         ui.painter().galley(text_pos, title_galley, p.text);
@@ -420,7 +442,7 @@ fn chevron_button(ui: &mut egui::Ui, p: &Palette, label: &str) -> egui::Response
     let size = Vec2::new(galley.size().x + 34.0, 30.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     if response.hovered() {
-        ui.painter().rect_filled(rect, 8.0, p.raised);
+        ui.painter().rect_filled(rect, p.control_rounding, p.raised);
     }
     let text_width = galley.size().x;
     ui.painter().galley(
