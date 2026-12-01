@@ -399,7 +399,7 @@ impl DdPdfApp {
                         image_rect.center(),
                         egui::Align2::CENTER_CENTER,
                         "…",
-                        egui::FontId::proportional(18.0),
+                        text_font(&p, 18.0),
                         p.text_muted,
                     );
                 }
@@ -708,12 +708,13 @@ fn sidebar_menu_item(
         ),
         icon,
         p.text_muted,
+        p.classic,
     );
     ui.painter().text(
         egui::pos2(rect.left() + 34.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        egui::FontId::proportional(13.0),
+        text_font(p, 13.0),
         p.text,
     );
     if !count.is_empty() {

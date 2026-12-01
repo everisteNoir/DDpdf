@@ -28,9 +28,9 @@ pub(in crate::app) struct Palette {
     /// The page-number box: a visible surface for an editable control.
     pub page_field: Color32,
     pub danger: Color32,
-    /// Main surface corner radius. Classic mode uses nearly square corners.
+    /// Main surface corner radius. Classic mode uses exactly square corners.
     pub card_rounding: f32,
-    /// Small control corner radius used by custom-painted chrome.
+    /// Small control corner radius used by custom-painted chrome. Zero in Classic.
     pub control_rounding: f32,
     /// Enables the compact, flat Classic 2010 treatment.
     pub classic: bool,
@@ -100,22 +100,23 @@ pub(in crate::app) fn palette(style: UiStyle, theme: UiTheme) -> Palette {
             classic: true,
         },
         (UiStyle::Classic2010, UiTheme::Dark) => Palette {
-            // Neutral graphite with a muted blue steel cast. Avoids a navy-heavy
-            // look, keeps the reading canvas dark, and reserves blue for focus.
-            canvas: Color32::from_rgb(0x1B, 0x20, 0x26),
-            title_bar: Color32::from_rgb(0x24, 0x2B, 0x33),
-            card: Color32::from_rgb(0x25, 0x2D, 0x36),
-            raised: Color32::from_rgb(0x30, 0x39, 0x43),
-            hover: Color32::from_rgb(0x3A, 0x48, 0x56),
-            stroke: Color32::from_rgb(0x48, 0x56, 0x64),
-            stroke_strong: Color32::from_rgb(0x6B, 0x80, 0x93),
-            accent: Color32::from_rgb(0x76, 0xA8, 0xD0),
-            text: Color32::from_rgb(0xEC, 0xF1, 0xF5),
-            text_soft: Color32::from_rgb(0xD0, 0xD9, 0xE1),
-            text_muted: Color32::from_rgb(0xA9, 0xB6, 0xC2),
-            field: Color32::from_rgb(0x1A, 0x21, 0x28),
-            page_field: Color32::from_rgb(0x30, 0x3A, 0x44),
-            danger: Color32::from_rgb(0xE0, 0x88, 0x80),
+            // Near-black graphite with restrained steel-blue focus accents.
+            // Surfaces are deliberately close in luminance to avoid a layered,
+            // modern card look and keep the reading canvas visually quiet.
+            canvas: Color32::from_rgb(0x0D, 0x10, 0x13),
+            title_bar: Color32::from_rgb(0x09, 0x0C, 0x0F),
+            card: Color32::from_rgb(0x12, 0x16, 0x1B),
+            raised: Color32::from_rgb(0x19, 0x1F, 0x26),
+            hover: Color32::from_rgb(0x23, 0x2B, 0x34),
+            stroke: Color32::from_rgb(0x2D, 0x37, 0x41),
+            stroke_strong: Color32::from_rgb(0x45, 0x56, 0x66),
+            accent: Color32::from_rgb(0x6D, 0x9C, 0xC2),
+            text: Color32::from_rgb(0xE4, 0xE9, 0xEE),
+            text_soft: Color32::from_rgb(0xC2, 0xCC, 0xD5),
+            text_muted: Color32::from_rgb(0x8D, 0x9A, 0xA6),
+            field: Color32::from_rgb(0x0A, 0x0D, 0x11),
+            page_field: Color32::from_rgb(0x16, 0x1C, 0x23),
+            danger: Color32::from_rgb(0xD5, 0x75, 0x70),
             card_rounding: 0.0,
             control_rounding: 0.0,
             classic: true,
@@ -227,6 +228,26 @@ pub(in crate::app) fn apply_theme(ctx: &egui::Context, style: UiStyle, theme: Ui
 
     ctx.style_mut(|current_style| {
         current_style.visuals = visuals;
+        if p.classic {
+            let family = egui::FontFamily::Name("ddpdf_classic_ui".into());
+            current_style.text_styles.insert(
+                egui::TextStyle::Heading,
+                egui::FontId::new(17.0, family.clone()),
+            );
+            current_style.text_styles.insert(
+                egui::TextStyle::Body,
+                egui::FontId::new(12.5, family.clone()),
+            );
+            current_style.text_styles.insert(
+                egui::TextStyle::Button,
+                egui::FontId::new(12.5, family.clone()),
+            );
+            current_style
+                .text_styles
+                .insert(egui::TextStyle::Small, egui::FontId::new(10.5, family));
+        } else {
+            current_style.text_styles = egui::Style::default().text_styles;
+        }
         current_style.spacing.item_spacing = if p.classic {
             Vec2::new(6.0, 4.0)
         } else {
@@ -289,6 +310,17 @@ pub(in crate::app) fn divider(ui: &mut egui::Ui, p: &Palette, height: f32) {
         rect.y_range(),
         egui::Stroke::new(1.0_f32, p.stroke_strong),
     );
+}
+
+/// Font for labels painted manually by the Classic chrome. The named family is
+/// installed from a lightweight system font when available, with egui's built-in
+/// proportional font retained as a cross-platform fallback.
+pub(in crate::app) fn text_font(p: &Palette, size: f32) -> egui::FontId {
+    if p.classic {
+        egui::FontId::new(size, egui::FontFamily::Name("ddpdf_classic_ui".into()))
+    } else {
+        egui::FontId::proportional(size)
+    }
 }
 
 pub(in crate::app) fn mono(size: f32) -> egui::FontId {

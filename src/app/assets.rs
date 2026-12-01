@@ -9,7 +9,10 @@ impl DdPdfApp {
         size: f32,
     ) -> egui::RichText {
         let text = egui::RichText::new(text);
-        if self.settings.use_system_filename_font && self.system_filename_font_available {
+        let palette = self.palette();
+        if palette.classic {
+            text.font(super::ui::theme::text_font(&palette, size))
+        } else if self.settings.use_system_filename_font && self.system_filename_font_available {
             text.font(egui::FontId::new(
                 size,
                 egui::FontFamily::Name("ddpdf_system_filename".into()),
@@ -21,8 +24,9 @@ impl DdPdfApp {
 
     pub(in crate::app) fn paint_dragon_logo(&self, ui: &mut egui::Ui, size: f32) {
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+        let rounding = if self.palette().classic { 0.0 } else { 7.0 };
         ui.painter()
-            .rect_filled(rect, 7.0, Color32::from_rgb(239, 239, 234));
+            .rect_filled(rect, rounding, Color32::from_rgb(239, 239, 234));
         ui.painter().image(
             self.dragon_logo.id(),
             rect.shrink(2.0),
@@ -84,6 +88,73 @@ pub(in crate::app) fn load_embedded_icon(variant: AppIconVariant) -> Option<egui
 }
 
 pub(in crate::app) fn install_system_filename_font(ctx: &egui::Context) -> bool {
+    // Keep typography entirely system-provided: no extra font assets are bundled
+    // and no font decoding work is performed during normal UI frames.
+    let mut fonts = egui::FontDefinitions::default();
+
+    let system_font_name = "ddpdf_system_filename".to_owned();
+    let system_filename_available = first_readable_font(&system_filename_font_candidates())
+        .map(|bytes| {
+            fonts
+                .font_data
+                .insert(system_font_name.clone(), egui::FontData::from_owned(bytes));
+            let fallbacks = fonts
+                .families
+                .get(&egui::FontFamily::Proportional)
+                .cloned()
+                .unwrap_or_default();
+            let mut family = Vec::with_capacity(fallbacks.len() + 1);
+            family.push(system_font_name.clone());
+            family.extend(fallbacks);
+            fonts.families.insert(
+                egui::FontFamily::Name(system_font_name.clone().into()),
+                family,
+            );
+            if let Some(proportional) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+                proportional.insert(0, system_font_name.clone());
+            }
+            true
+        })
+        .unwrap_or(false);
+
+    // Tahoma is a good match for compact Windows-era desktop interfaces. On
+    // other systems prefer metrically compatible Arial/Liberation Sans faces.
+    // If unavailable, the family still exists and falls back to egui's built-in
+    // proportional font, so Classic works offline and on minimal installations.
+    let classic_font_name = "ddpdf_classic_ui_font".to_owned();
+    let classic_fallbacks = fonts
+        .families
+        .get(&egui::FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    let mut classic_family = Vec::with_capacity(classic_fallbacks.len() + 1);
+    if let Some(bytes) = first_readable_font(&classic_ui_font_candidates()) {
+        fonts
+            .font_data
+            .insert(classic_font_name.clone(), egui::FontData::from_owned(bytes));
+        classic_family.push(classic_font_name);
+    }
+    classic_family.extend(classic_fallbacks);
+    fonts.families.insert(
+        egui::FontFamily::Name("ddpdf_classic_ui".into()),
+        classic_family,
+    );
+
+    if let Some(bytes) = first_readable_font(&monospace_font_candidates()) {
+        let mono_name = "ddpdf_system_mono".to_owned();
+        fonts
+            .font_data
+            .insert(mono_name.clone(), egui::FontData::from_owned(bytes));
+        if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+            family.insert(0, mono_name);
+        }
+    }
+
+    ctx.set_fonts(fonts);
+    system_filename_available
+}
+
+fn system_filename_font_candidates() -> Vec<PathBuf> {
     let mut candidates = Vec::<PathBuf>::new();
     #[cfg(target_os = "windows")]
     {
@@ -114,47 +185,41 @@ pub(in crate::app) fn install_system_filename_font(ctx: &egui::Context) -> bool 
             "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
         ));
     }
+    candidates
+}
 
-    let Some(bytes) = candidates
-        .into_iter()
-        .find_map(|path| std::fs::read(path).ok())
-    else {
-        return false;
-    };
-
-    let mut fonts = egui::FontDefinitions::default();
-    let font_name = "ddpdf_system_filename".to_owned();
-    fonts
-        .font_data
-        .insert(font_name.clone(), egui::FontData::from_owned(bytes));
-    let fallback_fonts = fonts
-        .families
-        .get(&egui::FontFamily::Proportional)
-        .cloned()
-        .unwrap_or_default();
-    let mut filename_fonts = Vec::with_capacity(fallback_fonts.len() + 1);
-    filename_fonts.push(font_name.clone());
-    filename_fonts.extend(fallback_fonts);
-    fonts.families.insert(
-        egui::FontFamily::Name("ddpdf_system_filename".into()),
-        filename_fonts,
-    );
-    // The redesigned chrome uses the system UI font everywhere, with egui's
-    // bundled fonts kept as fallbacks for symbols and emoji.
-    if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
-        family.insert(0, font_name);
-    }
-    if let Some(bytes) = first_readable_font(&monospace_font_candidates()) {
-        let mono_name = "ddpdf_system_mono".to_owned();
-        fonts
-            .font_data
-            .insert(mono_name.clone(), egui::FontData::from_owned(bytes));
-        if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
-            family.insert(0, mono_name);
+fn classic_ui_font_candidates() -> Vec<PathBuf> {
+    let mut candidates = Vec::<PathBuf>::new();
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(windir) = std::env::var_os("WINDIR") {
+            let fonts = PathBuf::from(windir).join("Fonts");
+            candidates.push(fonts.join("tahoma.ttf"));
+            candidates.push(fonts.join("arial.ttf"));
         }
+        candidates.push(PathBuf::from(r"C:\Windows\Fonts\tahoma.ttf"));
+        candidates.push(PathBuf::from(r"C:\Windows\Fonts\arial.ttf"));
     }
-    ctx.set_fonts(fonts);
-    true
+    #[cfg(target_os = "macos")]
+    {
+        candidates.push(PathBuf::from(
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+        ));
+        candidates.push(PathBuf::from("/Library/Fonts/Arial.ttf"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        candidates.push(PathBuf::from(
+            "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+        ));
+        candidates.push(PathBuf::from(
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        ));
+        candidates.push(PathBuf::from(
+            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        ));
+    }
+    candidates
 }
 
 fn first_readable_font(candidates: &[PathBuf]) -> Option<Vec<u8>> {

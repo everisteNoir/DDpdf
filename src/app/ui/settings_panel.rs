@@ -151,7 +151,7 @@ impl DdPdfApp {
                         });
                         if self.settings.interface_style == UiStyle::Classic2010 {
                             ui.label(
-                                "Classic 2010 keeps the selected Dark / Light mode while using compact controls, square corners and flat colours. It skips blur, shadows and decorative effects.",
+                                "Classic 2010 uses square-edged desktop controls, a darker graphite palette, compact Tahoma / Arial-style typography and simple legacy icons. Layout and PDF rendering stay unchanged.",
                             );
                         }
                         ui.separator();
@@ -385,7 +385,7 @@ fn settings_nav_item(
         egui::pos2(rect.left() + 12.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        egui::FontId::proportional(13.0),
+        text_font(p, 13.0),
         if selected { p.text } else { p.text_soft },
     );
     response

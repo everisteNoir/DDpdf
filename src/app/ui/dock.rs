@@ -319,9 +319,9 @@ impl DdPdfApp {
     fn dock_appearance_button(&mut self, ui: &mut egui::Ui, p: &Palette) -> egui::Response {
         // One line: the saturated-colours switch lives in the panel it opens.
         let title = format!("Appearance: {}", self.settings.color_mode.label());
-        let title_galley =
-            ui.painter()
-                .layout_no_wrap(title, egui::FontId::proportional(13.0), p.text);
+        let title_galley = ui
+            .painter()
+            .layout_no_wrap(title, text_font(p, 13.0), p.text);
         let title_size = title_galley.size();
         let width = title_size.x + 18.0 + 24.0;
         let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), egui::Sense::click());
@@ -335,7 +335,7 @@ impl DdPdfApp {
                 self.appearance_open,
             );
         } else if response.hovered() || self.appearance_open {
-            ui.painter().rect_filled(rect, 16.0, p.hover);
+            ui.painter().rect_filled(rect, 0.0, p.hover);
         }
         let text_pos = egui::pos2(rect.left() + 12.0, rect.center().y - title_size.y / 2.0);
         ui.painter().galley(text_pos, title_galley, p.text);
@@ -347,6 +347,7 @@ impl DdPdfApp {
             ),
             Icon::ChevronDown,
             p.text_muted,
+            p.classic,
         );
         if response.clicked() {
             self.appearance_open = !self.appearance_open;
@@ -441,9 +442,9 @@ impl DdPdfApp {
 
 /// A text button with a painted chevron, for menus opened from the dock.
 fn chevron_button(ui: &mut egui::Ui, p: &Palette, label: &str) -> egui::Response {
-    let galley =
-        ui.painter()
-            .layout_no_wrap(label.to_owned(), egui::FontId::proportional(13.0), p.text);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), text_font(p, 13.0), p.text);
     let size = Vec2::new(galley.size().x + 34.0, 30.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     if p.classic {
@@ -472,6 +473,7 @@ fn chevron_button(ui: &mut egui::Ui, p: &Palette, label: &str) -> egui::Response
         ),
         Icon::ChevronDown,
         p.text_muted,
+        p.classic,
     );
     response
 }

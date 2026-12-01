@@ -404,7 +404,7 @@ impl DdPdfApp {
                     image_rect.center(),
                     egui::Align2::CENTER_CENTER,
                     format!("Rendering page {}…", page_index + 1),
-                    egui::FontId::proportional(14.0),
+                    text_font(&palette, 14.0),
                     Color32::LIGHT_GRAY,
                 );
             }
@@ -439,13 +439,13 @@ impl DdPdfApp {
                     let stroke = if active { 220 } else { 110 };
                     ui.painter().rect_filled(
                         highlight,
-                        1.0,
+                        if palette.classic { 0.0 } else { 1.0 },
                         Color32::from_rgba_unmultiplied(255, 210, 55, fill),
                     );
                     if active {
                         ui.painter().rect_stroke(
                             highlight,
-                            1.0,
+                            if palette.classic { 0.0 } else { 1.0 },
                             egui::Stroke::new(
                                 1.0_f32,
                                 Color32::from_rgba_unmultiplied(235, 145, 20, stroke),
@@ -610,12 +610,12 @@ impl DdPdfApp {
                 );
                 ui.painter().rect_filled(
                     rect,
-                    1.0,
+                    if palette.classic { 0.0 } else { 1.0 },
                     Color32::from_rgba_unmultiplied(70, 135, 245, 72),
                 );
                 ui.painter().rect_stroke(
                     rect,
-                    1.0,
+                    if palette.classic { 0.0 } else { 1.0 },
                     egui::Stroke::new(1.0_f32, Color32::from_rgb(90, 155, 255)),
                 );
 
@@ -642,13 +642,13 @@ impl DdPdfApp {
                         );
                     } else {
                         ui.painter()
-                            .rect_filled(close_rect, 5.0, Color32::from_rgb(35, 82, 145));
+                            .rect_filled(close_rect, 0.0, Color32::from_rgb(35, 82, 145));
                     }
                     ui.painter().text(
                         close_rect.center(),
                         egui::Align2::CENTER_CENTER,
                         "×",
-                        egui::FontId::proportional(15.0),
+                        text_font(&palette, 15.0),
                         Color32::WHITE,
                     );
                     if close_response.hovered() {

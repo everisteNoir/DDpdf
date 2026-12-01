@@ -75,7 +75,10 @@ fn elided_galley(
 
 impl DdPdfApp {
     fn tab_font(&self) -> egui::FontId {
-        if self.settings.use_system_filename_font && self.system_filename_font_available {
+        let p = self.palette();
+        if p.classic {
+            text_font(&p, 13.0)
+        } else if self.settings.use_system_filename_font && self.system_filename_font_available {
             egui::FontId::new(13.0, egui::FontFamily::Name("ddpdf_system_filename".into()))
         } else {
             egui::FontId::proportional(13.0)
@@ -110,11 +113,9 @@ impl DdPdfApp {
                     Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                     Color32::WHITE,
                 );
-                let name = ui.painter().layout_no_wrap(
-                    "DDpdf".to_owned(),
-                    egui::FontId::proportional(13.5),
-                    p.text,
-                );
+                let name =
+                    ui.painter()
+                        .layout_no_wrap("DDpdf".to_owned(), text_font(&p, 13.0), p.text);
                 let name_pos = egui::pos2(logo.right() + 8.0, bar.center().y - name.size().y / 2.0);
                 let brand_right = name_pos.x + name.size().x + 16.0;
                 ui.painter().galley(name_pos, name, p.text);
@@ -253,7 +254,7 @@ impl DdPdfApp {
                             close.hovered(),
                         );
                     } else if close.hovered() {
-                        painter.rect_filled(close_rect, 6.0, p.hover);
+                        painter.rect_filled(close_rect, 0.0, p.hover);
                     }
                     if active || response.hovered() || close.hovered() {
                         paint_icon(
@@ -265,6 +266,7 @@ impl DdPdfApp {
                             } else {
                                 p.text_muted
                             },
+                            p.classic,
                         );
                     }
 
@@ -352,9 +354,15 @@ impl DdPdfApp {
                         false,
                     );
                 } else if plus_response.hovered() {
-                    ui.painter().rect_filled(plus, 7.0, p.raised);
+                    ui.painter().rect_filled(plus, 0.0, p.raised);
                 }
-                paint_icon(ui.painter(), plus.shrink(5.0), Icon::Plus, p.text_muted);
+                paint_icon(
+                    ui.painter(),
+                    plus.shrink(5.0),
+                    Icon::Plus,
+                    p.text_muted,
+                    p.classic,
+                );
                 if plus_response.clicked() {
                     open_dialog = true;
                 }
@@ -454,6 +462,7 @@ impl DdPdfApp {
                 Rect::from_center_size(button.center(), Vec2::splat(13.0)),
                 *icon,
                 color,
+                p.classic,
             );
             if response.clicked() {
                 let command = match icon {

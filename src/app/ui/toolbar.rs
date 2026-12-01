@@ -401,9 +401,9 @@ impl DdPdfApp {
             egui::pos2(rect.left() + 20.0, rect.center().y),
             Vec2::splat(15.0),
         );
-        paint_icon(painter, icon_rect, Icon::Search, p.text_muted);
+        paint_icon(painter, icon_rect, Icon::Search, p.text_muted, p.classic);
 
-        let text_font = egui::FontId::proportional(13.0);
+        let text_font = text_font(p, 13.0);
         let mut job = egui::text::LayoutJob::default();
         let push =
             |job: &mut egui::text::LayoutJob, text: &str, font: egui::FontId, color: Color32| {
@@ -464,6 +464,7 @@ impl DdPdfApp {
             ),
             Icon::Search,
             p.text_muted,
+            p.classic,
         );
         let inner = Rect::from_min_max(
             egui::pos2(rect.left() + 32.0, rect.top()),
