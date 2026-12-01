@@ -54,6 +54,27 @@ impl UiTheme {
     }
 }
 
+/// Visual layout style, independent from the Dark / Light colour mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiStyle {
+    #[default]
+    Modern,
+    #[serde(rename = "classic_respect", alias = "classic_2010")]
+    ClassicRespect,
+}
+
+impl UiStyle {
+    pub const ALL: [Self; 2] = [Self::Modern, Self::ClassicRespect];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Modern => "Modern",
+            Self::ClassicRespect => "Classic Respect",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AppIconVariant {

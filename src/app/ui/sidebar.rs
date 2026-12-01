@@ -66,8 +66,12 @@ impl DdPdfApp {
                     ui.max_rect().min,
                     Vec2::new(content_width + 2.0, ui.max_rect().height()),
                 );
-                ui.painter()
-                    .rect(card, 16.0, p.card, egui::Stroke::new(1.0_f32, p.stroke));
+                ui.painter().rect(
+                    card,
+                    p.card_rounding,
+                    p.card,
+                    egui::Stroke::new(1.0_f32, p.stroke),
+                );
                 let area = card.shrink(1.0);
                 let rail = Rect::from_min_size(area.min, Vec2::new(RAIL_WIDTH, area.height()));
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rail), |ui| {
@@ -140,7 +144,7 @@ impl DdPdfApp {
                 };
                 ui.painter().rect(
                     rect,
-                    10.0,
+                    p.control_rounding,
                     fill,
                     egui::Stroke::new(1.0_f32, p.stroke_strong),
                 );
@@ -148,14 +152,14 @@ impl DdPdfApp {
                     egui::pos2(rect.center().x, rect.top() + 15.0),
                     egui::Align2::CENTER_CENTER,
                     format!("{}", self.page_index + 1),
-                    mono(13.0),
+                    compact_font(p, 13.0),
                     p.text,
                 );
                 ui.painter().text(
                     egui::pos2(rect.center().x, rect.bottom() - 12.0),
                     egui::Align2::CENTER_CENTER,
                     format!("/{}", self.page_count),
-                    mono(10.0),
+                    compact_font(p, 10.0),
                     p.text_muted,
                 );
                 if response
@@ -355,34 +359,47 @@ impl DdPdfApp {
                     egui::Sense::click(),
                 );
                 if selected {
-                    ui.painter().rect_stroke(
-                        image_rect.expand(6.0),
-                        10.0,
-                        egui::Stroke::new(5.0_f32, p.accent.gamma_multiply(0.18)),
-                    );
-                    ui.painter().rect_stroke(
-                        image_rect.expand(3.75),
-                        9.0,
-                        egui::Stroke::new(1.5_f32, p.accent),
-                    );
+                    if p.classic {
+                        // Flat one-pixel focus frame; no glow or rounded halo.
+                        ui.painter().rect_stroke(
+                            image_rect.expand(3.0),
+                            0.0,
+                            egui::Stroke::new(1.5_f32, p.accent),
+                        );
+                    } else {
+                        ui.painter().rect_stroke(
+                            image_rect.expand(6.0),
+                            10.0,
+                            egui::Stroke::new(5.0_f32, p.accent.gamma_multiply(0.18)),
+                        );
+                        ui.painter().rect_stroke(
+                            image_rect.expand(3.75),
+                            9.0,
+                            egui::Stroke::new(1.5_f32, p.accent),
+                        );
+                    }
                 } else if response.hovered() {
                     ui.painter().rect_stroke(
-                        image_rect.expand(3.75),
-                        9.0,
+                        image_rect.expand(3.0),
+                        if p.classic { 0.0 } else { 9.0 },
                         egui::Stroke::new(1.0_f32, p.stroke_strong),
                     );
                 }
                 if let Some(texture) = texture {
                     egui::Image::new((texture.id(), image_size))
-                        .rounding(6.0)
+                        .rounding(if p.classic { p.control_rounding } else { 6.0 })
                         .paint_at(ui, image_rect);
                 } else {
-                    ui.painter().rect_filled(image_rect, 6.0, p.raised);
+                    ui.painter().rect_filled(
+                        image_rect,
+                        if p.classic { p.control_rounding } else { 6.0 },
+                        p.raised,
+                    );
                     ui.painter().text(
                         image_rect.center(),
                         egui::Align2::CENTER_CENTER,
                         "…",
-                        egui::FontId::proportional(18.0),
+                        text_font(&p, 18.0),
                         p.text_muted,
                     );
                 }
@@ -401,7 +418,7 @@ impl DdPdfApp {
                     ),
                     egui::Align2::CENTER_CENTER,
                     format!("{}", page_index + 1),
-                    mono(11.0),
+                    compact_font(&p, 11.0),
                     if selected { p.accent } else { p.text_muted },
                 );
             }
@@ -664,7 +681,25 @@ fn sidebar_menu_item(
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect_filled(rect, 8.0, fill);
+    if p.classic {
+        paint_classic_control(
+            ui.painter(),
+            p,
+            rect,
+            response.hovered(),
+            response.is_pointer_button_down_on(),
+            selected,
+        );
+        if selected {
+            ui.painter().vline(
+                rect.left() + 1.0,
+                rect.y_range().shrink(1.0),
+                egui::Stroke::new(2.0_f32, p.accent),
+            );
+        }
+    } else {
+        ui.painter().rect_filled(rect, p.control_rounding, fill);
+    }
     paint_icon(
         ui.painter(),
         Rect::from_center_size(
@@ -673,12 +708,13 @@ fn sidebar_menu_item(
         ),
         icon,
         p.text_muted,
+        p.classic,
     );
     ui.painter().text(
         egui::pos2(rect.left() + 34.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        egui::FontId::proportional(13.0),
+        text_font(p, 13.0),
         p.text,
     );
     if !count.is_empty() {
@@ -686,7 +722,7 @@ fn sidebar_menu_item(
             egui::pos2(rect.right() - 10.0, rect.center().y),
             egui::Align2::RIGHT_CENTER,
             count,
-            mono(11.0),
+            compact_font(p, 11.0),
             p.text_muted,
         );
     }

@@ -32,7 +32,17 @@ pub(in crate::app) enum Icon {
 }
 
 /// Paints `icon` centred in `rect` with a stroke of `color`.
-pub(in crate::app) fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
+pub(in crate::app) fn paint_icon(
+    painter: &egui::Painter,
+    rect: Rect,
+    icon: Icon,
+    color: Color32,
+    classic: bool,
+) {
+    if classic {
+        paint_classic_icon(painter, rect, icon, color);
+        return;
+    }
     let c = rect.center();
     let s = rect.width().min(rect.height()) / 24.0;
     let p = |x: f32, y: f32| egui::pos2(c.x + (x - 12.0) * s, c.y + (y - 12.0) * s);
@@ -210,6 +220,200 @@ pub(in crate::app) fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon
     }
 }
 
+/// Geometric, square-ended glyphs for Classic Respect. These deliberately avoid
+/// rounded caps, rounded boxes and contemporary outline-icon details.
+fn paint_classic_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
+    let center = rect.center();
+    let scale = rect.width().min(rect.height()) / 24.0;
+    let point =
+        |x: f32, y: f32| egui::pos2(center.x + (x - 12.0) * scale, center.y + (y - 12.0) * scale);
+    let stroke = egui::Stroke::new(1.55_f32.max(1.45 * scale), color);
+    let line = |a: (f32, f32), b: (f32, f32)| {
+        painter.line_segment([point(a.0, a.1), point(b.0, b.1)], stroke);
+    };
+    let poly = |coords: &[(f32, f32)]| {
+        painter.add(egui::Shape::line(
+            coords.iter().map(|(x, y)| point(*x, *y)).collect(),
+            stroke,
+        ));
+    };
+    let outline = |min: (f32, f32), max: (f32, f32)| {
+        painter.rect_stroke(
+            Rect::from_min_max(point(min.0, min.1), point(max.0, max.1)),
+            0.0,
+            stroke,
+        );
+    };
+
+    match icon {
+        Icon::Pointer => {
+            poly(&[
+                (5.0, 3.5),
+                (19.0, 13.0),
+                (12.8, 14.0),
+                (10.0, 20.5),
+                (5.0, 3.5),
+            ]);
+            line((12.8, 14.0), (17.0, 19.0));
+        }
+        Icon::Shrink => {
+            poly(&[(4.0, 13.0), (10.0, 13.0), (10.0, 19.0)]);
+            poly(&[(20.0, 11.0), (14.0, 11.0), (14.0, 5.0)]);
+            line((14.0, 11.0), (20.0, 5.0));
+            line((4.0, 19.0), (10.0, 13.0));
+        }
+        Icon::PanelOpen | Icon::PanelClose => {
+            outline((3.0, 4.0), (21.0, 20.0));
+            line((9.0, 4.0), (9.0, 20.0));
+            if icon == Icon::PanelOpen {
+                poly(&[(13.0, 9.0), (16.0, 12.0), (13.0, 15.0)]);
+            } else {
+                poly(&[(16.0, 9.0), (13.0, 12.0), (16.0, 15.0)]);
+            }
+        }
+        Icon::Pages => {
+            outline((5.0, 3.0), (19.0, 21.0));
+            line((8.0, 9.0), (16.0, 9.0));
+            line((8.0, 13.0), (16.0, 13.0));
+            line((8.0, 17.0), (14.0, 17.0));
+        }
+        Icon::Outline => {
+            line((4.0, 6.0), (20.0, 6.0));
+            line((8.0, 12.0), (20.0, 12.0));
+            line((8.0, 18.0), (20.0, 18.0));
+            for y in [5.0, 11.0, 17.0] {
+                painter.rect_filled(
+                    Rect::from_center_size(point(5.0, y), Vec2::splat(1.5 * scale)),
+                    0.0,
+                    color,
+                );
+            }
+        }
+        Icon::Grow => {
+            poly(&[(15.0, 3.0), (21.0, 3.0), (21.0, 9.0)]);
+            poly(&[(9.0, 21.0), (3.0, 21.0), (3.0, 15.0)]);
+            line((21.0, 3.0), (14.0, 10.0));
+            line((3.0, 21.0), (10.0, 14.0));
+        }
+        Icon::Hand => {
+            // Blocky, simplified hand: four straight fingers and an angular palm.
+            line((7.0, 12.0), (7.0, 6.0));
+            line((10.0, 12.0), (10.0, 4.5));
+            line((13.0, 12.0), (13.0, 5.0));
+            line((16.0, 12.0), (16.0, 7.0));
+            poly(&[
+                (7.0, 12.0),
+                (4.5, 10.0),
+                (3.5, 12.0),
+                (7.0, 17.0),
+                (9.0, 20.0),
+                (15.0, 20.0),
+                (18.0, 17.0),
+                (18.0, 12.0),
+            ]);
+        }
+        Icon::Search => {
+            outline((5.0, 5.0), (15.0, 15.0));
+            line((14.0, 14.0), (20.0, 20.0));
+        }
+        Icon::Settings => {
+            // Eight-tooth mechanical gear drawn as a polygon, not a rounded hexagon.
+            let radii = [7.0_f32, 7.0, 9.5, 9.5];
+            let points: Vec<egui::Pos2> = (0..32)
+                .map(|index| {
+                    let angle =
+                        -std::f32::consts::FRAC_PI_2 + index as f32 * std::f32::consts::TAU / 32.0;
+                    let radius = radii[index % radii.len()] * scale;
+                    center + Vec2::new(angle.cos(), angle.sin()) * radius
+                })
+                .collect();
+            painter.add(egui::Shape::closed_line(points, stroke));
+            painter.circle_stroke(center, 2.7 * scale, stroke);
+        }
+        Icon::Plus => {
+            line((12.0, 5.0), (12.0, 19.0));
+            line((5.0, 12.0), (19.0, 12.0));
+        }
+        Icon::Minus => line((5.0, 12.0), (19.0, 12.0)),
+        Icon::Close => {
+            line((6.0, 6.0), (18.0, 18.0));
+            line((18.0, 6.0), (6.0, 18.0));
+        }
+        Icon::Minimize => line((5.0, 17.0), (19.0, 17.0)),
+        Icon::Maximize => outline((6.0, 6.0), (18.0, 18.0)),
+        Icon::Restore => {
+            outline((5.0, 9.0), (15.0, 19.0));
+            line((9.0, 9.0), (9.0, 5.0));
+            line((9.0, 5.0), (19.0, 5.0));
+            line((19.0, 5.0), (19.0, 15.0));
+            line((19.0, 15.0), (15.0, 15.0));
+        }
+        Icon::ChevronLeft => poly(&[(14.0, 6.0), (8.0, 12.0), (14.0, 18.0)]),
+        Icon::ChevronRight => poly(&[(10.0, 6.0), (16.0, 12.0), (10.0, 18.0)]),
+        Icon::ChevronDown => poly(&[(6.0, 10.0), (12.0, 16.0), (18.0, 10.0)]),
+        Icon::ChevronUp => poly(&[(6.0, 14.0), (12.0, 8.0), (18.0, 14.0)]),
+        Icon::More => {
+            for x in [6.0, 12.0, 18.0] {
+                painter.rect_filled(
+                    Rect::from_center_size(point(x, 12.0), Vec2::splat(2.0 * scale)),
+                    0.0,
+                    color,
+                );
+            }
+        }
+        Icon::Star => {
+            let points: Vec<egui::Pos2> = (0..10)
+                .map(|index| {
+                    let radius = (if index % 2 == 0 { 9.0 } else { 4.0 }) * scale;
+                    let angle =
+                        -std::f32::consts::FRAC_PI_2 + index as f32 * std::f32::consts::PI / 5.0;
+                    center + Vec2::new(angle.cos(), angle.sin()) * radius
+                })
+                .collect();
+            painter.add(egui::Shape::closed_line(points, stroke));
+        }
+        Icon::Paperclip => {
+            poly(&[
+                (15.0, 6.0),
+                (18.0, 6.0),
+                (18.0, 16.0),
+                (16.0, 20.0),
+                (11.0, 20.0),
+                (8.0, 17.0),
+                (8.0, 6.0),
+                (10.0, 4.0),
+                (13.0, 4.0),
+                (15.0, 6.0),
+                (15.0, 15.0),
+                (13.0, 17.0),
+                (11.0, 15.0),
+                (11.0, 8.0),
+            ]);
+        }
+        Icon::Signature => {
+            poly(&[
+                (3.0, 16.0),
+                (6.0, 10.0),
+                (8.0, 16.0),
+                (10.0, 11.0),
+                (12.0, 15.0),
+                (15.0, 13.0),
+                (21.0, 13.0),
+            ]);
+            line((3.0, 20.0), (21.0, 20.0));
+        }
+        Icon::Info => {
+            outline((4.0, 4.0), (20.0, 20.0));
+            line((12.0, 10.0), (12.0, 16.0));
+            painter.rect_filled(
+                Rect::from_center_size(point(12.0, 7.0), Vec2::splat(1.8 * scale)),
+                0.0,
+                color,
+            );
+        }
+    }
+}
+
 /// Outline of a pointy-top hexagon around `center` with rounded corners.
 fn rounded_hexagon(center: egui::Pos2, radius: f32, corner: f32) -> Vec<egui::Pos2> {
     let vertices: Vec<egui::Pos2> = (0..6)
@@ -246,14 +450,27 @@ pub(in crate::app) fn icon_button(
     tooltip: &str,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let fill = if selected || response.is_pointer_button_down_on() {
+    let pressed = response.is_pointer_button_down_on();
+    let fill = if selected || pressed {
         palette.hover
     } else if response.hovered() {
         palette.raised
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect_filled(rect, 8.0, fill);
+    if palette.classic {
+        paint_classic_control(
+            ui.painter(),
+            palette,
+            rect,
+            response.hovered(),
+            pressed,
+            selected,
+        );
+    } else {
+        ui.painter()
+            .rect_filled(rect, palette.control_rounding, fill);
+    }
     let color = if selected || response.hovered() {
         palette.text
     } else {
@@ -265,6 +482,7 @@ pub(in crate::app) fn icon_button(
         Rect::from_center_size(rect.center(), Vec2::splat(icon_size)),
         icon,
         color,
+        palette.classic,
     );
     response.on_hover_text(tooltip)
 }

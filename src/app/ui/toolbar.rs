@@ -41,6 +41,13 @@ impl DdPdfApp {
                     });
                 });
                 self.search_pill(ui, pill, &p, compact);
+                if p.classic {
+                    ui.painter().hline(
+                        bar.x_range(),
+                        bar.bottom() - 0.5,
+                        egui::Stroke::new(1.0_f32, p.stroke),
+                    );
+                }
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(right), |ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
@@ -369,8 +376,18 @@ impl DdPdfApp {
         let painter = ui.painter();
         painter.rect(
             rect,
-            10.0,
-            if response.hovered() { p.raised } else { p.card },
+            if p.classic { 0.0 } else { 10.0 },
+            if p.classic {
+                if response.hovered() {
+                    p.hover
+                } else {
+                    p.raised
+                }
+            } else if response.hovered() {
+                p.raised
+            } else {
+                p.card
+            },
             egui::Stroke::new(
                 1.0_f32,
                 if response.hovered() {
@@ -384,9 +401,9 @@ impl DdPdfApp {
             egui::pos2(rect.left() + 20.0, rect.center().y),
             Vec2::splat(15.0),
         );
-        paint_icon(painter, icon_rect, Icon::Search, p.text_muted);
+        paint_icon(painter, icon_rect, Icon::Search, p.text_muted, p.classic);
 
-        let text_font = egui::FontId::proportional(13.0);
+        let text_font = text_font(p, 13.0);
         let mut job = egui::text::LayoutJob::default();
         let push =
             |job: &mut egui::text::LayoutJob, text: &str, font: egui::FontId, color: Color32| {
@@ -403,16 +420,16 @@ impl DdPdfApp {
         let commands_start;
         if compact || rect.width() < 330.0 {
             push(&mut job, "Find  ", text_font.clone(), p.text_muted);
-            push(&mut job, &find_hint, mono(11.5), p.text_muted);
+            push(&mut job, &find_hint, compact_font(p, 11.5), p.text_muted);
             commands_start = None;
         } else {
             push(&mut job, "Find  ", text_font.clone(), p.text_muted);
-            push(&mut job, &find_hint, mono(11.5), p.text_muted);
+            push(&mut job, &find_hint, compact_font(p, 11.5), p.text_muted);
             push(&mut job, "   ·   ", text_font.clone(), p.text_muted);
             let before = ui.fonts(|fonts| fonts.layout_job(job.clone())).size().x;
             commands_start = Some(before);
             push(&mut job, "Commands  ", text_font, p.text_muted);
-            push(&mut job, &palette_hint, mono(11.5), p.text_muted);
+            push(&mut job, &palette_hint, compact_font(p, 11.5), p.text_muted);
         }
         let galley = ui.fonts(|fonts| fonts.layout_job(job));
         let text_pos = egui::pos2(
@@ -433,8 +450,12 @@ impl DdPdfApp {
     }
 
     fn search_field(&mut self, ui: &mut egui::Ui, rect: Rect, p: &Palette, focus: bool) {
-        ui.painter()
-            .rect(rect, 10.0, p.field, egui::Stroke::new(1.0_f32, p.accent));
+        ui.painter().rect(
+            rect,
+            if p.classic { 0.0 } else { 10.0 },
+            p.field,
+            egui::Stroke::new(1.0_f32, if p.classic { p.stroke_strong } else { p.accent }),
+        );
         paint_icon(
             ui.painter(),
             Rect::from_center_size(
@@ -443,6 +464,7 @@ impl DdPdfApp {
             ),
             Icon::Search,
             p.text_muted,
+            p.classic,
         );
         let inner = Rect::from_min_max(
             egui::pos2(rect.left() + 32.0, rect.top()),
@@ -483,7 +505,7 @@ impl DdPdfApp {
                 let word = ui
                     .add(egui::SelectableLabel::new(
                         self.search_whole_word,
-                        egui::RichText::new("ab").font(mono(12.0)),
+                        egui::RichText::new("ab").font(compact_font(p, 12.0)),
                     ))
                     .on_hover_text("Whole word");
                 if word.clicked() {
@@ -492,7 +514,7 @@ impl DdPdfApp {
                 let case = ui
                     .add(egui::SelectableLabel::new(
                         self.search_match_case,
-                        egui::RichText::new("Aa").font(mono(12.0)),
+                        egui::RichText::new("Aa").font(compact_font(p, 12.0)),
                     ))
                     .on_hover_text("Match case");
                 if case.clicked() {
@@ -504,7 +526,7 @@ impl DdPdfApp {
                     let current = self.active_search_hit.map(|index| index + 1).unwrap_or(0);
                     ui.label(
                         egui::RichText::new(format!("{current} / {}", self.search_hits.len()))
-                            .font(mono(11.5))
+                            .font(compact_font(p, 11.5))
                             .color(p.text_muted),
                     );
                 }

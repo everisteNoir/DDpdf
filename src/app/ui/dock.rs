@@ -52,20 +52,34 @@ impl DdPdfApp {
         let compact = self.presentation_mode || collapsed;
 
         let anchor = egui::pos2(viewport.center().x, viewport.bottom() - DOCK_BOTTOM_GAP);
+        let dock_alpha = if p.classic { 255 } else { 236 };
         let frame = egui::Frame::none()
             .fill(Color32::from_rgba_unmultiplied(
                 p.card.r(),
                 p.card.g(),
                 p.card.b(),
-                236,
+                dock_alpha,
             ))
             .stroke(egui::Stroke::new(1.0_f32, p.stroke))
-            .rounding(egui::Rounding::same(DOCK_HEIGHT / 2.0))
-            .shadow(egui::epaint::Shadow {
-                offset: Vec2::new(0.0, 12.0),
-                blur: 32.0,
-                spread: 0.0,
-                color: Color32::from_black_alpha(140),
+            .rounding(egui::Rounding::same(if p.classic {
+                0.0
+            } else {
+                DOCK_HEIGHT / 2.0
+            }))
+            .shadow(if p.classic {
+                egui::epaint::Shadow {
+                    offset: Vec2::new(0.0, 0.0),
+                    blur: 0.0,
+                    spread: 0.0,
+                    color: Color32::TRANSPARENT,
+                }
+            } else {
+                egui::epaint::Shadow {
+                    offset: Vec2::new(0.0, 12.0),
+                    blur: 32.0,
+                    spread: 0.0,
+                    color: Color32::from_black_alpha(140),
+                }
             })
             .inner_margin(egui::Margin::symmetric(10.0, 6.0));
 
@@ -135,8 +149,12 @@ impl DdPdfApp {
         let size = Vec2::new(32.0, 30.0);
         let (tray, _) =
             ui.allocate_exact_size(Vec2::new(size.x * 2.0 + 8.0, 36.0), egui::Sense::hover());
-        ui.painter()
-            .rect(tray, 12.0, p.field, egui::Stroke::new(1.0_f32, p.stroke));
+        ui.painter().rect(
+            tray,
+            if p.classic { p.control_rounding } else { 12.0 },
+            p.field,
+            egui::Stroke::new(1.0_f32, p.stroke),
+        );
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(tray.shrink(3.0)), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.horizontal_centered(|ui| {
@@ -167,7 +185,7 @@ impl DdPdfApp {
         let mut page_number = self.page_index + 1;
         let changed = ui
             .scope(|ui| {
-                ui.style_mut().override_font_id = Some(mono(13.0));
+                ui.style_mut().override_font_id = Some(compact_font(p, 13.0));
                 ui.visuals_mut().override_text_color = Some(p.text);
                 let widgets = &mut ui.visuals_mut().widgets;
                 widgets.inactive.weak_bg_fill = p.page_field;
@@ -190,7 +208,7 @@ impl DdPdfApp {
         }
         ui.label(
             egui::RichText::new(format!("/ {}", self.page_count))
-                .font(mono(13.0))
+                .font(compact_font(p, 13.0))
                 .color(p.text_muted),
         );
         let forward = ui
@@ -212,7 +230,7 @@ impl DdPdfApp {
         if !fitting {
             ui.label(
                 egui::RichText::new(format!("{:.0}%", self.settings.zoom * 100.0))
-                    .font(mono(13.0))
+                    .font(compact_font(p, 13.0))
                     .color(p.text),
             );
         }
@@ -288,7 +306,10 @@ impl DdPdfApp {
                         || self.settings.fit_height)
                         && (self.settings.zoom - zoom).abs() < 0.001;
                     if ui
-                        .selectable_label(selected, egui::RichText::new(label).font(mono(13.0)))
+                        .selectable_label(
+                            selected,
+                            egui::RichText::new(label).font(compact_font(p, 13.0)),
+                        )
                         .clicked()
                     {
                         self.set_manual_zoom(zoom);
@@ -301,14 +322,23 @@ impl DdPdfApp {
     fn dock_appearance_button(&mut self, ui: &mut egui::Ui, p: &Palette) -> egui::Response {
         // One line: the saturated-colours switch lives in the panel it opens.
         let title = format!("Appearance: {}", self.settings.color_mode.label());
-        let title_galley =
-            ui.painter()
-                .layout_no_wrap(title, egui::FontId::proportional(13.0), p.text);
+        let title_galley = ui
+            .painter()
+            .layout_no_wrap(title, text_font(p, 13.0), p.text);
         let title_size = title_galley.size();
         let width = title_size.x + 18.0 + 24.0;
         let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), egui::Sense::click());
-        if response.hovered() || self.appearance_open {
-            ui.painter().rect_filled(rect, 16.0, p.hover);
+        if p.classic {
+            paint_classic_control(
+                ui.painter(),
+                p,
+                rect,
+                response.hovered(),
+                response.is_pointer_button_down_on(),
+                self.appearance_open,
+            );
+        } else if response.hovered() || self.appearance_open {
+            ui.painter().rect_filled(rect, 0.0, p.hover);
         }
         let text_pos = egui::pos2(rect.left() + 12.0, rect.center().y - title_size.y / 2.0);
         ui.painter().galley(text_pos, title_galley, p.text);
@@ -320,6 +350,7 @@ impl DdPdfApp {
             ),
             Icon::ChevronDown,
             p.text_muted,
+            p.classic,
         );
         if response.clicked() {
             self.appearance_open = !self.appearance_open;
@@ -414,13 +445,22 @@ impl DdPdfApp {
 
 /// A text button with a painted chevron, for menus opened from the dock.
 fn chevron_button(ui: &mut egui::Ui, p: &Palette, label: &str) -> egui::Response {
-    let galley =
-        ui.painter()
-            .layout_no_wrap(label.to_owned(), egui::FontId::proportional(13.0), p.text);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), text_font(p, 13.0), p.text);
     let size = Vec2::new(galley.size().x + 34.0, 30.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    if response.hovered() {
-        ui.painter().rect_filled(rect, 8.0, p.raised);
+    if p.classic {
+        paint_classic_control(
+            ui.painter(),
+            p,
+            rect,
+            response.hovered(),
+            response.is_pointer_button_down_on(),
+            false,
+        );
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, p.control_rounding, p.raised);
     }
     let text_width = galley.size().x;
     ui.painter().galley(
@@ -436,6 +476,7 @@ fn chevron_button(ui: &mut egui::Ui, p: &Palette, label: &str) -> egui::Response
         ),
         Icon::ChevronDown,
         p.text_muted,
+        p.classic,
     );
     response
 }

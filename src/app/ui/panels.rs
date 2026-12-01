@@ -41,7 +41,7 @@ impl DdPdfApp {
                     let dot = || egui::RichText::new("·").size(12.0).color(p.text_muted);
                     let number = |text: String| {
                         egui::RichText::new(text)
-                            .font(mono(11.5))
+                            .font(compact_font(&p, 11.5))
                             .color(p.text_muted)
                     };
                     ui.label(

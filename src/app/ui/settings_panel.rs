@@ -15,6 +15,9 @@ impl DdPdfApp {
             return;
         }
 
+        let previous_style = self.settings.interface_style;
+        let previous_theme = self.settings.interface_theme;
+        let previous_ui_scale = self.settings.ui_scale;
         let p = self.palette();
         let mut open = true;
         let mut changed = false;
@@ -40,7 +43,7 @@ impl DdPdfApp {
                     Vec2::new(card_width, ui.max_rect().height()),
                 );
                 ui.painter()
-                    .rect(card, 16.0, p.card, egui::Stroke::new(1.0_f32, p.stroke));
+                    .rect(card, p.card_rounding, p.card, egui::Stroke::new(1.0_f32, p.stroke));
                 let area = card.shrink(1.0);
                 let nav = Rect::from_min_size(area.min, Vec2::new(SETTINGS_NAV_WIDTH, area.height()));
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(nav.shrink(8.0)), |ui| {
@@ -115,34 +118,58 @@ impl DdPdfApp {
                     }
                     SettingsSection::Appearance => {
                         ui.heading("Appearance");
-                        ui.label("Choose a light or dark interface theme.");
-                        egui::ComboBox::from_id_salt("ddpdf_interface_theme")
-                            .selected_text(self.settings.interface_theme.label())
-                            .show_ui(ui, |ui| {
-                                for theme in UiTheme::ALL {
-                                    changed |= ui.selectable_value(
-                                        &mut self.settings.interface_theme,
-                                        theme,
-                                        theme.label(),
-                                    ).changed();
-                                }
-                            });
+                        ui.label(
+                            "Choose the visual style and colour mode independently. PDF page rendering is not affected.",
+                        );
+                        ui.horizontal(|ui| {
+                            ui.label("Visual style");
+                            egui::ComboBox::from_id_salt("ddpdf_interface_style")
+                                .selected_text(self.settings.interface_style.label())
+                                .show_ui(ui, |ui| {
+                                    for style in UiStyle::ALL {
+                                        changed |= ui.selectable_value(
+                                            &mut self.settings.interface_style,
+                                            style,
+                                            style.label(),
+                                        ).changed();
+                                    }
+                                });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Colour mode");
+                            egui::ComboBox::from_id_salt("ddpdf_interface_theme")
+                                .selected_text(self.settings.interface_theme.label())
+                                .show_ui(ui, |ui| {
+                                    for theme in UiTheme::ALL {
+                                        changed |= ui.selectable_value(
+                                            &mut self.settings.interface_theme,
+                                            theme,
+                                            theme.label(),
+                                        ).changed();
+                                    }
+                                });
+                        });
+                        if self.settings.interface_style == UiStyle::ClassicRespect {
+                            ui.label(
+                                "Classic Respect uses square-edged desktop controls, a darker graphite palette, compact Tahoma / Arial-style typography and simple legacy icons. Layout and PDF rendering stay unchanged.",
+                            );
+                        }
                         ui.separator();
                         ui.heading("Application icon");
-                        ui.label("Choose a built-in DDpdf dragon style or import your own transparent PNG.");
+                        ui.label("Choose a built-in DDpdf icon or import a PNG / Windows ICO file.");
                         ui.horizontal_wrapped(|ui| {
                             for variant in AppIconVariant::ALL {
                                 let selected = self.settings.app_icon_path.is_none()
                                     && self.settings.app_icon_variant == variant;
                                 if ui.selectable_label(selected, variant.label()).clicked() {
-                                    self.settings.app_icon_variant = variant;
-                                    self.settings.app_icon_path = None;
-                                    pending_icon = load_embedded_icon(variant);
-                                    if pending_icon.is_some() {
+                                    if let Some(icon) = load_embedded_icon(variant) {
+                                        self.settings.app_icon_variant = variant;
+                                        self.settings.app_icon_path = None;
+                                        pending_icon = Some(icon);
                                         changed = true;
                                     } else {
                                         self.status = format!(
-                                            "The built-in {} icon could not be loaded.",
+                                            "The built-in {} icon could not be loaded; the current icon was kept.",
                                             variant.label()
                                         );
                                     }
@@ -150,14 +177,16 @@ impl DdPdfApp {
                             }
                         });
                         if let Some(path) = self.settings.app_icon_path.as_deref() {
-                            ui.label(format!("Custom PNG: {path}"));
+                            ui.label(format!("Custom icon: {path}"));
                         } else {
                             ui.label(format!("Selected style: {}", self.settings.app_icon_variant.label()));
                         }
                         ui.horizontal(|ui| {
-                            if ui.button("Choose PNG…").clicked() {
+                            if ui.button("Choose PNG / ICO…").clicked() {
                                 if let Some(path) = rfd::FileDialog::new()
-                                    .add_filter("PNG image", &["png"])
+                                    .add_filter("Application icons (PNG, ICO)", &["png", "ico"])
+                                    .add_filter("Windows icon (*.ico)", &["ico"])
+                                    .add_filter("PNG image (*.png)", &["png"])
                                     .pick_file()
                                 {
                                     match load_icon_data_from_path(&path.to_string_lossy()) {
@@ -170,7 +199,7 @@ impl DdPdfApp {
                                             Err(error) => self.status = error,
                                         },
                                         None => {
-                                            self.status = "Could not load that PNG as an application icon. Use a valid PNG no larger than 1024 × 1024.".to_owned();
+                                            self.status = "Could not decode that application icon. Choose a valid PNG or ICO no larger than 1024 × 1024.".to_owned();
                                         }
                                     }
                                 }
@@ -182,7 +211,7 @@ impl DdPdfApp {
                                 changed = true;
                             }
                         });
-                        ui.label("Preset and custom icons change the window/taskbar icon immediately. The EXE and installer icons use the primary Crimson design and are embedded at build time.");
+                        ui.label("Built-in icons and imported PNG / ICO files update the window and taskbar icon immediately and are saved for the next launch. The Windows EXE and installer keep their build-time embedded icon.");
                     }
                     SettingsSection::Reading => {
                         ui.heading("Reading defaults");
@@ -298,8 +327,20 @@ impl DdPdfApp {
         }
 
         if changed {
-            ctx.set_zoom_factor(self.settings.ui_scale.clamp(0.80, 1.50));
-            apply_theme(ctx, self.settings.interface_theme);
+            if (self.settings.ui_scale - previous_ui_scale).abs() > f32::EPSILON {
+                ctx.set_zoom_factor(self.settings.ui_scale.clamp(0.80, 1.50));
+            }
+            // Updating egui's style invalidates layout work, so do it only when
+            // the visual style or colour mode changed—not for unrelated settings.
+            if self.settings.interface_style != previous_style
+                || self.settings.interface_theme != previous_theme
+            {
+                apply_theme(
+                    ctx,
+                    self.settings.interface_style,
+                    self.settings.interface_theme,
+                );
+            }
             if let Err(error) = self.settings.save() {
                 self.status = error;
             }
@@ -323,12 +364,30 @@ fn settings_nav_item(
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect_filled(rect, 8.0, fill);
+    if p.classic {
+        paint_classic_control(
+            ui.painter(),
+            p,
+            rect,
+            response.hovered(),
+            response.is_pointer_button_down_on(),
+            selected,
+        );
+        if selected {
+            ui.painter().vline(
+                rect.left() + 1.0,
+                rect.y_range().shrink(1.0),
+                egui::Stroke::new(2.0_f32, p.accent),
+            );
+        }
+    } else {
+        ui.painter().rect_filled(rect, p.control_rounding, fill);
+    }
     ui.painter().text(
         egui::pos2(rect.left() + 12.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        egui::FontId::proportional(13.0),
+        text_font(p, 13.0),
         if selected { p.text } else { p.text_soft },
     );
     response

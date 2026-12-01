@@ -29,7 +29,9 @@ use self::layout::{
 use self::render_cache::{tile_raster_dimensions, visible_tile_specs, OnScreen};
 use self::shortcuts::{find_shortcut_conflict, shortcut_hint, shortcut_pressed};
 use self::ui::icons::{icon_button, paint_icon, Icon};
-use self::ui::theme::{apply_theme, divider, mono, Palette};
+use self::ui::theme::{
+    apply_theme, compact_font, divider, paint_classic_control, text_font, Palette,
+};
 use crate::color::{ColorMode, ColorOptions};
 use crate::pdf::{
     safe_attachment_filename, AttachmentInfo, ColorOptionsKey, OutlineEntry, PdfEvent, PdfLinkArea,
@@ -39,7 +41,8 @@ use crate::settings::{
     any_session_window_in_use, claim_session_window, load_session_window, load_session_windows,
     new_session_window_id, remove_session_window, save_session_window, AppIconVariant, AppSettings,
     DocumentPageState, FavoritePage, PageLayout, SessionClaim, SessionTabState, SessionWindowState,
-    ShortcutAction, ShortcutBinding, ShortcutKey, SidebarMode, UiTheme, SESSION_WINDOW_ARGUMENT,
+    ShortcutAction, ShortcutBinding, ShortcutKey, SidebarMode, UiStyle, UiTheme,
+    SESSION_WINDOW_ARGUMENT,
 };
 use eframe::egui::{self, Color32, ColorImage, Rect, TextureHandle, TextureOptions, Vec2};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -258,7 +261,11 @@ impl DdPdfApp {
         let touchpad_hook_installed = crate::windows_touchpad::install();
 
         let settings = AppSettings::load();
-        apply_theme(&cc.egui_ctx, settings.interface_theme);
+        apply_theme(
+            &cc.egui_ctx,
+            settings.interface_style,
+            settings.interface_theme,
+        );
         cc.egui_ctx
             .set_zoom_factor(settings.ui_scale.clamp(0.80, 1.50));
         let system_filename_font_available = install_system_filename_font(&cc.egui_ctx);

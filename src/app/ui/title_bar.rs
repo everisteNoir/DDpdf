@@ -75,7 +75,10 @@ fn elided_galley(
 
 impl DdPdfApp {
     fn tab_font(&self) -> egui::FontId {
-        if self.settings.use_system_filename_font && self.system_filename_font_available {
+        let p = self.palette();
+        if p.classic {
+            text_font(&p, 13.0)
+        } else if self.settings.use_system_filename_font && self.system_filename_font_available {
             egui::FontId::new(13.0, egui::FontFamily::Name("ddpdf_system_filename".into()))
         } else {
             egui::FontId::proportional(13.0)
@@ -110,11 +113,9 @@ impl DdPdfApp {
                     Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                     Color32::WHITE,
                 );
-                let name = ui.painter().layout_no_wrap(
-                    "DDpdf".to_owned(),
-                    egui::FontId::proportional(13.5),
-                    p.text,
-                );
+                let name =
+                    ui.painter()
+                        .layout_no_wrap("DDpdf".to_owned(), text_font(&p, 13.0), p.text);
                 let name_pos = egui::pos2(logo.right() + 8.0, bar.center().y - name.size().y / 2.0);
                 let brand_right = name_pos.x + name.size().x + 16.0;
                 ui.painter().galley(name_pos, name, p.text);
@@ -176,8 +177,8 @@ impl DdPdfApp {
                     let painter = ui.painter();
                     if active {
                         let shape = egui::Rounding {
-                            nw: 10.0,
-                            ne: 10.0,
+                            nw: if p.classic { 0.0 } else { 10.0 },
+                            ne: if p.classic { 0.0 } else { 10.0 },
                             sw: 0.0,
                             se: 0.0,
                         };
@@ -190,13 +191,37 @@ impl DdPdfApp {
                             egui::Stroke::new(2.0_f32, p.canvas),
                         );
                         painter.hline(
-                            rect.x_range().shrink(8.0),
+                            rect.x_range().shrink(if p.classic { 1.0 } else { 8.0 }),
                             rect.top() + 1.0,
-                            egui::Stroke::new(2.0_f32, p.accent),
+                            egui::Stroke::new(if p.classic { 1.0_f32 } else { 2.0_f32 }, p.accent),
+                        );
+                    } else if p.classic {
+                        // Old-style document tabs: every tab is a rectangular,
+                        // bordered control instead of a floating rounded pill.
+                        painter.rect(
+                            rect.shrink2(Vec2::new(0.0, 1.0)),
+                            0.0,
+                            if response.hovered() {
+                                p.hover
+                            } else {
+                                p.raised
+                            },
+                            egui::Stroke::new(
+                                1.0_f32,
+                                if response.hovered() {
+                                    p.stroke_strong
+                                } else {
+                                    p.stroke
+                                },
+                            ),
                         );
                     } else {
                         if response.hovered() {
-                            painter.rect_filled(rect.shrink2(Vec2::new(0.0, 2.0)), 8.0, p.raised);
+                            painter.rect_filled(
+                                rect.shrink2(Vec2::new(0.0, 2.0)),
+                                p.control_rounding,
+                                p.raised,
+                            );
                         }
                         let previous_active =
                             position > 0 && self.active_tab == Some(shown[position - 1]);
@@ -219,8 +244,17 @@ impl DdPdfApp {
                         galley,
                         text_color,
                     );
-                    if close.hovered() {
-                        painter.rect_filled(close_rect, 6.0, p.hover);
+                    if p.classic && (active || close.hovered()) {
+                        paint_classic_control(
+                            ui.painter(),
+                            &p,
+                            close_rect,
+                            close.hovered(),
+                            close.is_pointer_button_down_on(),
+                            close.hovered(),
+                        );
+                    } else if close.hovered() {
+                        painter.rect_filled(close_rect, 0.0, p.hover);
                     }
                     if active || response.hovered() || close.hovered() {
                         paint_icon(
@@ -232,6 +266,7 @@ impl DdPdfApp {
                             } else {
                                 p.text_muted
                             },
+                            p.classic,
                         );
                     }
 
@@ -259,8 +294,14 @@ impl DdPdfApp {
                     let painter = ui.painter();
                     painter.rect(
                         rect,
-                        7.0,
-                        if response.hovered() {
+                        if p.classic { 0.0 } else { 7.0 },
+                        if p.classic {
+                            if response.hovered() {
+                                p.hover
+                            } else {
+                                p.raised
+                            }
+                        } else if response.hovered() {
                             p.raised
                         } else {
                             Color32::TRANSPARENT
@@ -271,7 +312,7 @@ impl DdPdfApp {
                         rect.center(),
                         egui::Align2::CENTER_CENTER,
                         format!("+{}", hidden.len()),
-                        mono(11.5),
+                        compact_font(&p, 11.5),
                         p.text_soft,
                     );
                     let popup_id = egui::Id::new("doc_tab_overflow_popup");
@@ -303,10 +344,25 @@ impl DdPdfApp {
                 let plus_response = ui
                     .interact(plus, egui::Id::new("doc_tab_new"), egui::Sense::click())
                     .on_hover_text("Open a document in a new tab");
-                if plus_response.hovered() {
-                    ui.painter().rect_filled(plus, 7.0, p.raised);
+                if p.classic {
+                    paint_classic_control(
+                        ui.painter(),
+                        &p,
+                        plus,
+                        plus_response.hovered(),
+                        plus_response.is_pointer_button_down_on(),
+                        false,
+                    );
+                } else if plus_response.hovered() {
+                    ui.painter().rect_filled(plus, 0.0, p.raised);
                 }
-                paint_icon(ui.painter(), plus.shrink(5.0), Icon::Plus, p.text_muted);
+                paint_icon(
+                    ui.painter(),
+                    plus.shrink(5.0),
+                    Icon::Plus,
+                    p.text_muted,
+                    p.classic,
+                );
                 if plus_response.clicked() {
                     open_dialog = true;
                 }
@@ -370,17 +426,43 @@ impl DdPdfApp {
                 )
                 .on_hover_text(*label);
             let is_close = *icon == Icon::Close;
+            let close_hover = response.hovered() && is_close;
+            let danger_fill = if p.classic {
+                Color32::from_rgb(0x8D, 0x3B, 0x38)
+            } else {
+                Color32::from_rgb(0xC4, 0x2B, 0x1C)
+            };
             let (fill, color) = match (response.hovered(), is_close) {
-                (true, true) => (Color32::from_rgb(0xC4, 0x2B, 0x1C), Color32::WHITE),
+                (true, true) => (danger_fill, Color32::WHITE),
                 (true, false) => (p.hover, p.text),
+                _ if p.classic => (p.raised, p.text_soft),
                 _ => (Color32::TRANSPARENT, p.text_soft),
             };
-            ui.painter().rect_filled(button, 0.0, fill);
+            if p.classic {
+                ui.painter().rect(
+                    button,
+                    0.0,
+                    fill,
+                    egui::Stroke::new(
+                        1.0_f32,
+                        if close_hover {
+                            p.danger
+                        } else if response.hovered() {
+                            p.stroke_strong
+                        } else {
+                            p.stroke
+                        },
+                    ),
+                );
+            } else {
+                ui.painter().rect_filled(button, 0.0, fill);
+            }
             paint_icon(
                 ui.painter(),
                 Rect::from_center_size(button.center(), Vec2::splat(13.0)),
                 *icon,
                 color,
+                p.classic,
             );
             if response.clicked() {
                 let command = match icon {
