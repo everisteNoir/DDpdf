@@ -185,7 +185,7 @@ impl DdPdfApp {
         let mut page_number = self.page_index + 1;
         let changed = ui
             .scope(|ui| {
-                ui.style_mut().override_font_id = Some(mono(13.0));
+                ui.style_mut().override_font_id = Some(compact_font(p, 13.0));
                 ui.visuals_mut().override_text_color = Some(p.text);
                 let widgets = &mut ui.visuals_mut().widgets;
                 widgets.inactive.weak_bg_fill = p.page_field;
@@ -208,7 +208,7 @@ impl DdPdfApp {
         }
         ui.label(
             egui::RichText::new(format!("/ {}", self.page_count))
-                .font(mono(13.0))
+                .font(compact_font(p, 13.0))
                 .color(p.text_muted),
         );
         let forward = ui
@@ -230,7 +230,7 @@ impl DdPdfApp {
         if !fitting {
             ui.label(
                 egui::RichText::new(format!("{:.0}%", self.settings.zoom * 100.0))
-                    .font(mono(13.0))
+                    .font(compact_font(p, 13.0))
                     .color(p.text),
             );
         }
@@ -306,7 +306,10 @@ impl DdPdfApp {
                         || self.settings.fit_height)
                         && (self.settings.zoom - zoom).abs() < 0.001;
                     if ui
-                        .selectable_label(selected, egui::RichText::new(label).font(mono(13.0)))
+                        .selectable_label(
+                            selected,
+                            egui::RichText::new(label).font(compact_font(p, 13.0)),
+                        )
                         .clicked()
                     {
                         self.set_manual_zoom(zoom);

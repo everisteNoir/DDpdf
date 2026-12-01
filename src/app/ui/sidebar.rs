@@ -144,7 +144,7 @@ impl DdPdfApp {
                 };
                 ui.painter().rect(
                     rect,
-                    10.0,
+                    p.control_rounding,
                     fill,
                     egui::Stroke::new(1.0_f32, p.stroke_strong),
                 );
@@ -152,14 +152,14 @@ impl DdPdfApp {
                     egui::pos2(rect.center().x, rect.top() + 15.0),
                     egui::Align2::CENTER_CENTER,
                     format!("{}", self.page_index + 1),
-                    mono(13.0),
+                    compact_font(p, 13.0),
                     p.text,
                 );
                 ui.painter().text(
                     egui::pos2(rect.center().x, rect.bottom() - 12.0),
                     egui::Align2::CENTER_CENTER,
                     format!("/{}", self.page_count),
-                    mono(10.0),
+                    compact_font(p, 10.0),
                     p.text_muted,
                 );
                 if response
@@ -418,7 +418,7 @@ impl DdPdfApp {
                     ),
                     egui::Align2::CENTER_CENTER,
                     format!("{}", page_index + 1),
-                    mono(11.0),
+                    compact_font(&p, 11.0),
                     if selected { p.accent } else { p.text_muted },
                 );
             }
@@ -722,7 +722,7 @@ fn sidebar_menu_item(
             egui::pos2(rect.right() - 10.0, rect.center().y),
             egui::Align2::RIGHT_CENTER,
             count,
-            mono(11.0),
+            compact_font(p, 11.0),
             p.text_muted,
         );
     }

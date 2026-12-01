@@ -103,20 +103,20 @@ pub(in crate::app) fn palette(style: UiStyle, theme: UiTheme) -> Palette {
             // Near-black graphite with restrained steel-blue focus accents.
             // Surfaces are deliberately close in luminance to avoid a layered,
             // modern card look and keep the reading canvas visually quiet.
-            canvas: Color32::from_rgb(0x0D, 0x10, 0x13),
-            title_bar: Color32::from_rgb(0x09, 0x0C, 0x0F),
-            card: Color32::from_rgb(0x12, 0x16, 0x1B),
-            raised: Color32::from_rgb(0x19, 0x1F, 0x26),
-            hover: Color32::from_rgb(0x23, 0x2B, 0x34),
-            stroke: Color32::from_rgb(0x2D, 0x37, 0x41),
-            stroke_strong: Color32::from_rgb(0x45, 0x56, 0x66),
-            accent: Color32::from_rgb(0x6D, 0x9C, 0xC2),
-            text: Color32::from_rgb(0xE4, 0xE9, 0xEE),
-            text_soft: Color32::from_rgb(0xC2, 0xCC, 0xD5),
-            text_muted: Color32::from_rgb(0x8D, 0x9A, 0xA6),
-            field: Color32::from_rgb(0x0A, 0x0D, 0x11),
-            page_field: Color32::from_rgb(0x16, 0x1C, 0x23),
-            danger: Color32::from_rgb(0xD5, 0x75, 0x70),
+            canvas: Color32::from_rgb(0x05, 0x07, 0x09),
+            title_bar: Color32::from_rgb(0x03, 0x05, 0x07),
+            card: Color32::from_rgb(0x09, 0x0C, 0x10),
+            raised: Color32::from_rgb(0x10, 0x15, 0x1A),
+            hover: Color32::from_rgb(0x17, 0x1E, 0x25),
+            stroke: Color32::from_rgb(0x22, 0x2B, 0x34),
+            stroke_strong: Color32::from_rgb(0x39, 0x49, 0x58),
+            accent: Color32::from_rgb(0x5E, 0x86, 0xA6),
+            text: Color32::from_rgb(0xDF, 0xE5, 0xEA),
+            text_soft: Color32::from_rgb(0xB8, 0xC3, 0xCC),
+            text_muted: Color32::from_rgb(0x7E, 0x8C, 0x98),
+            field: Color32::from_rgb(0x04, 0x06, 0x08),
+            page_field: Color32::from_rgb(0x0B, 0x0F, 0x13),
+            danger: Color32::from_rgb(0xD5, 0x70, 0x70),
             card_rounding: 0.0,
             control_rounding: 0.0,
             classic: true,
@@ -232,19 +232,19 @@ pub(in crate::app) fn apply_theme(ctx: &egui::Context, style: UiStyle, theme: Ui
             let family = egui::FontFamily::Name("ddpdf_classic_ui".into());
             current_style.text_styles.insert(
                 egui::TextStyle::Heading,
-                egui::FontId::new(17.0, family.clone()),
+                egui::FontId::new(15.5, family.clone()),
             );
             current_style.text_styles.insert(
                 egui::TextStyle::Body,
-                egui::FontId::new(12.5, family.clone()),
+                egui::FontId::new(12.0, family.clone()),
             );
             current_style.text_styles.insert(
                 egui::TextStyle::Button,
-                egui::FontId::new(12.5, family.clone()),
+                egui::FontId::new(12.0, family.clone()),
             );
             current_style
                 .text_styles
-                .insert(egui::TextStyle::Small, egui::FontId::new(10.5, family));
+                .insert(egui::TextStyle::Small, egui::FontId::new(10.0, family));
         } else {
             current_style.text_styles = egui::Style::default().text_styles;
         }
@@ -323,8 +323,14 @@ pub(in crate::app) fn text_font(p: &Palette, size: f32) -> egui::FontId {
     }
 }
 
-pub(in crate::app) fn mono(size: f32) -> egui::FontId {
-    egui::FontId::monospace(size)
+/// Compact UI metadata uses the period-appropriate system sans-serif in Classic
+/// instead of the modern monospace treatment used by the Modern interface.
+pub(in crate::app) fn compact_font(p: &Palette, size: f32) -> egui::FontId {
+    if p.classic {
+        text_font(p, size)
+    } else {
+        egui::FontId::monospace(size)
+    }
 }
 
 impl DdPdfApp {

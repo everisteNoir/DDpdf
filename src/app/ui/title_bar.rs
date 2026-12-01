@@ -193,7 +193,7 @@ impl DdPdfApp {
                         painter.hline(
                             rect.x_range().shrink(if p.classic { 1.0 } else { 8.0 }),
                             rect.top() + 1.0,
-                            egui::Stroke::new(if p.classic { 1.0 } else { 2.0 }, p.accent),
+                            egui::Stroke::new(if p.classic { 1.0_f32 } else { 2.0_f32 }, p.accent),
                         );
                     } else if p.classic {
                         // Old-style document tabs: every tab is a rectangular,
@@ -312,7 +312,7 @@ impl DdPdfApp {
                         rect.center(),
                         egui::Align2::CENTER_CENTER,
                         format!("+{}", hidden.len()),
-                        mono(11.5),
+                        compact_font(&p, 11.5),
                         p.text_soft,
                     );
                     let popup_id = egui::Id::new("doc_tab_overflow_popup");

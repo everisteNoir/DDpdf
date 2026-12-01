@@ -420,16 +420,16 @@ impl DdPdfApp {
         let commands_start;
         if compact || rect.width() < 330.0 {
             push(&mut job, "Find  ", text_font.clone(), p.text_muted);
-            push(&mut job, &find_hint, mono(11.5), p.text_muted);
+            push(&mut job, &find_hint, compact_font(p, 11.5), p.text_muted);
             commands_start = None;
         } else {
             push(&mut job, "Find  ", text_font.clone(), p.text_muted);
-            push(&mut job, &find_hint, mono(11.5), p.text_muted);
+            push(&mut job, &find_hint, compact_font(p, 11.5), p.text_muted);
             push(&mut job, "   ·   ", text_font.clone(), p.text_muted);
             let before = ui.fonts(|fonts| fonts.layout_job(job.clone())).size().x;
             commands_start = Some(before);
             push(&mut job, "Commands  ", text_font, p.text_muted);
-            push(&mut job, &palette_hint, mono(11.5), p.text_muted);
+            push(&mut job, &palette_hint, compact_font(p, 11.5), p.text_muted);
         }
         let galley = ui.fonts(|fonts| fonts.layout_job(job));
         let text_pos = egui::pos2(
@@ -505,7 +505,7 @@ impl DdPdfApp {
                 let word = ui
                     .add(egui::SelectableLabel::new(
                         self.search_whole_word,
-                        egui::RichText::new("ab").font(mono(12.0)),
+                        egui::RichText::new("ab").font(compact_font(p, 12.0)),
                     ))
                     .on_hover_text("Whole word");
                 if word.clicked() {
@@ -514,7 +514,7 @@ impl DdPdfApp {
                 let case = ui
                     .add(egui::SelectableLabel::new(
                         self.search_match_case,
-                        egui::RichText::new("Aa").font(mono(12.0)),
+                        egui::RichText::new("Aa").font(compact_font(p, 12.0)),
                     ))
                     .on_hover_text("Match case");
                 if case.clicked() {
@@ -526,7 +526,7 @@ impl DdPdfApp {
                     let current = self.active_search_hit.map(|index| index + 1).unwrap_or(0);
                     ui.label(
                         egui::RichText::new(format!("{current} / {}", self.search_hits.len()))
-                            .font(mono(11.5))
+                            .font(compact_font(p, 11.5))
                             .color(p.text_muted),
                     );
                 }
