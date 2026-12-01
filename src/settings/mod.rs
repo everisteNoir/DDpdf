@@ -274,9 +274,11 @@ mod tests {
 
     #[test]
     fn interface_style_and_colour_mode_round_trip_independently() {
-        let mut settings = AppSettings::default();
-        settings.interface_style = UiStyle::ClassicRespect;
-        settings.interface_theme = UiTheme::Light;
+        let settings = AppSettings {
+            interface_style: UiStyle::ClassicRespect,
+            interface_theme: UiTheme::Light,
+            ..AppSettings::default()
+        };
 
         let encoded = serde_json::to_string(&settings).expect("settings should serialize");
         let decoded: AppSettings =
