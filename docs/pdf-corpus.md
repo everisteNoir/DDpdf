@@ -14,6 +14,7 @@ cargo run --release --example make_corpus -- target\corpus
 | File | Covers |
 |---|---|
 | `simple-text.pdf` | Plain text pages (Helvetica), search words |
+| `math-pages.pdf` | Mathematics-style pages for Smart Margin: wide margins with running header and page number, two columns, coloured graph curves on a grid, a 4 pt superscript at the edge of the content |
 | `fonts-mixed.pdf` | The 12 Latin standard fonts, Symbol, ZapfDingbats, WinAnsi accents, a `/Differences` encoding, a Type 3 font |
 | `fonts-nonembedded.pdf` | Named but not embedded fonts: Arial, Times New Roman, Courier New, Verdana, Calibri, and CJK (Japan1, GB1, CNS1, Korea1) with predefined CMaps |
 | `vector-heavy.pdf` | 4 000 stroked curves with dashes, caps and joins; axial and radial shadings, stitching function; tiling and shading patterns; clipping; even-odd fills; 40 000 tiny rectangles |
