@@ -496,10 +496,11 @@ impl DdPdfApp {
                     Icon::Close,
                     small,
                     false,
-                    "Close Find (keeps results) · Esc",
+                    "Close Find and clear the highlights · Esc",
                 )
                 .clicked()
                 {
+                    self.clear_search();
                     self.show_search = false;
                 }
                 if icon_button(ui, p, Icon::ChevronDown, small, false, "Next result · F3").clicked()
