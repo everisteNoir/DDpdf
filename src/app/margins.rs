@@ -12,6 +12,9 @@ use std::path::Path;
 const ANALYSES_PER_FRAME: usize = 2;
 /// Analyses outstanding at once.
 const MAX_OUTSTANDING_ANALYSES: usize = 4;
+/// Pages analysed on each side of the reading position; a long book is not
+/// analysed from cover to cover, only where it is being read.
+const ANALYSIS_WINDOW: usize = 40;
 /// A refinement that changes an edge by less than this keeps the crop in use.
 const STABLE_WITHIN: f32 = 0.02;
 
@@ -309,7 +312,7 @@ impl DdPdfApp {
         let mut budget =
             ANALYSES_PER_FRAME.min(MAX_OUTSTANDING_ANALYSES.saturating_sub(outstanding));
         // Outwards from the reading position: the page, the next, the previous, ...
-        for distance in 0..page_count {
+        for distance in 0..page_count.min(ANALYSIS_WINDOW + 1) {
             if budget == 0 {
                 break;
             }
@@ -342,8 +345,11 @@ impl DdPdfApp {
                 .as_ref()
                 .and_then(|path| self.margins.index.get(path))
                 .is_some_and(|index| {
+                    let current = self.page_index.min(self.page_count.saturating_sub(1));
+                    let first = current.saturating_sub(ANALYSIS_WINDOW);
+                    let last = (current + ANALYSIS_WINDOW).min(self.page_count.saturating_sub(1));
                     index.pages.len() != self.page_count
-                        || index.pages.iter().any(|page| {
+                        || index.pages[first..=last].iter().any(|page| {
                             matches!(page, PageAnalysis::Unknown | PageAnalysis::Requested)
                         })
                 })
