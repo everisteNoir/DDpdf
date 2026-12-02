@@ -1,8 +1,8 @@
 # DDpdf — Project Plan
 
 > **Status snapshot:** 2026-11-28  
-> **Current code baseline discussed in this plan:** `0.3.4`
-> **Target release:** `0.3.4` — final validation and publication pending.
+> **Current code baseline discussed in this plan:** `1.0.0` (this plan predates the Hayro engine; see `docs/hayro-migration.md`).
+> **Release:** `1.0.0` — pure-Rust PDF engine.
 
 ## Product definition
 

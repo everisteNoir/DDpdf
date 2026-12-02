@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — Pure-Rust PDF engine
+## 1.0.0 — Pure-Rust PDF engine
 
 - DDpdf now renders with **Hayro**, a pure-Rust PDF engine. PDFium and `pdfium.dll` are gone: the application is one executable, the installer and portable ZIP no longer carry a PDF library, and Linux and macOS builds no longer depend on a bundled binary.
 - Raised the minimum Rust version to 1.92, which Hayro requires.
