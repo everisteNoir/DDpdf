@@ -1,21 +1,12 @@
-//! Engine-independent pixel helpers shared by every PDF backend.
+//! Pixel helpers for turning a rendered bitmap into an egui image.
 
 use eframe::egui::{Color32, ColorImage};
 
 /// Turns an unmultiplied RGBA buffer into an egui image, reusing the buffer's
-/// allocation instead of building a second full-size pixel vector.
-#[cfg_attr(not(feature = "pdfium"), allow(dead_code))]
+/// allocation instead of building a second full-size pixel vector. A caller
+/// that knows every pixel is opaque (`known_opaque`) skips the premultiplication
+/// pass over the buffer.
 pub(super) fn rgba_into_color_image(
-    width: usize,
-    height: usize,
-    rgba: Vec<u8>,
-) -> Result<ColorImage, String> {
-    rgba_into_color_image_hinted(width, height, rgba, false)
-}
-
-/// Like [`rgba_into_color_image`], but a caller that knows every pixel is
-/// opaque (`known_opaque`) skips the premultiplication pass over the buffer.
-pub(super) fn rgba_into_color_image_hinted(
     width: usize,
     height: usize,
     mut rgba: Vec<u8>,
@@ -55,38 +46,12 @@ pub(super) fn bytes_into_color32(bytes: Vec<u8>) -> Vec<Color32> {
     })
 }
 
-#[cfg_attr(not(feature = "pdfium"), allow(dead_code))]
-pub(super) fn flip_rgba_horizontally(rgba: &mut [u8], width: usize, height: usize) {
-    let Some(row_bytes) = width.checked_mul(4) else {
-        return;
-    };
-    if rgba.len() != row_bytes.saturating_mul(height) {
-        return;
-    }
-    for row in rgba.chunks_exact_mut(row_bytes) {
-        for x in 0..(width / 2) {
-            let left = x * 4;
-            let right = (width - 1 - x) * 4;
-            for channel in 0..4 {
-                row.swap(left + channel, right + channel);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
-    fn horizontal_tile_flip_swaps_complete_rgba_pixels() {
-        let mut pixels = vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
-        super::flip_rgba_horizontally(&mut pixels, 3, 1);
-        assert_eq!(pixels, vec![9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4]);
-    }
-
-    #[test]
     fn opaque_rgba_becomes_color_image_unchanged() {
         let rgba = vec![10, 20, 30, 255, 40, 50, 60, 255];
-        let image = super::rgba_into_color_image(2, 1, rgba).unwrap();
+        let image = super::rgba_into_color_image(2, 1, rgba, false).unwrap();
         assert_eq!(image.size, [2, 1]);
         assert_eq!(
             image.pixels,
@@ -99,7 +64,7 @@ mod tests {
 
     #[test]
     fn translucent_rgba_is_premultiplied() {
-        let image = super::rgba_into_color_image(1, 1, vec![200, 100, 50, 128]).unwrap();
+        let image = super::rgba_into_color_image(1, 1, vec![200, 100, 50, 128], false).unwrap();
         assert_eq!(
             image.pixels[0],
             eframe::egui::Color32::from_rgba_unmultiplied(200, 100, 50, 128)
@@ -107,9 +72,19 @@ mod tests {
     }
 
     #[test]
+    fn known_opaque_buffers_skip_the_alpha_pass() {
+        // With the hint the buffer is taken as is, even if it holds alpha.
+        let image = super::rgba_into_color_image(1, 1, vec![200, 100, 50, 128], true).unwrap();
+        assert_eq!(
+            image.pixels[0],
+            eframe::egui::Color32::from_rgba_premultiplied(200, 100, 50, 128)
+        );
+    }
+
+    #[test]
     fn rgba_with_wrong_length_is_rejected() {
-        assert!(super::rgba_into_color_image(2, 2, vec![0; 12]).is_err());
-        assert!(super::rgba_into_color_image(0, 1, Vec::new()).is_err());
+        assert!(super::rgba_into_color_image(2, 2, vec![0; 12], false).is_err());
+        assert!(super::rgba_into_color_image(0, 1, Vec::new(), false).is_err());
     }
 
     #[test]

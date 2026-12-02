@@ -6,9 +6,9 @@
 //! finally the tile offset. Only `tile.width × tile.height` pixels are ever
 //! allocated, so full-page and tile requests share one code path.
 
-use super::{HayroDocument, RenderError, RenderedPage};
+use super::{HayroDocument, RenderedPage};
 use crate::color::transform_rgba;
-use crate::pdf::raster::rgba_into_color_image_hinted;
+use crate::pdf::raster::rgba_into_color_image;
 use crate::pdf::{PdfRenderRequest, PdfTileSpec};
 use hayro::hayro_interpret::util::TransformExt;
 use hayro::hayro_syntax::page::Page;
@@ -19,7 +19,7 @@ use hayro::vello_cpu::{Pixmap, RasterizerSettings, TargetInit};
 use hayro::RenderSettings;
 use std::time::{Duration, Instant};
 
-/// Largest tile edge the UI requests; matches the PDFium backend's limit.
+/// Largest tile edge the UI requests.
 const MAX_TILE_EDGE: i32 = 1024;
 
 /// The output-raster rectangle to render, in full-page raster pixels.
@@ -156,10 +156,7 @@ pub(super) struct CachedRaster {
 }
 
 impl<'p> HayroDocument<'p> {
-    pub(super) fn render_page(
-        &self,
-        request: PdfRenderRequest,
-    ) -> Result<RenderedPage, RenderError> {
+    pub(super) fn render_page(&self, request: PdfRenderRequest) -> Result<RenderedPage, String> {
         let page = self
             .page(request.page_index)
             .ok_or_else(|| format!("Could not access page {}", request.page_index + 1))?;
@@ -189,12 +186,8 @@ impl<'p> HayroDocument<'p> {
         };
 
         transform_rgba(&mut rgba, request.color_mode, request.color_options.into());
-        let image = rgba_into_color_image_hinted(
-            window.width as usize,
-            window.height as usize,
-            rgba,
-            true,
-        )?;
+        let image =
+            rgba_into_color_image(window.width as usize, window.height as usize, rgba, true)?;
         let links = if request.tile.is_none() {
             self.page_links(request.page_index, page)
         } else {

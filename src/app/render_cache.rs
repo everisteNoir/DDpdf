@@ -289,7 +289,7 @@ impl DdPdfApp {
         }
         // Visible rows have already requested their pages during document_area().
         // Queue only the immediately following row, so navigation is warm without
-        // flooding the single PDFium worker or growing the memory cache.
+        // flooding the single PDF worker or growing the memory cache.
         let prefetch_width = if self.last_target_width > TILE_RENDER_THRESHOLD {
             TILE_PREVIEW_WIDTH.min(self.last_target_width)
         } else {
@@ -380,7 +380,7 @@ impl DdPdfApp {
             && self.has_cached_preview(key)
         {
             // The closest cached resolution is already being painted. Avoid a burst
-            // of PDFium renders for every intermediate wheel/pinch zoom step.
+            // of PDF renders for every intermediate wheel/pinch zoom step.
             return;
         }
         // During tab reactivation, paint any retained texture immediately but do not

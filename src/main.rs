@@ -42,11 +42,6 @@ fn main() -> eframe::Result<()> {
         std::process::exit(pdf::bench::run(arguments.skip(1)));
     }
 
-    #[cfg(all(feature = "hayro", feature = "pdfium"))]
-    if std::env::args_os().nth(1).as_deref() == Some(OsStr::new(pdf::parity::PARITY_ARGUMENT)) {
-        std::process::exit(pdf::parity::run(std::env::args_os().skip(2)));
-    }
-
     let (startup_files, requested_session_id) =
         parse_startup_arguments(std::env::args_os().skip(1));
     let icon = image::load_from_memory(include_bytes!("../assets/ddpdf-icon.png"))

@@ -17,9 +17,9 @@ Upstream project and documentation:
 
 The upstream SumatraPDF repository describes its codebase as (A)GPLv3 with some BSD-licensed components and notes additional AGPLv3 implications due to MuPDF. Anyone incorporating upstream code or assets into DDpdf must reassess the relevant licenses and comply with their terms. Merely acknowledging the project does not grant permission to copy its code or artwork.
 
-## PDFium and Rust ecosystem
+## Hayro and the Rust ecosystem
 
-DDpdf uses `pdfium-render` as a Rust wrapper around Google's PDFium engine. PDFium is distributed under a BSD-style license; see `THIRD_PARTY_NOTICES.md` and the upstream PDFium license. The eframe/egui UI framework is MIT OR Apache-2.0.
+DDpdf renders PDF pages with **[Hayro](https://github.com/LaurenzV/hayro)** by Laurenz Stampfl and its rasterizer `vello_cpu` from the Linebender project, both MIT OR Apache-2.0; see `THIRD_PARTY_NOTICES.md`. Earlier versions used Google's PDFium engine through `pdfium-render`. The eframe/egui UI framework is MIT OR Apache-2.0.
 
 
 ## Okular

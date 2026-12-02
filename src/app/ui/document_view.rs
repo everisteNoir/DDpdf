@@ -54,7 +54,7 @@ impl DdPdfApp {
             };
             // 1.15× display resolution preserves clean text on high-DPI displays
             // while cutting roughly 15% of raster pixels versus the previous 1.25× path.
-            // This reduces PDFium work, temporary RGBA memory and GPU upload bandwidth.
+            // This reduces rendering work, temporary RGBA memory and GPU upload bandwidth.
             let target_width = ((slot_width * ctx.pixels_per_point().max(1.0) * 1.15).round()
                 as i32)
                 .clamp(420, 9600);
@@ -409,12 +409,7 @@ impl DdPdfApp {
                 );
             }
 
-            let tile_supported = self.document_path.as_ref().is_none_or(|path| {
-                !self
-                    .tile_unsupported_pages
-                    .contains(&(path.clone(), page_index))
-            });
-            if tile_mode && tile_supported {
+            if tile_mode {
                 let (full_width, full_height) = tile_raster_dimensions(target_width, aspect);
                 self.draw_visible_tiles(ui, page_index, image_rect, full_width, full_height);
             }

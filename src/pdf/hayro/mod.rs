@@ -10,7 +10,7 @@ mod system_fonts;
 mod text;
 
 use self::cache::BoundedCache;
-use super::backend::{BackendKind, PdfDocumentBackend, PdfEngine, RenderError, RenderedPage};
+use super::backend::{PdfDocumentBackend, PdfEngine, RenderedPage};
 use super::search::SearchQuery;
 use super::{
     AttachmentInfo, OutlineEntry, PdfLinkArea, PdfRenderRequest, SearchHit, SignatureInfo,
@@ -37,8 +37,8 @@ impl HayroEngine {
 }
 
 impl PdfEngine for HayroEngine {
-    fn kind(&self) -> BackendKind {
-        BackendKind::Hayro
+    fn name(&self) -> &'static str {
+        "Hayro"
     }
 
     fn with_document(
@@ -284,7 +284,7 @@ impl PdfDocumentBackend for HayroDocument<'_> {
         self.collect_signatures()
     }
 
-    fn render(&self, request: PdfRenderRequest) -> Result<RenderedPage, RenderError> {
+    fn render(&self, request: PdfRenderRequest) -> Result<RenderedPage, String> {
         // Hayro is young; a panic on an unusual file must cost one page, not
         // the worker thread that serves every open document.
         match catch_unwind(AssertUnwindSafe(|| self.render_page(request))) {
@@ -292,10 +292,10 @@ impl PdfDocumentBackend for HayroDocument<'_> {
             Err(_) => {
                 self.context.replace(new_render_context());
                 self.resources.replace(Resources::default());
-                Err(RenderError::Failed(format!(
+                Err(format!(
                     "Hayro could not render page {}",
                     request.page_index + 1
-                )))
+                ))
             }
         }
     }

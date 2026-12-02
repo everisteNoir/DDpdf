@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 
@@ -70,11 +70,6 @@ try {
 
     Get-Item $Exe |
         Format-List FullName, Length, LastWriteTime
-
-    # DDpdf renders with the pure-Rust Hayro engine; no native PDF library is
-    # needed beside the executable. (For an engine comparison build with
-    # `--features pdfium`, place a PDFium 7543 pdfium.dll beside the executable.)
-
     Write-Host "`nDDpdf RELEASE BUILD SUCCESSFUL" -ForegroundColor Green
 
     Write-Host "Output directory: $OutputDir"

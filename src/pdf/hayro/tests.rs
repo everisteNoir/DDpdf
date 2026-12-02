@@ -92,8 +92,7 @@ fn request(page_index: usize, target_width: i32) -> PdfRenderRequest {
 fn rendered(document: &dyn PdfDocumentBackend, request: PdfRenderRequest) -> RenderedPage {
     match document.render(request) {
         Ok(page) => page,
-        Err(RenderError::Failed(message)) => panic!("render failed: {message}"),
-        Err(RenderError::TileUnsupported) => panic!("tile unsupported"),
+        Err(message) => panic!("render failed: {message}"),
     }
 }
 
@@ -446,6 +445,6 @@ fn remote_links_and_empty_outline_titles_are_not_listed() {
     let outline = document.outline();
     assert_eq!(outline.len(), 1, "{outline:?}");
     assert_eq!(outline[0].title, "Child entry");
-    // The empty parent still counts as a level, as PDFium's walk did.
+    // The skipped empty parent still counts as a level.
     assert_eq!(outline[0].depth, 1);
 }

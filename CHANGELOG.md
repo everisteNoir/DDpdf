@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased — Pure-Rust PDF engine
+
+- DDpdf now renders with **Hayro**, a pure-Rust PDF engine. PDFium and `pdfium.dll` are gone: the application is one executable, the installer and portable ZIP no longer carry a PDF library, and Linux and macOS builds no longer depend on a bundled binary.
+- Raised the minimum Rust version to 1.92, which Hayro requires.
+- Rendering, search and recoloring are faster: multi-threaded rasterization, cached page text, cached page rasters for tiles of expensive (image-heavy) pages, table-driven Smart Dark / Warm Paper / Custom colour modes, cached link data.
+- Pages with form widgets now use the high-resolution tile path like any other page.
+- Link areas on pages whose media box does not start at the origin are now placed correctly.
+- Outline entries are shown on one line, and empty outline titles and blank document-information fields are no longer listed. Links to other documents (`GoToR`) are no longer treated as links within the document.
+- Fonts that a PDF names but does not embed (non-embedded CJK text in particular) are now taken from the fonts installed on the system.
+- New diagnostics: `ddpdf --bench`, `DDPDF_UI_BENCH`, `DDPDF_CONFIG_DIR`, a generated PDF test corpus (`examples/make_corpus.rs`) and a corpus smoke test in CI.
+- Known differences from PDFium: some non-embedded Latin fonts (for example Verdana) are drawn with a built-in substitute instead of the installed font, a catalog without `/Pages` is not repaired, and neither engine asks for a password.
+
 ## 0.3.4 — Interface and performance improvements
 
 - Refreshed the application interface.

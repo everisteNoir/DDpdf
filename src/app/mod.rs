@@ -145,7 +145,7 @@ pub struct DdPdfApp {
     document_path: Option<PathBuf>,
     document_name: String,
     page_count: usize,
-    // True only after PDFium has opened this tab's document in the worker.
+    // True only after the PDF engine has opened this tab's document in the worker.
     // Cached textures may still be shown while a tab is being reactivated.
     document_ready: bool,
     page_sizes: Vec<[f32; 2]>,
@@ -160,9 +160,6 @@ pub struct DdPdfApp {
     thumbnail_cache: HashMap<TextureKey, TextureHandle>,
     thumbnail_order: VecDeque<TextureKey>,
     tile_pending: HashSet<TileTextureKey>,
-    // Pages with interactive form widgets retain their full-page preview at
-    // high zoom; PDFium's partial matrix+clip path cannot draw form data.
-    tile_unsupported_pages: HashSet<(PathBuf, usize)>,
     pending: HashSet<TextureKey>,
     background_pending: HashSet<TextureKey>,
     outline: Vec<OutlineEntry>,
@@ -213,7 +210,7 @@ pub struct DdPdfApp {
     zoom_scroll_lock_active: bool,
     zoom_scroll_quiet_frames: u8,
     // Reuse the closest cached raster while the user is actively zooming; only
-    // ask PDFium for the final resolution after a short quiet period.
+    // ask the PDF engine for the final resolution after a short quiet period.
     zoom_render_debounce_until: Option<Instant>,
     dragon_logo: TextureHandle,
     show_settings_window: bool,
@@ -321,7 +318,6 @@ impl DdPdfApp {
             thumbnail_cache: HashMap::new(),
             thumbnail_order: VecDeque::new(),
             tile_pending: HashSet::new(),
-            tile_unsupported_pages: HashSet::new(),
             pending: HashSet::new(),
             background_pending: HashSet::new(),
             outline: Vec::new(),

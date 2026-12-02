@@ -216,22 +216,6 @@ impl DdPdfApp {
                     }
                     ctx.request_repaint();
                 }
-                PdfEvent::TileRenderingUnsupported {
-                    generation,
-                    page_index,
-                } if generation == self.generation => {
-                    if let Some(path) = self.document_path.clone() {
-                        self.tile_unsupported_pages
-                            .insert((path.clone(), page_index));
-                        // The worker may already have several tile requests queued
-                        // for this page. Remove their UI de-duplication records; the
-                        // worker remembers the unsupported page and skips them.
-                        self.tile_pending.retain(|key| {
-                            key.document_path != path || key.page_index != page_index
-                        });
-                    }
-                    ctx.request_repaint();
-                }
                 PdfEvent::PageRenderFailed { request, message }
                     if request.generation == self.generation =>
                 {

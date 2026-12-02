@@ -1,139 +1,161 @@
-# Hayro migration: inventory, parity and gate status
+# Moving DDpdf from PDFium to Hayro
 
-This document tracks DDpdf's move from PDFium to the pure-Rust
-[Hayro](https://github.com/LaurenzV/hayro) engine, following the
-*Pure-Rust Performance Roadmap*. PDFium stays the default engine until every
-gate below passes.
+DDpdf renders PDFs with [Hayro](https://github.com/LaurenzV/hayro), a pure-Rust
+parser, interpreter and rasterizer. PDFium and `pdfium.dll` have been removed.
+This document records how the change was made and the evidence that gated it.
 
-## Current state
+## Status
 
-Hayro is the **default engine**. A default build (`cargo build --release`) is
-a single executable with no native PDF library. PDFium is kept behind the
-optional `pdfium` feature as a comparison baseline; it is not removed yet
-(Phase 4 below).
+**Complete.** Phases 0–5 of the roadmap are done, except the two things that
+need machines the author did not have: running the app by hand on Linux and
+macOS, and signing/notarizing macOS builds.
 
-| Phase | Status |
+| Phase | Result |
 |---|---|
-| 0 — Baseline | Inventory done (below). Benchmark tool: `ddpdf --bench`. Measurements below are from two local documents; a redistributable corpus is still to be assembled. |
-| 1 — Backend boundary | Done. The worker talks to engines only through `src/pdf/backend.rs`. |
-| 2 — Hayro backend | Done for every operation the reader uses (parity table below). |
-| 3 — Optimization and validation | Done for performance: multi-threaded rasterization, per-document text cache, tile benchmark. Pixel comparison against PDFium run on one document; **corpus-wide comparison still to do.** |
-| 4 — Remove PDFium | Packaging, CI and the default build no longer use PDFium. The optional `pdfium` feature, `src/pdf/pdfium/` and `pdfium-render` remain until the corpus gate passes. |
-| 5 — Release hardening | Linux and macOS build/test jobs in CI; manual OS testing and signing/notarization not started. |
-
-## Building and selecting an engine
-
-| Build | Command | Engines |
-|---|---|---|
-| Default | `cargo build --release --locked` | Hayro only; no `pdfium.dll` |
-| Comparison | `cargo build --release --locked --features pdfium` | Hayro (default) and PDFium |
-
-With both compiled in, `DDPDF_PDF_BACKEND=pdfium` selects PDFium at run time.
-The document-properties panel lists the active engine as "PDF engine".
-`DDPDF_RENDER_THREADS=<n>` overrides the rasterizer thread count (default:
-CPU cores − 1, at most 3; `0` renders on the PDF worker thread alone).
-
-**MSRV.** `rust-version` is now **1.92**, which Hayro 0.9 requires. Raising it
-enabled newer Clippy lints; the few affected lines were updated (`is_multiple_of`,
-`is_none_or`, `as_chunks`). The `=` pins on `eframe` and `sysinfo` that existed
-for the old MSRV could now be revisited, but nothing requires it.
+| 0 — Baseline | PDFium inventory (below); a reproducible benchmark (`ddpdf --bench`); a generated, redistributable corpus ([`pdf-corpus.md`](pdf-corpus.md)). |
+| 1 — Backend boundary | `src/pdf/backend.rs`: the worker and UI see only DDpdf-owned types. |
+| 2 — Hayro backend | Every operation the reader uses (parity table below). |
+| 3 — Validation | 28 generated files and 20 real-world PDFs compared with PDFium page by page, plus UI measurements (below). No critical workflow was lost; one regression found by the corpus (non-embedded CJK text) was fixed. |
+| 4 — Remove PDFium | Done: backend, `pdfium-render`, the cargo feature, the run-time selector, DLL packaging, licence texts and CI steps are gone. |
+| 5 — Release hardening | CI is set up to build, lint, test and smoke-test the corpus on Windows, Linux and macOS (the Linux and macOS jobs had already passed for the build and tests before the corpus step was added); Windows packaging was run end to end (portable ZIP and installer, no DLL). Hand testing on Linux/macOS and macOS signing remain. |
 
 ## Architecture
 
 ```text
 UI (src/app) ──PdfWorker / PdfEvent──▶ worker thread (src/pdf/worker.rs)
-                                         │ owns one engine + the open document
+                                         │ owns the engine + the open document
                                          ▼
                               PdfEngine / PdfDocumentBackend   (src/pdf/backend.rs)
-                               ├── pdfium/   PDFium via pdfium-render
-                               └── hayro/    hayro + hayro-interpret + hayro-syntax
-shared, engine-independent:  search.rs (matching), raster.rs (pixels), document.rs (file names)
+                               └── hayro/   hayro + hayro-interpret + hayro-syntax
+shared: search.rs (matching), raster.rs (pixels), document.rs (file names)
 ```
 
 - `PdfEngine::with_document` opens a file and runs a session callback with a
   borrowed `&dyn PdfDocumentBackend`. The worker serves requests inside that
-  session until a control message (open, close, shutdown) arrives. This keeps
-  engines whose document objects borrow from a parent (PDFium's library
-  handle; Hayro's parsed file and caches) free of self-referential storage
-  and unsafe code.
-- Search matching, hit previews and highlight merging are shared, so both
-  engines produce identical results for identical text.
-- Tile rendering, cancellation by generation, the priority/background queues
-  and the bounded queues are unchanged.
+  session until a control message (open, close, shutdown) arrives, so
+  Hayro's parsed file and caches need no self-referential storage or unsafe
+  code. The interface stays so that an engine could be swapped again.
+- The first full-document search re-opens the same file bytes on a few helper
+  threads; no engine object crosses threads.
+- Rust 1.92 is the minimum (Hayro's requirement).
 
-## Phase 0 inventory
+## What changed for users
 
-### PDFium API used (all in `src/pdf/pdfium/`)
+- One executable, nothing else to ship or load.
+- Form widgets are drawn in high-resolution tiles like any other page (PDFium could not).
+- Link areas are placed correctly on pages whose media box does not start at
+  the origin. PDFium's old code ignored the origin, and the corpus comparison
+  showed 223 differing link boxes on real books, all in Hayro's favour.
+- Links to other documents are no longer treated as links within the document.
+- Outline entries are one line each; empty titles are not listed.
+- Fonts a PDF names but does not embed are looked up among the system's
+  fonts when the PDF is a CID font (CJK).
 
-| Area | pdfium-render API |
+## Phase 0 inventory (what PDFium provided)
+
+| Area | pdfium-render API that was used |
 |---|---|
-| Library loading | `Pdfium::bind_to_library`, `bind_to_system_library`, `pdfium_platform_library_name_at_path` |
-| Open | `Pdfium::load_pdf_from_file` |
-| Pages | `PdfDocument::pages`, `PdfPage::width/height` |
-| Rendering | `PdfRenderConfig` (target width, rotation, horizontal flip, fixed size, matrix, clip, reverse byte order), `render_with_config`, `render_into_bitmap_with_config`, `PdfBitmap::empty`, `as_rgba_bytes` |
-| Links | `PdfPage::links`, `PdfLink::rect/destination/action`, `PdfAction::Uri` |
-| Text | `PdfPage::text`, `PdfPageText::all/inside_rect/chars`, `PdfPageTextChar::unicode_char/tight_bounds/loose_bounds` |
-| Outline | `PdfDocument::bookmarks`, `PdfBookmark::title/destination/first_child/next_sibling` |
-| Metadata | `PdfDocument::metadata` |
-| Attachments | `PdfDocument::attachments`, `PdfAttachment::name/len/save_to_file` |
-| Signatures | `PdfDocument::signatures`, `PdfSignature::reason/signing_date/bytes` |
-| Form widgets | `PdfPage::annotations`, `as_form_field` (only to detect pages that cannot be tiled) |
+| Library loading | `Pdfium::bind_to_library`, `bind_to_system_library`; `pdfium.dll` beside the executable |
+| Open, pages | `load_pdf_from_file`, `PdfDocument::pages`, `PdfPage::width/height` |
+| Rendering | `PdfRenderConfig` (target width, rotation, flip, matrix, clip), `render_with_config`, `render_into_bitmap_with_config` |
+| Links, text, outline | `PdfPage::links`, `PdfPageText`, `PdfDocument::bookmarks` |
+| Metadata, attachments, signatures | `PdfDocument::metadata`, `attachments`, `signatures` |
+| Form widgets | `PdfPage::annotations` (only to detect pages that could not be tiled) |
 
-### Native libraries and bundled binaries
+Native pieces that remain, all operating-system integration: the OpenGL
+driver (eframe/Glow), native file dialogs (`rfd`), printing (`Start-Process
+-Verb Print` / `lp`), `winres` at build time, and the installed fonts.
 
-| Item | Where | Notes |
+## Parity
+
+| Reader feature | Hayro backend | Notes |
 |---|---|---|
-| `pdfium.dll` (PDFium API build 7543) | loaded at run time beside the executable; bundled by `scripts/package-*.ps1`, `build-installer.ps1`, `DDpdf-Setup.iss`, `.github/workflows/release-windows.yml` | Only native runtime library DDpdf ships. Not needed by the Hayro-only build. |
-| `winres` | Windows-host build dependency (`build.rs`) | Embeds icon/version resources. Build-time only. |
-| OpenGL driver | `eframe` Glow renderer | OS integration (WGL / EGL-GLX / CGL). |
-| Native file dialogs | `rfd` | Win32 COM on Windows, GTK 3 on Linux, AppKit on macOS. |
-| Printing | `src/app/actions.rs` | Shell `Start-Process -Verb Print` on Windows, `lp` on Linux/macOS. |
+| Open, page count, page size | ✅ | The whole file is read into memory (no memory mapping, to keep unsafe code out). |
+| Encrypted PDFs | ✅ empty user password | Neither engine prompts for a password. |
+| Full-page rendering, rotation, mirroring | ✅ | |
+| High-resolution tiles | ✅ every page | |
+| Annotation appearances, form widgets | ✅ | Drawn from appearance streams. |
+| Link areas (URI, internal, named destinations) | ✅ | |
+| Text extraction (page / rectangle) | ✅ | Spaces and line breaks are inferred from glyph positions. |
+| Search with highlight boxes | ✅ | Shared matcher; compact cached text. |
+| Text export | ✅ | |
+| Outline | ✅ | Explicit, named (`/Dests` and name tree) and GoTo destinations. |
+| Metadata | ✅ | Dates are formatted `YYYY-MM-DD hh:mm:ss ±hh:mm`. |
+| Attachments: list / save / save all | ✅ | Document-level embedded files. |
+| Signatures (listing) | ✅ | Neither engine validates signatures. |
+| System fonts for non-embedded CID fonts | ✅ | Windows verified; macOS and Linux font folders are searched but not verified. |
 
-## Phase 2 parity report
+Known limits of Hayro (not regressions unless stated):
 
-| Reader feature | PDFium | Hayro backend | Notes |
-|---|---|---|---|
-| Open, page count, page size | ✅ | ✅ | Hayro reads the whole file into memory (no memory mapping, to keep unsafe code out). |
-| Encrypted PDFs | ✅ (empty user password) | ✅ (empty user password) | Neither backend prompts for a password yet. |
-| Full-page rendering, rotation, mirroring | ✅ | ✅ | |
-| High-resolution tiles | ✅ except pages with form widgets | ✅ on every page | Hayro uses one transform for pages and tiles, so form widgets are drawn in tiles too; `TileRenderingUnsupported` is never sent. |
-| Annotation appearances | ✅ | ✅ | Hayro draws annotation appearance streams. |
-| Link areas (URI, internal, named destinations) | ✅ | ✅ | |
-| Text extraction (page / rectangle) | ✅ | ✅ | Hayro: spaces and line breaks are inferred from glyph positions; glyph boxes are approximate (advance × descender-to-ascender). |
-| Search with highlight boxes | ✅ | ✅ | Shared matcher. |
-| Text export | ✅ | ✅ | |
-| Outline | ✅ | ✅ | Explicit, named (`/Dests` and name-tree) and GoTo destinations. |
-| Metadata | ✅ | ✅ | Dates are formatted `YYYY-MM-DD hh:mm:ss ±hh:mm` by Hayro, raw `D:` strings by PDFium. |
-| Attachments: list / save / save all | ✅ | ✅ | Document-level embedded files (`/Names /EmbeddedFiles`). File-attachment annotations are not listed by either backend. |
-| Signatures (listing) | ✅ | ✅ | Neither backend validates signatures. |
-| Blend modes, knockout groups, colour-key masks | ✅ | ⚠️ | Hayro documents these as incomplete. Measure on the corpus. |
+- Knockout transparency groups and some colour-key masks are not implemented
+  (PDFium did not draw knockout either).
+- A catalog without `/Pages` is not repaired (PDFium repaired it).
+- Non-embedded **simple** fonts such as Verdana or Calibri are drawn with
+  Hayro's built-in Latin substitute: Hayro 0.9 asks the application for fonts
+  only for CID fonts. Layout stays correct when the PDF carries `/Widths`, as
+  PDF requires for fonts outside the standard 14. Glyph shapes of `€` and `•` in
+  the built-in substitutes differ slightly from PDFium's.
+- Opening a non-embedded CJK font parses a large system font (about 0.3 s once
+  per document).
+- Hayro refuses rasters taller or wider than 65 535 px; the UI never asks for
+  more than 16 000.
 
-## Phase 3: measuring
+## Gate evidence (Phase 3)
 
-```powershell
-# One engine (respects DDPDF_PDF_BACKEND)
-ddpdf.exe --bench doc.pdf --width 1200 --search "theorem" | Out-File bench.txt
+The parity check compared Hayro with PDFium on page count, first page size,
+outline, metadata, attachments, signatures, links, text, search hits and
+rendered pixels, and flagged every difference. It was a temporary tool and was
+deleted with PDFium.
 
-# Both engines, page-by-page pixel comparison, PNGs for visual review
-ddpdf.exe --bench doc.pdf --compare --pages 50 --out renders | Out-File compare.txt
-```
+**Generated corpus** (28 files, [`pdf-corpus.md`](pdf-corpus.md)): no crash or
+hang in either engine, including 50 000 nested `q`, 100 000 nested `[`, a
+self-drawing form and a self-referencing page tree. Search hits, links,
+outlines, metadata, attachments and signature fields agreed everywhere. All 16
+blend modes, soft masks, shadings, patterns, annotations, form widgets, images
+of every colour space and rotated, cropped and negative-origin pages were
+compared by eye, side by side, and match. Differences:
 
-Each run prints `key=value` lines: engine start-up, open time, first-page
-render, total / p50 / p95 / max page render time, text extraction time, search
-time and resident memory. `--compare` adds, per page, the mean absolute
-channel difference (0–255) and the share of pixels where some channel differs
-by more than 32, then the worst page. Use the PNGs in `--out` to inspect the
-worst pages.
+| Difference | Verdict |
+|---|---|
+| Before the system font lookup Hayro drew no non-embedded CJK text at all; PDFium drew two of the four collections | **Fixed**: with the lookup Hayro draws all four. |
+| Catalog without `/Pages` | PDFium repairs it, Hayro does not (rare, documented). |
+| `bad-truncated.pdf` | Hayro opens it, PDFium refuses. |
+| `D:…Z` modification date | Hayro reads it, PDFium returns nothing. |
+| Cyclic page tree | Hayro: 0 pages, no hang; PDFium: 1 page. |
+| Page of 40 × 14 000 pt at 800 px width | Hayro refuses a 280 000 px raster, PDFium tries to allocate 0.9 GB; the UI never asks. |
+| Sub-pixel rectangles (40 000 of them) | Different moiré, accepted. |
+| Euro and bullet glyph shapes in non-embedded standard fonts | Cosmetic. |
 
-Release builds on Windows are GUI-subsystem programs, so always redirect the
-output as shown.
+**Twenty real-world PDFs** (3 to 505 pages, mathematics books and papers,
+scans with JPEG pages, a paper with CropBox offsets; run locally and not
+distributed): no render failure and no file Hayro could not open that PDFium
+could. The comparison found three problems in Hayro's own code, now fixed and
+covered by tests: outline titles containing CR LF and hundreds of empty
+`/Title ()` items (a book listed 131 outline entries against 39 for PDFium),
+and blank metadata rows. Everything else that differed favoured Hayro: 223 link
+boxes on pages with an offset media box, one link to another document that
+PDFium resolved to the wrong page, and fuller text (PDFium produced control
+characters for some math glyphs and missed a title line).
 
-### Measurements
+**User interface** (`DDPDF_UI_BENCH`, release build, vsync-locked 60 Hz, median
+of three runs, a 3 000-page text document and a 243-page book):
+
+| Scenario | Cold start | First page | Frame interval p50 / p99 / max | Peak memory |
+|---|---|---|---|---|
+| Hayro, scrolling at 100 % | 212 ms | 331–336 ms | 16.6 / 17.5–18.1 / 28–292 ms | 181–259 MiB |
+| PDFium, scrolling at 100 % | 203 ms | 326–329 ms | 16.6 / 17.5–17.9 / 19–286 ms | 163–262 MiB |
+| Hayro, 300 % zoom, fast scrolling | — | 312–332 ms | 16.6 / 17.4–17.7 / 21–26 ms | 183–215 MiB |
+| PDFium, 300 % zoom, fast scrolling | — | 334–340 ms | 16.6 / 17.9 / 27–32 ms | 175–203 MiB |
+
+At most two frames per run exceeded 33 ms (the book at 100 %, in both engines,
+around start-up); none did in the zoomed runs. The user interface is
+indistinguishable between the engines.
+
+### Performance measurements (historical comparison with PDFium)
 
 One machine (Windows 10 x64, 8 logical cores), release build with LTO, `--width 1200`, first
 60 pages, one engine per process. `--tiles` renders every 512×512 tile of the first 10 pages at
-2× width, as the viewer does when zoomed in. **Two documents are not a corpus;
-these numbers do not pass the Phase 3 gate on their own.**
+2× width, as the viewer does when zoomed in. PDFium figures were measured before PDFium was removed.
 
 | Document | Metric | PDFium | Hayro |
 |---|---|---|---|
@@ -193,49 +215,25 @@ Release executable sizes (stripped, thin LTO, Windows x64):
 
 | Build | `ddpdf.exe` | Extra runtime files | Total |
 |---|---|---|---|
-| Default (Hayro) | 15.0 MB | none | **15.0 MB** |
-| Comparison (Hayro + PDFium) | 15.9 MB | `pdfium.dll` 7.8 MB | 23.7 MB |
-| Previous default (PDFium only) | 9.2 MB | `pdfium.dll` 7.8 MB | 17.0 MB |
+| Hayro (current) | 15.0 MB | none | **15.0 MB** |
+| PDFium (before) | 9.2 MB | `pdfium.dll` 7.8 MB | 17.0 MB |
 
 The Hayro executable embeds the standard 14 fonts and the predefined CMaps
 (`embed-fonts`, `embed-cmaps`); removing them would shrink it but break
 documents that rely on non-embedded standard fonts or CJK CMaps.
 
-### Corpus still to assemble
+## Follow-ups
 
-The roadmap's corpus categories (simple text, vector-heavy, scanned, large
-pages, mixed fonts/encodings, transparency/blend modes, annotations and forms,
-encrypted, malformed, very long documents) still need legally redistributable
-files, each with its source and licence recorded next to it. Do not commit
-copyrighted documents.
-
-## Gates
-
-| Gate | Status |
-|---|---|
-| Phase 0: baseline and inventory reproducible | ✅ inventory; ⏳ corpus |
-| Phase 1: no regression with PDFium | ✅ all tests pass; UI unchanged |
-| Phase 2: parity report exists, gaps documented | ✅ this document |
-| Phase 3: no critical workflow lost; performance and memory acceptable | ⏳ run `--compare` on the corpus; review worst pages; compare release-build timings on Windows, Linux and macOS |
-| Phase 4: clean builds without PDFium | ✅ default build, CI and packaging; ⏳ deleting the optional `pdfium` feature |
-| Phase 5: release artifacts on each platform | ⏳ packaging, signing/notarization, manual OS checks |
-
-### What remains of Phase 4 (do not start before the Phase 3 gate)
-
-- Delete `src/pdf/pdfium/`, the `pdfium` feature and `pdfium-render`.
-- Remove `RenderError::TileUnsupported` and `PdfEvent::TileRenderingUnsupported`
-  if no engine can produce them any more.
-- Remove the `-WithPdfium` option and the PDFium download/licence code from
-  `scripts/package-release.ps1`, and `licenses/pdfium/`.
-
-Already done: the default build, `scripts/`, `build-installer.ps1`,
-`.github/workflows/` and the licence report no longer require PDFium;
-`rust-version` is 1.92.
-
-## Follow-ups noticed during the migration
-
-- Hayro re-interprets a page's content stream for every tile of an ordinary page too; only pages detected as expensive use the page-raster cache.
-- Image-heavy pages remain the slowest (60–150 ms for a 2550 px JPEG page): the JPEG decoder is single-threaded inside Hayro.
-- Memory: Hayro's glyph and outline caches are unbounded (`RenderCache` has no
-  clearing API in 0.9). They are dropped when the document closes.
-- Password prompts are not implemented for either engine.
+- Run the app by hand on Linux and macOS (file dialogs, drag and drop, printing,
+  font lookup in `/usr/share/fonts` and `/System/Library/Fonts`, keyboard
+  shortcuts, display scaling) and add macOS signing and notarization.
+- Hayro re-interprets a page's content stream for every tile of an ordinary
+  page; only pages detected as expensive use the page-raster cache.
+- Image-heavy pages remain the slowest (60–150 ms for a 2550 px JPEG page): the
+  JPEG decoder is single-threaded inside Hayro.
+- Hayro's glyph and outline caches have no clearing API in 0.9; they are
+  dropped when the document closes.
+- Ask for a password when a file needs one (neither engine ever did).
+- Upstream: Hayro 0.9 gives non-embedded simple fonts a keyword-based
+  substitute; asking the application for them, as it already does for CID
+  fonts, would let DDpdf use the installed Verdana, Calibri and similar fonts.

@@ -93,13 +93,11 @@ Long document names are kept manageable in the tab strip: tabs remain on one hor
 - `serde`, `serde_json`, and `directories` for settings and persistent application state.
 - `winres` (Windows build only) embeds the application icon and version resources into the Windows executable.
 - One PDF worker thread owns the engine and the active document. Owned pixel buffers and metadata are passed to the UI rather than sharing engine handles across threads. A small DDpdf-owned backend interface (`src/pdf/backend.rs`) keeps engine types out of the rest of the application.
-- Optional PDFium engine for comparison: `cargo build --release --features pdfium` (needs a PDFium API build 7543 `pdfium.dll`); `DDPDF_PDF_BACKEND=pdfium` selects it at run time. `ddpdf --bench <file.pdf> [--compare] [--tiles]` measures and compares the engines. See [`docs/hayro-migration.md`](docs/hayro-migration.md).
+- Diagnostics: `ddpdf --bench <file.pdf> [--tiles] [--color MODE] [--search TEXT]` times rendering, text extraction and search headlessly; `DDPDF_UI_BENCH=<file>` makes the real window measure start-up and scrolling and write a report; `DDPDF_CONFIG_DIR` points settings and sessions elsewhere. `cargo run --release --example make_corpus -- <dir>` writes the generated PDF test corpus ([`docs/pdf-corpus.md`](docs/pdf-corpus.md)). History and measurements of the engine change are in [`docs/hayro-migration.md`](docs/hayro-migration.md).
 
 ### No native PDF runtime
 
-The default build renders with Hayro, a pure-Rust engine, so the application is a single executable and needs no `pdfium.dll` or other PDF library. It still uses the operating system for windowing, OpenGL, native file dialogs and printing.
-
-The optional PDFium comparison build (`--features pdfium`) loads PDFium API build **7543** at run time; the packaging script includes it only with `scripts\package-release.ps1 -WithPdfium`, pinned to the [`chromium/7543` release of `bblanchon/pdfium-binaries`](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F7543).
+DDpdf renders with Hayro, a pure-Rust engine, so the application is a single executable and needs no `pdfium.dll` or other PDF library. It still uses the operating system for windowing, OpenGL, native file dialogs, printing and, for fonts a PDF names but does not embed (notably CJK text), the fonts installed on the system.
 
 Third-party license information is in `THIRD_PARTY_NOTICES.md`, `licenses/`, and `THIRD_PARTY_LICENSES.html`.
 
@@ -122,7 +120,7 @@ The installer targets Windows x64-compatible systems and installs the applicatio
 1. Windows 10/11 x64 (or a compatible Windows x64 environment).
 2. Rust stable toolchain with `rustup`, `cargo`, and `rustc`.
 3. Visual Studio Build Tools with the MSVC C++ build tools and a Windows SDK.
-4. Nothing else: the default Hayro build needs no PDF runtime library. (The optional `--features pdfium` build additionally needs a 64-bit `pdfium.dll` for API build 7543.)
+4. Nothing else: DDpdf needs no PDF runtime library.
 5. Inno Setup 6.3+ or 7.x only when creating the Windows installer.
 
 ### Compile and test
@@ -160,7 +158,7 @@ Set-ExecutionPolicy -Scope Process Bypass -Force
 .\scripts\package-release.ps1
 ```
 
-The packaging script expects Inno Setup. It creates a Portable ZIP, an Inno Setup installer, and `dist/SHA256SUMS.txt`. Pass `-WithPdfium` to bundle the pinned PDFium 7543 runtime for a `--features pdfium` comparison build.
+The packaging script expects Inno Setup. It creates a Portable ZIP, an Inno Setup installer, and `dist/SHA256SUMS.txt`.
 
 To generate the Rust dependency license report manually:
 
@@ -262,4 +260,4 @@ The following table lists the default shortcuts. Supported actions can be reassi
 
 ## License
 
-DDpdf is distributed under the [MIT License](LICENSE). Third-party dependencies and the optional, separately distributed PDFium runtime retain their respective licenses; see the notices and license files included in the repository and release packages.
+DDpdf is distributed under the [MIT License](LICENSE). Third-party dependencies and retain their respective licenses; see the notices and license files included in the repository and release packages.
