@@ -35,10 +35,16 @@ where
 }
 
 fn main() -> eframe::Result<()> {
+    app::mark_process_start();
     // Headless engine benchmark; see `pdf::bench` and docs/hayro-migration.md.
     let mut arguments = std::env::args_os().skip(1).peekable();
     if arguments.peek().map(OsString::as_os_str) == Some(OsStr::new(pdf::bench::BENCH_ARGUMENT)) {
         std::process::exit(pdf::bench::run(arguments.skip(1)));
+    }
+
+    #[cfg(all(feature = "hayro", feature = "pdfium"))]
+    if std::env::args_os().nth(1).as_deref() == Some(OsStr::new(pdf::parity::PARITY_ARGUMENT)) {
+        std::process::exit(pdf::parity::run(std::env::args_os().skip(2)));
     }
 
     let (startup_files, requested_session_id) =

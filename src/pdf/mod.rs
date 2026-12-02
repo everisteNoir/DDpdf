@@ -10,6 +10,8 @@ pub mod bench;
 mod document;
 #[cfg(feature = "hayro")]
 mod hayro;
+#[cfg(all(feature = "hayro", feature = "pdfium"))]
+pub mod parity;
 #[cfg(feature = "pdfium")]
 mod pdfium;
 mod raster;

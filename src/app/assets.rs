@@ -46,9 +46,9 @@ pub(in crate::app) fn store_custom_icon(source: &std::path::Path) -> Result<Path
         return Err("Only PNG and Windows ICO application icons are supported.".to_owned());
     }
 
-    let project_dirs = directories::ProjectDirs::from("com", "DarkDragon", "DDpdf")
+    let config_dir = crate::settings::config_directory()
         .ok_or_else(|| "Could not determine the application config directory.".to_owned())?;
-    let icon_dir = project_dirs.config_dir().join("appearance");
+    let icon_dir = config_dir.join("appearance");
     std::fs::create_dir_all(&icon_dir)
         .map_err(|error| format!("Could not create icon settings directory: {error}"))?;
     let destination = icon_dir.join(format!("custom-icon.{extension}"));

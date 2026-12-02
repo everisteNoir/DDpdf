@@ -112,6 +112,9 @@ impl DdPdfApp {
                     page_size,
                     links,
                 } if request.generation == self.generation => {
+                    if let Some(bench) = self.ui_bench.as_mut() {
+                        bench.page_rendered();
+                    }
                     // Clear de-duplication before any stale-variant checks so a render
                     // that discovers Auto-Rotate geometry cannot leave a request stuck.
                     if let Some(tile) = request.tile {

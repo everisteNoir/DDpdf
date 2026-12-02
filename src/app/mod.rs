@@ -17,7 +17,10 @@ mod tabs;
 #[cfg(test)]
 mod tests;
 mod ui;
+mod ui_bench;
 mod worker_events;
+
+pub use self::ui_bench::mark_process_start;
 
 use self::assets::{
     install_system_filename_font, load_embedded_icon, load_icon_data_from_path, store_custom_icon,
@@ -219,6 +222,8 @@ pub struct DdPdfApp {
     // Hand-tool movement is translated into ScrollArea offsets on the next frame.
     // This pans the virtualized document, not just the currently-painted page texture.
     pending_hand_pan_delta: Vec2,
+    // Present only when DDPDF_UI_BENCH is set; see `ui_bench`.
+    ui_bench: Option<ui_bench::UiBench>,
     pending_favorite_page: Option<usize>,
     show_command_palette: bool,
     command_query: String,
@@ -369,6 +374,7 @@ impl DdPdfApp {
             settings_section: SettingsSection::General,
             system_filename_font_available,
             pending_hand_pan_delta: Vec2::ZERO,
+            ui_bench: ui_bench::UiBench::from_environment(),
             pending_favorite_page: None,
             show_command_palette: false,
             command_query: String::new(),
@@ -465,6 +471,13 @@ impl DdPdfApp {
 
 impl eframe::App for DdPdfApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let frame_started = Instant::now();
+        if let Some(bench) = self.ui_bench.as_mut() {
+            if let Some(zoom) = bench.zoom.take() {
+                self.settings.zoom = zoom;
+            }
+            self.pending_hand_pan_delta += bench.begin_frame();
+        }
         self.on_screen = std::mem::take(&mut self.drawing);
         self.poll_worker(ctx);
         self.handle_input(ctx);
@@ -525,6 +538,9 @@ impl eframe::App for DdPdfApp {
             || self.pending_text_export
         {
             ctx.request_repaint_after(Duration::from_millis(35));
+        }
+        if let Some(bench) = self.ui_bench.as_mut() {
+            bench.end_frame(ctx, frame_started.elapsed());
         }
     }
 }

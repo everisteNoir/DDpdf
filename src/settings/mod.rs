@@ -167,9 +167,19 @@ impl AppSettings {
     }
 }
 
-fn settings_path() -> Option<PathBuf> {
+/// Where settings, sessions and the custom icon live. `DDPDF_CONFIG_DIR`
+/// overrides the platform default, so benchmarks and tests can run without
+/// touching a user's real configuration.
+pub(crate) fn config_directory() -> Option<PathBuf> {
+    if let Some(directory) = std::env::var_os("DDPDF_CONFIG_DIR") {
+        return Some(PathBuf::from(directory));
+    }
     ProjectDirs::from("com", "DarkDragon", "DDpdf")
-        .map(|directories| directories.config_dir().join("settings.json"))
+        .map(|directories| directories.config_dir().to_path_buf())
+}
+
+fn settings_path() -> Option<PathBuf> {
+    config_directory().map(|directory| directory.join("settings.json"))
 }
 
 #[cfg(test)]

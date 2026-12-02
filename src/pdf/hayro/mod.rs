@@ -6,6 +6,7 @@
 mod cache;
 mod objects;
 mod render;
+mod system_fonts;
 mod text;
 
 use self::cache::BoundedCache;
@@ -134,7 +135,10 @@ impl<'p> HayroDocument<'p> {
             pdf,
             render_cache: RenderCache::new(),
             text_cache: InterpreterCache::new(),
-            settings: InterpreterSettings::default(),
+            settings: InterpreterSettings {
+                font_resolver: system_fonts::resolver(),
+                ..Default::default()
+            },
             context: RefCell::new(new_render_context()),
             resources: RefCell::new(Resources::default()),
             page_ids: OnceCell::new(),
