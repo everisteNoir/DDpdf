@@ -58,7 +58,7 @@
 - Remove the dragon image from the toolbar beside File so it no longer consumes document/tab-name width. Keep the dragon on the no-document welcome view and as the native window/taskbar icon.
 - Add tile geometry, viewport intersection, off-screen suppression and centre-priority unit tests. No new runtime dependency or extra PDFium worker is introduced.
 
-**Verification:** static source review and ZIP integrity only in this packaging environment; Rust/Cargo is unavailable here. Run the Windows commands and follow `M1.6_TEST_CHECKLIST.md`, especially tile crop alignment at 400–800%, page rotations, mirror, colors, search highlights and memory pressure.
+**Verification:** static source review and ZIP integrity only in this packaging environment; Rust/Cargo is unavailable here. Run the Windows commands and follow `docs/m1-milestones.md`, especially tile crop alignment at 400–800%, page rotations, mirror, colors, search highlights and memory pressure.
 
 ## 0.2.9 — M1.5 multi-resolution zoom cache and DarkDragon branding
 
@@ -69,7 +69,7 @@
 - Add tests for choosing the nearest cached resolution and preventing cross-document/page cache reuse. The Windows runtime checklist includes immediate preview, final-resolution render, returning to a cached zoom, cache invalidation and logo visibility.
 - Use the public design principles documented by SumatraPDF and Okular as references only: asynchronous page rendering, resolution-keyed cache reuse, requested-size page images, and viewport-aware cache eviction. No upstream source code or artwork is copied.
 
-**Verification:** source and archive structure are statically reviewed in this environment; Rust/Cargo is unavailable here. Run the full Windows checks in `M1.5_TEST_CHECKLIST.md` before treating v0.2.9 as build-verified.
+**Verification:** source and archive structure are statically reviewed in this environment; Rust/Cargo is unavailable here. Run the full Windows checks in `docs/m1-milestones.md` before treating v0.2.9 as build-verified.
 
 ## 0.2.8 — PDF worker idle-lifetime fix
 
