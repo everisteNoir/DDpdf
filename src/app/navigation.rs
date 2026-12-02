@@ -51,7 +51,7 @@ impl DdPdfApp {
     }
 
     pub(in crate::app) fn next_page(&mut self) {
-        if self.page_count == 0 {
+        if self.page_count == 0 || self.step_column(true) {
             return;
         }
         let step = match self.settings.layout {
@@ -65,7 +65,7 @@ impl DdPdfApp {
     }
 
     pub(in crate::app) fn previous_page(&mut self) {
-        if self.page_count == 0 {
+        if self.page_count == 0 || self.step_column(false) {
             return;
         }
         let target = match self.settings.layout {

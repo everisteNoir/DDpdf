@@ -24,7 +24,7 @@ const SETTLE_PAGES: usize = 6;
 /// Analysis results are written at most this often while pages are analysed.
 const SAVE_EVERY: Duration = Duration::from_secs(3);
 /// A refinement that changes an edge by less than this keeps the crop in use.
-const STABLE_WITHIN: f32 = 0.02;
+const STABLE_WITHIN: f32 = 0.03;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum PageAnalysis {
@@ -204,6 +204,52 @@ impl DdPdfApp {
             .unwrap_or(0);
         self.settings.column_focus = ColumnFocus::ALL[(current + 1) % ColumnFocus::ALL.len()];
         self.status = format!("Two-column pages: {}", self.settings.column_focus.label());
+    }
+
+    /// Whether the page is known to have two columns that can be shown one at a time.
+    fn has_column_split(&self, page_index: usize) -> bool {
+        self.document_path
+            .as_ref()
+            .and_then(|path| self.margins.index.get(path))
+            .is_some_and(|index| {
+                matches!(
+                    index.pages.get(page_index),
+                    Some(PageAnalysis::Known(bounds)) if bounds.split.is_some()
+                )
+            })
+    }
+
+    /// Reading a two-column page one column at a time: "next" goes from the
+    /// left column to the right one, and only then to the next page, which
+    /// begins with its left column (backwards the other way round). Returns
+    /// whether the step was the move to the other column.
+    pub(in crate::app) fn step_column(&mut self, forward: bool) -> bool {
+        let focus = self.settings.column_focus;
+        if focus == ColumnFocus::Off || self.settings.layout != PageLayout::Single {
+            return false;
+        }
+        let split = self.has_column_split(self.page_index);
+        match (focus, forward) {
+            (ColumnFocus::Left, true) if split => self.settings.column_focus = ColumnFocus::Right,
+            (ColumnFocus::Right, false) if split => self.settings.column_focus = ColumnFocus::Left,
+            _ => {
+                // Leaving the page: arrive at the first column going forwards,
+                // at the last one going backwards.
+                self.settings.column_focus = if forward {
+                    ColumnFocus::Left
+                } else {
+                    ColumnFocus::Right
+                };
+                return false;
+            }
+        }
+        // The other column starts at the top of the page.
+        self.page_pan_offset = Vec2::ZERO;
+        if self.settings.continuous {
+            self.pending_scroll_to_page = Some(self.page_index);
+        }
+        self.status = format!("Two-column pages: {}", self.settings.column_focus.label());
+        true
     }
 
     /// With a column in focus, a two-column page is cropped to that column.

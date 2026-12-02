@@ -2,6 +2,12 @@
 
 use crate::app::*;
 
+/// How far one notch of the mouse wheel or touchpad scrolls the document,
+/// as a multiple of egui's own step (three times the former 1.8 / 2.35).
+const WHEEL_SCROLL: Vec2 = Vec2::new(5.4, 7.05);
+/// The same while Alt is held (three times the former 3.2).
+const ALT_WHEEL_SCROLL: Vec2 = Vec2::splat(9.6);
+
 impl DdPdfApp {
     pub(in crate::app) fn document_area(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -92,9 +98,9 @@ impl DdPdfApp {
                 let suppress_scroll = self.zoom_scroll_lock_active;
                 let alt_scroll = ui.input(|input| input.modifiers.alt);
                 let scroll_multiplier = if alt_scroll {
-                    Vec2::splat(3.2)
+                    ALT_WHEEL_SCROLL
                 } else {
-                    Vec2::new(1.8, 2.35)
+                    WHEEL_SCROLL
                 };
                 if !suppress_scroll && ui.rect_contains_pointer(viewport_rect) {
                     ui.ctx().input_mut(|input| {
@@ -202,9 +208,9 @@ impl DdPdfApp {
                 let suppress_scroll = self.zoom_scroll_lock_active;
                 let alt_scroll = ui.input(|input| input.modifiers.alt);
                 let scroll_multiplier = if alt_scroll {
-                    Vec2::splat(3.2)
+                    ALT_WHEEL_SCROLL
                 } else {
-                    Vec2::new(1.8, 2.35)
+                    WHEEL_SCROLL
                 };
                 if !suppress_scroll && ui.rect_contains_pointer(viewport_rect) {
                     ui.ctx().input_mut(|input| {

@@ -58,6 +58,21 @@ jobs:
           target/x86_64-pc-windows-msvc/release/ddpdf.exe --bench target/corpus/math-pages.pdf --margins --width 800 | tee margins.txt
           grep -q "margins_leaking_pages=0" margins.txt
 
+      - name: Corpus smoke test (damaged and hostile PDFs must not crash)
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          for file in target/corpus/*.pdf; do
+            code=0
+            target/x86_64-pc-windows-msvc/release/ddpdf.exe --bench "$file" --pages 5 --width 600 > /dev/null || code=$?
+            # 0 = rendered, 1 = refused to open (expected for damaged files).
+            # Anything else is a crash or a usage error.
+            if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
+              echo "::error::$file ended with exit code $code"
+              exit 1
+            fi
+          done
+
       - name: Upload release executable for inspection
         uses: actions/upload-artifact@v7
         with:
@@ -67,7 +82,8 @@ jobs:
           retention-days: 7
 
   # DDpdf renders with the pure-Rust Hayro engine and needs no native PDF
-  # library, so the same build is checked on every primary platform.
+  # library, so the same build is checked on every primary platform. Windows
+  # has its own job above.
   cross-platform:
     name: ${{ matrix.name }} — lint, test, build
     runs-on: ${{ matrix.os }}
@@ -75,8 +91,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Windows x64
-            os: windows-latest
           - name: Linux x64
             os: ubuntu-latest
           - name: macOS Apple Silicon
