@@ -163,6 +163,20 @@ impl DdPdfApp {
         }
 
         ui.separator();
+        ui.heading("Scrolling");
+        changed |= ui
+            .add(
+                egui::Slider::new(&mut self.settings.scroll_speed, 0.5..=4.0)
+                    .suffix("×")
+                    .text("Mouse wheel and touchpad speed"),
+            )
+            .changed();
+        if ui.button("Usual speed").clicked() {
+            self.settings.scroll_speed = 1.0;
+            changed = true;
+        }
+
+        ui.separator();
         ui.heading("Rendering quality");
         let mut quality_changed = false;
         quality_changed |= ui

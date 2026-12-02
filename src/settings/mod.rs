@@ -90,6 +90,8 @@ pub struct AppSettings {
     pub gutter_spacing: Option<f32>,
     /// Shows one column of two-column pages.
     pub column_focus: ColumnFocus,
+    /// How fast the mouse wheel and the touchpad scroll the document (1 = the usual speed).
+    pub scroll_speed: f32,
     /// Appearance and margin choices that belong to single documents.
     pub document_profiles: Vec<DocumentProfile>,
     /// The global appearance while a document's own profile is applied, so a
@@ -271,6 +273,7 @@ impl Default for AppSettings {
             page_spacing: None,
             gutter_spacing: None,
             column_focus: ColumnFocus::Off,
+            scroll_speed: 1.0,
             document_profiles: Vec::new(),
             base_profile: None,
         }
