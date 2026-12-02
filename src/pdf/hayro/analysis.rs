@@ -94,15 +94,28 @@ pub(super) fn analyze(
         column_gap(&lower, width)
     });
     let two_columns = gap.is_some();
+    // Where the columns start, and whether anything below that spans both of
+    // them (a wide figure or equation): then a single column cannot be shown
+    // without cutting it.
+    let columns = gap.map(|(start, length)| {
+        let gap = start..start + length;
+        let top = column_top(rgba, width, body_rows, &gap, background);
+        let rows = body_rows.1.saturating_sub(top) + 1;
+        let spanning = (top..=body_rows.1)
+            .filter(|y| row_spans_gap(rgba, width, *y, &gap, background))
+            .count();
+        (top, spanning * 50 <= rows)
+    });
     Some(ContentBounds {
         rect,
         body: body_box,
         ink: ink as f32 / (width * height) as f32,
         columns: if two_columns { 2 } else { 1 },
-        column_top: gap.map_or(0.0, |(start, length)| {
-            column_top(rgba, width, body_rows, start..start + length, background) / h
-        }),
-        split: gap.map(|(start, length)| (start as f32 + length as f32 / 2.0) / width as f32),
+        column_top: columns.map_or(0.0, |(top, _)| top as f32 / h),
+        split: columns
+            .and_then(|(_, clean)| clean.then_some(gap))
+            .flatten()
+            .map(|(start, length)| (start as f32 + length as f32 / 2.0) / width as f32),
     })
 }
 
@@ -294,21 +307,30 @@ fn column_top(
     rgba: &[u8],
     width: usize,
     body_rows: (usize, usize),
-    gap: std::ops::Range<usize>,
+    gap: &std::ops::Range<usize>,
     background: [u8; 3],
-) -> f32 {
+) -> usize {
     let upper_end = body_rows.0 + (body_rows.1 - body_rows.0) * 35 / 100;
-    let spans_gap = |y: usize| {
-        gap.clone().any(|x| {
-            rgba.get((y * width + x) * 4..(y * width + x) * 4 + 4)
-                .and_then(|pixel| <&[u8; 4]>::try_from(pixel).ok())
-                .is_some_and(|pixel| is_ink(pixel, background))
-        })
-    };
     (body_rows.0..=upper_end)
         .rev()
-        .find(|y| spans_gap(*y))
-        .map_or(body_rows.0 as f32, |y| (y + 2) as f32)
+        .find(|y| row_spans_gap(rgba, width, *y, gap, background))
+        .map_or(body_rows.0, |y| y + 2)
+}
+
+/// Whether row `y` has ink between the columns.
+fn row_spans_gap(
+    rgba: &[u8],
+    width: usize,
+    y: usize,
+    gap: &std::ops::Range<usize>,
+    background: [u8; 3],
+) -> bool {
+    gap.clone().any(|x| {
+        let at = (y * width + x) * 4;
+        rgba.get(at..at + 4)
+            .and_then(|pixel| <&[u8; 4]>::try_from(pixel).ok())
+            .is_some_and(|pixel| is_ink(pixel, background))
+    })
 }
 
 /// Two text columns leave an empty strip near the middle of the body, with
@@ -502,6 +524,20 @@ mod tests {
         assert_eq!(found.columns, 2);
         assert!(found.column_top > 60.0 / H as f32, "{}", found.column_top);
         assert!(found.column_top < 90.0 / H as f32, "{}", found.column_top);
+        assert!(found.split.is_some());
+        // A figure across both columns in the middle: no single-column view.
+        let figure = page(
+            [255; 3],
+            &[
+                ([20, 90, 92, 130], BLACK),
+                ([108, 90, 180, 130], BLACK),
+                ([20, 140, 180, 190], BLACK),
+                ([20, 200, 92, 240], BLACK),
+                ([108, 200, 180, 240], BLACK),
+            ],
+        );
+        let found = analyze(&figure, W, H, &[]).expect("content");
+        assert!(found.split.is_none(), "{:?}", found.split);
         let one = page([255; 3], &[([20, 40, 180, 240], BLACK)]);
         assert_eq!(analyze(&one, W, H, &[]).expect("content").columns, 1);
         // A narrow body with a lopsided gap is not two columns.
