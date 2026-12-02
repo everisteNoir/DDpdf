@@ -66,6 +66,8 @@ pub struct ContentBounds {
     pub ink: f32,
     /// Text columns found in the body (1 or 2).
     pub columns: u8,
+    /// Where the gap between two columns is (a fraction of the page width).
+    pub split: Option<f32>,
 }
 
 /// A rectangle in the complete, rotated page raster coordinate space.

@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use self::options::{
-    AppIconVariant, PageLayout, SidebarMode, SmartMarginMode, UiStyle, UiTheme,
+    AppIconVariant, ColumnFocus, PageLayout, SidebarMode, SmartMarginMode, UiStyle, UiTheme,
 };
 pub use self::session::{
     any_session_window_in_use, claim_session_window, load_session_window, load_session_windows,
@@ -88,6 +88,8 @@ pub struct AppSettings {
     pub page_spacing: Option<f32>,
     /// Horizontal space between the pages of a spread, in points; `None` uses the default.
     pub gutter_spacing: Option<f32>,
+    /// Shows one column of two-column pages.
+    pub column_focus: ColumnFocus,
     /// Appearance and margin choices that belong to single documents.
     pub document_profiles: Vec<DocumentProfile>,
     /// The global appearance while a document's own profile is applied, so a
@@ -108,6 +110,10 @@ pub struct ViewProfile {
     pub color_mode: ColorMode,
     pub smart_margin: SmartMarginMode,
     pub manual_margins: [f32; 4],
+    pub zoom: f32,
+    pub fit_width: bool,
+    pub fit_page: bool,
+    pub fit_height: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -122,6 +128,10 @@ impl AppSettings {
             color_mode: self.color_mode,
             smart_margin: self.smart_margin,
             manual_margins: self.manual_margins,
+            zoom: self.zoom,
+            fit_width: self.fit_width,
+            fit_page: self.fit_page,
+            fit_height: self.fit_height,
         }
     }
 
@@ -129,6 +139,10 @@ impl AppSettings {
         self.color_mode = profile.color_mode;
         self.smart_margin = profile.smart_margin;
         self.manual_margins = profile.manual_margins;
+        self.zoom = profile.zoom;
+        self.fit_width = profile.fit_width;
+        self.fit_page = profile.fit_page;
+        self.fit_height = profile.fit_height;
     }
 
     /// Makes `path`'s own profile current, or brings back the global one.
@@ -256,6 +270,7 @@ impl Default for AppSettings {
             smart_prefetch: true,
             page_spacing: None,
             gutter_spacing: None,
+            column_focus: ColumnFocus::Off,
             document_profiles: Vec::new(),
             base_profile: None,
         }

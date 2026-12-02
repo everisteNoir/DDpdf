@@ -124,10 +124,36 @@ impl DdPdfApp {
 
     /// The crop used for a page, or `None` to show it whole.
     pub(in crate::app) fn crop_for_page(&self, page_index: usize) -> Option<CropKey> {
-        if self.margins.preview || self.settings.smart_margin == SmartMarginMode::Off {
+        if self.margins.preview {
             return None;
         }
-        self.computed_crop(page_index)
+        let crop = self.computed_crop(page_index);
+        self.focus_column(page_index, crop)
+    }
+
+    /// With a column in focus, a two-column page is cropped to that column.
+    fn focus_column(&self, page_index: usize, crop: Option<CropKey>) -> Option<CropKey> {
+        if self.settings.column_focus == ColumnFocus::Off {
+            return crop;
+        }
+        let split = self
+            .document_path
+            .as_ref()
+            .and_then(|path| self.margins.index.get(path))
+            .and_then(|index| match index.pages.get(page_index) {
+                Some(PageAnalysis::Known(bounds)) => bounds.split,
+                _ => None,
+            });
+        let Some(split) = split else {
+            return crop;
+        };
+        let [x0, y0, x1, y1] = crop.map_or([0.0, 0.0, 1.0, 1.0], CropKey::rect);
+        // A little of the gap stays, so text at the column edge is not touched.
+        let rect = match self.settings.column_focus {
+            ColumnFocus::Left => [x0, y0, split.min(x1), y1],
+            _ => [split.max(x0), y0, x1, y1],
+        };
+        CropKey::from_rect(rect).or(crop)
     }
 
     /// The crop that Smart Margin would apply, whether or not the preview is showing.
@@ -248,12 +274,11 @@ impl DdPdfApp {
 
     /// Asks the worker to analyse pages near the reading position first.
     pub(in crate::app) fn drive_content_analysis(&mut self) {
-        if !matches!(
+        let analysing = matches!(
             self.settings.smart_margin,
             SmartMarginMode::Auto | SmartMarginMode::Tight
-        ) || !self.document_ready
-            || self.page_count == 0
-        {
+        ) || self.settings.column_focus != ColumnFocus::Off;
+        if !analysing || !self.document_ready || self.page_count == 0 {
             return;
         }
         let (Some(path), Some(worker)) = (self.document_path.clone(), self.worker.as_ref()) else {

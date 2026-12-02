@@ -86,12 +86,20 @@ pub(super) fn analyze(
     // The body is never larger than the whole content.
     body_box = intersect(body_box, rect).unwrap_or(rect);
 
-    let two_columns = has_two_columns(&body_columns, width);
+    // A title or abstract spanning the page hides the gap in the upper rows,
+    // so the lower part of the body is looked at too.
+    let gap = column_gap(&body_columns, width).or_else(|| {
+        let lower_start = body_rows.0 + (body_rows.1 - body_rows.0) * 35 / 100;
+        let lower = column_counts(rgba, width, lower_start, body_rows.1, background);
+        column_gap(&lower, width)
+    });
+    let two_columns = gap.is_some();
     Some(ContentBounds {
         rect,
         body: body_box,
         ink: ink as f32 / (width * height) as f32,
         columns: if two_columns { 2 } else { 1 },
+        split: gap.map(|(start, length)| (start as f32 + length as f32 / 2.0) / width as f32),
     })
 }
 
@@ -277,18 +285,17 @@ fn body_rect(
 }
 
 /// Two text columns leave an empty strip near the middle of the body, with
-/// a good share of the ink on each side of it.
-fn has_two_columns(columns: &[u32], width: usize) -> bool {
-    let Some(first) = columns.iter().position(|count| *count > 0) else {
-        return false;
-    };
+/// a good share of the ink on each side of it. Returns that strip as
+/// `(start, length)` in columns of the raster.
+fn column_gap(columns: &[u32], width: usize) -> Option<(usize, usize)> {
+    let first = columns.iter().position(|count| *count > 0)?;
     let last = columns
         .iter()
         .rposition(|count| *count > 0)
         .unwrap_or(first);
     let span = last - first + 1;
     if span < 40 {
-        return false;
+        return None;
     }
     let total: u64 = columns.iter().map(|count| u64::from(*count)).sum();
     let peak = columns.iter().copied().max().unwrap_or(0);
@@ -318,7 +325,7 @@ fn has_two_columns(columns: &[u32], width: usize) -> bool {
         }
     }
     if best_len < minimum_gap {
-        return false;
+        return None;
     }
     let left: u64 = columns[first..best_start]
         .iter()
@@ -328,7 +335,7 @@ fn has_two_columns(columns: &[u32], width: usize) -> bool {
         .iter()
         .map(|count| u64::from(*count))
         .sum();
-    left * 100 >= total * 25 && right * 100 >= total * 25
+    (left * 100 >= total * 25 && right * 100 >= total * 25).then_some((best_start, best_len))
 }
 
 #[cfg(test)]
@@ -449,7 +456,11 @@ mod tests {
             [255; 3],
             &[([20, 40, 92, 240], BLACK), ([108, 40, 180, 240], BLACK)],
         );
-        assert_eq!(analyze(&two, W, H, &[]).expect("content").columns, 2);
+        let found = analyze(&two, W, H, &[]).expect("content");
+        assert_eq!(found.columns, 2);
+        // The gap is between x = 92 and x = 108 of 200.
+        let split = found.split.expect("a split between the columns");
+        assert!((split - 0.5).abs() < 0.03, "{split}");
         let one = page([255; 3], &[([20, 40, 180, 240], BLACK)]);
         assert_eq!(analyze(&one, W, H, &[]).expect("content").columns, 1);
         // A narrow body with a lopsided gap is not two columns.
