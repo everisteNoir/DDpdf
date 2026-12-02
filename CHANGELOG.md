@@ -4,17 +4,21 @@
 
 - Version tags now also publish a Linux x86-64 tarball and a macOS universal `DDpdf.app` (Apple Silicon and Intel, ad-hoc signed) beside the Windows files, with checksum files; see `.github/workflows/release-unix.yml` and `scripts/package-unix.sh`.
 
-## Unreleased — Reading mathematics
+## 1.1.0 — Reading mathematics
 
 - **Smart Margin** (Settings → Reading, View → Margins): trims the blank margins of every page for display only, inside the existing Single, Continuous, Facing and Book views. Modes: Off, Auto, Tight and Manual. Header and page numbers can be kept, Facing/Book views keep the gutter, and a document-wide box keeps pages from jumping in size. A preview shows what will be cropped; the PDF is never modified.
 - Search highlights, links and text selection stay aligned on cropped pages at every rotation and mirror setting; the reading position is kept when margins change.
 - **Math Dark**, **Math Paper** and **Adaptive Inversion** colour profiles: dark saturated graph lines are lifted so they stay readable on dark backgrounds, bright fills are dimmed, and Adaptive Inversion flips lightness while keeping hue. Custom colours still use the Custom mode.
 - A document can keep its own colour profile, Smart Margin and zoom ("Keep appearance and margins for this document").
-- **Two-column pages**: Settings → Reading → Two-column pages shows the left or right column filling the width (columns are detected even under a full-width title). The `V` key (and the command palette) cycles whole page, left column, right column. A title or abstract spanning both columns is left out of a single column's view. Pages with a wide figure or equation across both columns keep showing the whole page, so nothing is cut. `ddpdf --bench file.pdf --margins` checks the margin analysis against the rendered pages.
+- **Two-column pages**: Settings → Reading → Two-column pages shows the left or right column filling the width (columns are detected even under a full-width title). The `V` key (and the command palette) cycles whole page, left column, right column. A title or abstract spanning both columns is left out of a single column's view. With a column in focus, Page Down and the arrow keys read column by column: left column, right column, then the left column of the next page (and back the other way). Pages with a wide figure or equation across both columns keep showing the whole page, so nothing is cut. `ddpdf --bench file.pdf --margins` checks the margin analysis against the rendered pages.
 - Rendering quality: small pages are rendered finer, zooming shows a draft first (switchable), and prefetch follows the scrolling direction.
 - Smart Margin Auto no longer inflates memory: pages are rendered once the pages around the reading position are analysed (at most a short wait), so bitmaps are not drawn for crops that are about to change. On a 33-page chapter the peak memory while scrolling dropped from about 370 to 200 MiB, against 160 MiB with Smart Margin off.
 - Smart Margin remembers its analysis of each document between sessions (a small file per document in the configuration folder, keyed by path, size and modification time): a book you come back to is cropped at once, with no analysis wait and no background work for the pages already analysed.
 - Start-up is about twice as fast (first page at ~240 ms instead of ~510 ms): the window icon, the icon variants and the logo are embedded at 256 pixels, so 1024-pixel images are no longer decoded and rescaled at every start. Margin analysis is also 2.6 times faster.
+- Recolouring pictures and graphs is faster: Math Dark on a photograph-sized page takes about 20 ms instead of 115 ms, the other modes about half as long; pages of text take as long as before.
+- The Find bar's close button (×) now clears the search highlights, like Esc.
+- Settings → Reading → Scrolling sets the mouse wheel and touchpad speed (0.5× to 4×; the usual speed is 1×).
+- A page whose margins are refined only slightly by later analysis keeps the crop it was already drawn with, so it is not rendered again (a little less memory while a document is first analysed).
 - LaTeX test sources for calculus, linear algebra, geometry, graphs, two-column and book layouts in `examples/math-corpus` (`scripts/build-math-corpus.ps1`).
 - Not included: OCR, formula recognition, LaTeX copy, a separate "Math View" mode.
 

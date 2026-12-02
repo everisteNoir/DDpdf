@@ -2,6 +2,9 @@
 
 use crate::app::*;
 
+/// What the row height depends on; see `update_page_height_ratio`.
+pub(in crate::app) type PageHeightSignature = (usize, usize, u64, bool, [i32; 8], u8, u8, bool);
+
 impl DdPdfApp {
     pub(in crate::app) fn page_row_count(&self) -> usize {
         match self.settings.layout {
@@ -102,13 +105,31 @@ impl DdPdfApp {
             .unwrap_or(self.settings.rotation_quarters % 4)
     }
 
+    /// The height of a page row, as a multiple of the page width, as worked out
+    /// for this frame by [`Self::update_page_height_ratio`].
     pub(in crate::app) fn max_page_height_ratio(&self) -> f32 {
-        self.page_sizes
+        self.page_height_ratio
+    }
+
+    /// Works out the row height once a frame. It follows the tall end of the
+    /// pages that are known, but not the single tallest: a fold-out page in a
+    /// book must not leave a gap under every other page, so it is the 90th
+    /// percentile, and a page taller than that is shrunk to fit its row.
+    /// Without a known page the usual page shape is assumed.
+    pub(in crate::app) fn update_page_height_ratio(&mut self) {
+        // Looking at every page costs more than a frame should for a long book,
+        // so it is done again only when something that sets a page's shape has
+        // changed: the pages known, the crops, the rotation.
+        if self.page_height_signature == Some(self.page_height_signature_now()) {
+            return;
+        }
+        let ratios = self
+            .page_sizes
             .iter()
             .zip(self.page_sizes_known.iter())
             .enumerate()
-            .filter_map(|(index, (size, known))| known.then_some((index, size)))
-            .map(|(index, [width, height])| {
+            .filter(|(_, (_, known))| **known)
+            .map(|(index, ([width, height], _))| {
                 let rotation = self.effective_rotation_for_size(*width, *height);
                 let [x0, y0, x1, y1] = self
                     .crop_for_page(index)
@@ -119,9 +140,24 @@ impl DdPdfApp {
                 } else {
                     width / height
                 }
-            })
-            .fold(1.42_f32, f32::max)
-            .clamp(0.2, 8.0)
+            });
+        self.page_height_ratio = tall_end_ratio(ratios);
+        // Working the ratio out can itself settle a crop, so the signature is
+        // taken after it.
+        self.page_height_signature = Some(self.page_height_signature_now());
+    }
+
+    fn page_height_signature_now(&self) -> PageHeightSignature {
+        (
+            self.page_sizes_known.iter().filter(|known| **known).count(),
+            self.page_sizes.len(),
+            self.margins.epoch(),
+            self.margins.preview,
+            self.margin_options_key(),
+            self.settings.column_focus as u8,
+            self.settings.rotation_quarters,
+            self.settings.auto_rotate_wide_pages,
+        )
     }
 
     /// Maps a box in page coordinates (fractions of the page, as links, text and
@@ -154,6 +190,34 @@ impl DdPdfApp {
             bounds,
         )
     }
+}
+
+/// The 90th percentile of the page height ratios (so a few tall pages do not
+/// set the row height), or the usual page shape when there are none.
+fn tall_end_ratio(ratios: impl Iterator<Item = f32>) -> f32 {
+    const BUCKET: f32 = 0.01;
+    const BUCKETS: usize = 800;
+    let mut counts = vec![0_u32; BUCKETS + 1];
+    let mut known = 0_u32;
+    for ratio in ratios {
+        let bucket = ((ratio.clamp(0.2, 8.0) / BUCKET).ceil() as usize).min(BUCKETS);
+        counts[bucket] += 1;
+        known += 1;
+    }
+    if known == 0 {
+        return 1.42;
+    }
+    // The bucket holding the percentile, by its upper edge so that the page fits.
+    let wanted = (known * 9).div_ceil(10);
+    let mut seen = 0;
+    let bucket = counts
+        .iter()
+        .position(|count| {
+            seen += count;
+            seen >= wanted
+        })
+        .unwrap_or(BUCKETS);
+    (bucket as f32 * BUCKET).clamp(0.2, 8.0)
 }
 
 /// Keep the document point under the mouse at the same screen position while zooming.
@@ -240,4 +304,33 @@ pub(in crate::app) fn scroll_offset_after_hand_drag(
         (current_offset.x - pointer_delta.x).max(0.0),
         (current_offset.y - pointer_delta.y).max(0.0),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tall_end_ratio;
+
+    #[test]
+    fn a_few_tall_pages_do_not_set_the_row_height() {
+        let mut ratios = vec![1.30_f32; 95];
+        ratios.extend([2.4; 5]);
+        let ratio = tall_end_ratio(ratios.into_iter());
+        assert!((1.29..=1.32).contains(&ratio), "{ratio}");
+    }
+
+    #[test]
+    fn square_and_landscape_pages_get_rows_that_fit_them() {
+        // The old floor of 1.42 would have left a third of every row empty.
+        let ratio = tall_end_ratio(std::iter::repeat_n(1.0_f32, 20));
+        assert!((0.99..=1.02).contains(&ratio), "{ratio}");
+        let ratio = tall_end_ratio(std::iter::repeat_n(0.7_f32, 20));
+        assert!((0.69..=0.72).contains(&ratio), "{ratio}");
+    }
+
+    #[test]
+    fn mixed_pages_use_the_taller_shape_and_nothing_known_the_usual_one() {
+        let ratios = [0.7_f32, 1.4].into_iter().cycle().take(40);
+        assert!(tall_end_ratio(ratios) >= 1.4);
+        assert!((tall_end_ratio(std::iter::empty()) - 1.42).abs() < f32::EPSILON);
+    }
 }

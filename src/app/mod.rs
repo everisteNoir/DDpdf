@@ -71,7 +71,7 @@ const TILE_MAX_DIMENSION: i32 = 16_000;
 const MAX_PENDING_TILES: usize = 16;
 const BASE_DISPLAY_WIDTH: f32 = 900.0;
 const PAGE_GAP: f32 = 12.0;
-const ROW_GAP: f32 = 10.0;
+const ROW_GAP: f32 = 6.0;
 const DETAILS_OUTLINE: u8 = 1 << 0;
 const DETAILS_METADATA: u8 = 1 << 1;
 const DETAILS_ATTACHMENTS: u8 = 1 << 2;
@@ -179,6 +179,9 @@ pub struct DdPdfApp {
     pending_tab_scroll_offset: Option<Vec2>,
     pending_tab_scroll_fraction: Option<f32>,
     last_target_width: i32,
+    /// Row height over page width for this frame (see `update_page_height_ratio`).
+    page_height_ratio: f32,
+    page_height_signature: Option<layout::PageHeightSignature>,
     show_search: bool,
     search_query: String,
     last_search_query: String,
@@ -346,6 +349,8 @@ impl DdPdfApp {
             pending_tab_scroll_offset: None,
             pending_tab_scroll_fraction: None,
             last_target_width: 1200,
+            page_height_ratio: 1.42,
+            page_height_signature: None,
             show_search: false,
             search_query: String::new(),
             last_search_query: String::new(),

@@ -74,10 +74,11 @@ pub fn transform_rgba(pixels: &mut [u8], mode: ColorMode, options: ColorOptions)
     // mode are tabulated once per call with the same formulas as
     // `transform_pixel`. Other pixels reuse the previous result when equal.
     let tables = ToneTables::new(mode, options);
-    let mut gray = [[0_u8; 3]; 256];
+    // Each gray value's result, packed as the low three bytes of a pixel.
+    let mut gray = [0_u32; 256];
     for (value, entry) in gray.iter_mut().enumerate() {
         let value = value as u8;
-        *entry = transform_pixel([value; 3], mode, options, &tables);
+        *entry = pack(transform_pixel([value; 3], mode, options, &tables));
     }
     // The mapping is per pixel, so a large raster is split across a few
     // threads without changing any result.
@@ -93,9 +94,16 @@ pub fn transform_rgba(pixels: &mut [u8], mode: ColorMode, options: ColorOptions)
     // Chunk boundaries stay on whole pixels (multiples of four bytes).
     let chunk_len = pixels.len().div_ceil(threads).next_multiple_of(4);
     std::thread::scope(|scope| {
-        for chunk in pixels.chunks_mut(chunk_len) {
+        let mut chunks = pixels.chunks_mut(chunk_len);
+        // The calling thread takes the first chunk itself instead of waiting
+        // for threads that were started for all of them.
+        let first = chunks.next();
+        for chunk in chunks {
             let (tables, gray) = (&tables, &gray);
             scope.spawn(move || transform_chunk(chunk, mode, options, tables, gray));
+        }
+        if let Some(chunk) = first {
+            transform_chunk(chunk, mode, options, &tables, &gray);
         }
     });
 }
@@ -110,26 +118,60 @@ fn transform_chunk(
     mode: ColorMode,
     options: ColorOptions,
     tables: &ToneTables,
-    gray: &[[u8; 3]; 256],
+    gray: &[u32; 256],
 ) {
-    let mut last_source = [0_u8; 3];
-    let mut last_result = [0_u8; 3];
-    let mut have_last = false;
-    for pixel in pixels.as_chunks_mut::<4>().0 {
-        if pixel[3] == 0 {
+    // One loop per mode: the mode is a constant inside each, so the match in
+    // `transform_pixel` is resolved at compile time instead of per pixel.
+    macro_rules! per_mode {
+        ($($mode:ident),*) => {
+            match mode {
+                ColorMode::Original => {}
+                $(ColorMode::$mode => recolor(pixels, gray, |source| {
+                    transform_pixel(source, ColorMode::$mode, options, tables)
+                }),)*
+            }
+        };
+    }
+    per_mode!(
+        SmartDark,
+        WarmPaper,
+        FullInvert,
+        Custom,
+        MathDark,
+        MathPaper,
+        AdaptiveInvert
+    );
+}
+
+fn pack(rgb: [u8; 3]) -> u32 {
+    u32::from_le_bytes([rgb[0], rgb[1], rgb[2], 0])
+}
+
+/// Recolours every non-transparent pixel: gray ones from the table, the others
+/// with `map`, which is skipped for a run of equal pixels.
+#[inline(always)]
+fn recolor(pixels: &mut [u8], gray: &[u32; 256], map: impl Fn([u8; 3]) -> [u8; 3]) {
+    // No colour pixel has the top byte set, so this never matches at first.
+    let (mut last_source, mut last_result) = (u32::MAX, 0_u32);
+    for bytes in pixels.as_chunks_mut::<4>().0 {
+        let pixel = u32::from_le_bytes(*bytes);
+        let alpha = pixel & 0xFF00_0000;
+        if alpha == 0 {
             continue;
         }
-        let source = [pixel[0], pixel[1], pixel[2]];
-        if source[0] == source[1] && source[1] == source[2] {
-            pixel[..3].copy_from_slice(&gray[usize::from(source[0])]);
-            continue;
-        }
-        if !have_last || source != last_source {
-            last_result = transform_pixel(source, mode, options, tables);
-            last_source = source;
-            have_last = true;
-        }
-        pixel[..3].copy_from_slice(&last_result);
+        let [r, g, b, _] = pixel.to_le_bytes();
+        // One test for "gray" (a single branch, taken by nearly every pixel of
+        // a page of text) instead of two comparisons.
+        let result = if (r ^ g) | (g ^ b) == 0 {
+            gray[usize::from(r)]
+        } else if pixel & 0x00FF_FFFF == last_source {
+            last_result
+        } else {
+            let result = pack(map([r, g, b]));
+            (last_source, last_result) = (pixel & 0x00FF_FFFF, result);
+            result
+        };
+        *bytes = (result | alpha).to_le_bytes();
     }
 }
 
@@ -138,6 +180,9 @@ struct ToneTables {
     /// Smart Dark's mid-gray ramp; Warm Paper and Custom's blend between
     /// foreground and background.
     values: [[u8; 3]; 256],
+    /// Math Dark: how far a coloured pixel of each luminance is lifted towards
+    /// white, as a 16-bit fraction.
+    lift: [u32; 256],
 }
 
 impl ToneTables {
@@ -166,11 +211,17 @@ impl ToneTables {
                 ColorMode::Original | ColorMode::FullInvert | ColorMode::AdaptiveInvert => [0; 3],
             };
         }
-        Self { values }
+        let mut lift = [0_u32; 256];
+        for (luminance, entry) in lift.iter_mut().enumerate().take(MATH_DARK_MIN_LUMINANCE) {
+            let rest = 255 - luminance as u32;
+            *entry =
+                (((MATH_DARK_MIN_LUMINANCE as u32 - luminance as u32) << 16) + rest / 2) / rest;
+        }
+        Self { values, lift }
     }
 }
 
-#[inline]
+#[inline(always)]
 fn transform_pixel(
     source: [u8; 3],
     mode: ColorMode,
@@ -210,7 +261,7 @@ fn transform_pixel(
         }
         ColorMode::MathDark => {
             if options.preserve_color_pixels && chroma > 24 {
-                math_dark_accent(source, luminance)
+                math_dark_accent(source, luminance, tables)
             } else {
                 tables.values[usize::from(luminance)]
             }
@@ -224,17 +275,23 @@ const MATH_DARK_TEXT: [u8; 3] = [228, 228, 222];
 const MATH_PAPER_BACKGROUND: [u8; 3] = [250, 247, 238];
 const MATH_PAPER_TEXT: [u8; 3] = [28, 28, 32];
 
+/// Luminance below which Math Dark lifts a coloured pixel.
+const MATH_DARK_MIN_LUMINANCE: usize = 150;
+
 /// A coloured pixel (a graph line, a highlighted term) on the dark surface:
 /// dark saturated colours are lifted towards white until they read, keeping
 /// their hue; bright saturated fills are dimmed so they do not glare.
-fn math_dark_accent(source: [u8; 3], luminance: u8) -> [u8; 3] {
-    const MIN_LUMINANCE: f32 = 150.0;
-    let l = f32::from(luminance);
-    if l < MIN_LUMINANCE {
-        let lift = (MIN_LUMINANCE - l) / (255.0 - l);
-        source.map(|c| (f32::from(c) + (255.0 - f32::from(c)) * lift).round() as u8)
+#[inline(always)]
+fn math_dark_accent(source: [u8; 3], luminance: u8, tables: &ToneTables) -> [u8; 3] {
+    if usize::from(luminance) < MATH_DARK_MIN_LUMINANCE {
+        let lift = tables.lift[usize::from(luminance)];
+        source.map(|c| {
+            let c = u32::from(c);
+            (c + (((255 - c) * lift + 32_768) >> 16)) as u8
+        })
     } else if luminance > 200 {
-        source.map(|c| (f32::from(c) * 0.6).round() as u8)
+        // Sixty per cent, rounded.
+        source.map(|c| ((u32::from(c) * 6 + 5) / 10) as u8)
     } else {
         source
     }
@@ -303,12 +360,48 @@ mod tests {
 
     #[test]
     fn math_dark_lifts_dark_colours_keeps_hue_and_dims_bright_fills() {
-        let dark_blue = math_dark_accent([20, 30, 160], 40);
+        let tables = ToneTables::new(ColorMode::MathDark, ColorOptions::default());
+        let dark_blue = math_dark_accent([20, 30, 160], 40, &tables);
         assert!(dark_blue[2] > dark_blue[0] && dark_blue[2] > dark_blue[1]);
         assert!(dark_blue.iter().map(|&c| u32::from(c)).sum::<u32>() > 20 + 30 + 160 + 150);
-        let yellow = math_dark_accent([255, 255, 80], 240);
+        let yellow = math_dark_accent([255, 255, 80], 240, &tables);
         assert!(yellow[0] < 255 && yellow[2] < 80);
-        assert_eq!(math_dark_accent([200, 120, 40], 160), [200, 120, 40]);
+        assert_eq!(
+            math_dark_accent([200, 120, 40], 160, &tables),
+            [200, 120, 40]
+        );
+    }
+
+    /// The fixed-point lift stays within one level of the formula it implements.
+    #[test]
+    fn math_dark_accent_matches_its_formula_within_one_level() {
+        let tables = ToneTables::new(ColorMode::MathDark, ColorOptions::default());
+        for luminance in 0..=255_u8 {
+            for source in [
+                [0, 0, 0],
+                [255, 0, 90],
+                [20, 30, 160],
+                [200, 120, 40],
+                [255; 3],
+            ] {
+                let l = f32::from(luminance);
+                let expected = if l < 150.0 {
+                    let lift = (150.0 - l) / (255.0 - l);
+                    source.map(|c| (f32::from(c) + (255.0 - f32::from(c)) * lift).round() as u8)
+                } else if luminance > 200 {
+                    source.map(|c| (f32::from(c) * 0.6).round() as u8)
+                } else {
+                    source
+                };
+                let actual = math_dark_accent(source, luminance, &tables);
+                for (a, e) in actual.iter().zip(expected) {
+                    assert!(
+                        a.abs_diff(e) <= 1,
+                        "{luminance} {source:?}: {actual:?} vs {expected:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -320,7 +413,12 @@ mod tests {
     }
 
     /// The straightforward per-pixel implementation the table version replaced.
-    fn reference(source: [u8; 3], mode: ColorMode, options: ColorOptions) -> [u8; 3] {
+    fn reference(
+        source: [u8; 3],
+        mode: ColorMode,
+        options: ColorOptions,
+        tables: &ToneTables,
+    ) -> [u8; 3] {
         let max = source[0].max(source[1]).max(source[2]);
         let min = source[0].min(source[1]).min(source[2]);
         let chroma = max.saturating_sub(min);
@@ -370,7 +468,7 @@ mod tests {
             }
             ColorMode::MathDark => {
                 if options.preserve_color_pixels && chroma > 24 {
-                    math_dark_accent(source, luminance)
+                    math_dark_accent(source, luminance, tables)
                 } else {
                     map_neutral_tone(source, luminance, MATH_DARK_BACKGROUND, MATH_DARK_TEXT)
                 }
@@ -406,13 +504,14 @@ mod tests {
         source_pixels.push([9, 9, 9, 0]);
         for mode in ColorMode::ALL {
             for options in option_sets {
+                let tables = ToneTables::new(mode, options);
                 let mut pixels: Vec<u8> = source_pixels.iter().flatten().copied().collect();
                 transform_rgba(&mut pixels, mode, options);
                 for (source, result) in source_pixels.iter().zip(pixels.as_chunks::<4>().0) {
                     let expected = if source[3] == 0 {
                         [source[0], source[1], source[2]]
                     } else {
-                        reference([source[0], source[1], source[2]], mode, options)
+                        reference([source[0], source[1], source[2]], mode, options, &tables)
                     };
                     assert_eq!(
                         &result[..3],
@@ -421,6 +520,65 @@ mod tests {
                     );
                     assert_eq!(result[3], source[3], "alpha must not change");
                 }
+            }
+        }
+    }
+
+    /// Throughput of the recolouring: `cargo test --release bench_transform -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn bench_transform_throughput() {
+        let count = 3_600_000;
+        let mut seed = 12345_u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            seed >> 8
+        };
+        // A text page: mostly white, some anti-aliased gray, a little colour.
+        let text: Vec<u8> = (0..count)
+            .flat_map(|_| {
+                let roll = next() % 100;
+                let v = (next() % 256) as u8;
+                match roll {
+                    0..=91 => [255, 255, 255, 255],
+                    92..=97 => [v, v, v, 255],
+                    _ => [v, (v / 2).wrapping_add(40), 200, 255],
+                }
+            })
+            .collect();
+        // A photograph: colour almost everywhere, smooth with a little noise.
+        let photo: Vec<u8> = (0..count)
+            .flat_map(|index| {
+                let (x, y) = (index % 1800, index / 1800);
+                let noise = (next() % 5) as usize;
+                [
+                    ((x / 8 + y / 16 + noise) % 256) as u8,
+                    ((x / 5 + y / 7 + noise) % 256) as u8,
+                    ((x / 11 + y / 3 + noise) % 256) as u8,
+                    255,
+                ]
+            })
+            .collect();
+        for (label, source) in [("text page", &text), ("photograph", &photo)] {
+            for mode in ColorMode::ALL {
+                let mut pixels = source.clone();
+                transform_rgba(&mut pixels, mode, ColorOptions::default());
+                let started = std::time::Instant::now();
+                for _ in 0..10 {
+                    pixels.copy_from_slice(source);
+                    transform_rgba(&mut pixels, mode, ColorOptions::default());
+                }
+                let threaded = started.elapsed().as_secs_f64() * 100.0;
+                // The same pixels in pieces too small to be split across threads.
+                let started = std::time::Instant::now();
+                for _ in 0..10 {
+                    pixels.copy_from_slice(source);
+                    for piece in pixels.chunks_mut(PARALLEL_MIN_BYTES - 4) {
+                        transform_rgba(piece, mode, ColorOptions::default());
+                    }
+                }
+                let single = started.elapsed().as_secs_f64() * 100.0;
+                println!("{label:11} {mode:?}: {threaded:.2} ms with threads, {single:.2} ms on one thread (per 3.6 MP)");
             }
         }
     }
@@ -448,6 +606,7 @@ mod tests {
             ColorMode::WarmPaper,
             ColorMode::FullInvert,
         ] {
+            let tables = ToneTables::new(mode, ColorOptions::default());
             let mut threaded = pixels.clone();
             transform_rgba(&mut threaded, mode, ColorOptions::default());
             let mut expected = pixels.clone();
@@ -457,6 +616,7 @@ mod tests {
                         [pixel[0], pixel[1], pixel[2]],
                         mode,
                         ColorOptions::default(),
+                        &tables,
                     );
                     pixel[..3].copy_from_slice(&result);
                 }

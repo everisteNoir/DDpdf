@@ -1,8 +1,8 @@
 # DDpdf — Project Plan
 
 > **Status snapshot:** 2026-11-28  
-> **Current code baseline discussed in this plan:** `1.0.0` (this plan predates the Hayro engine; see `docs/hayro-migration.md`).
-> **Release:** `1.0.0` — pure-Rust PDF engine.
+> **Current code baseline discussed in this plan:** `1.1.0` (this plan predates the Hayro engine; see `docs/hayro-migration.md`).
+> **Release:** `1.1.0` — reading mathematics (Smart Margin, two-column reading, maths colour profiles); `1.0.0` was the pure-Rust PDF engine.
 
 ## Product definition
 
@@ -26,7 +26,7 @@ Out of scope for this reader project: the former infinite canvas, snipping-to-ca
 - The portable ZIP has been created and manually tested by the maintainer.
 - The Inno Setup installer has been built and installed/tested locally.
 - GitHub Actions CI and tagged Windows release workflows have been configured; a GitHub Release workflow has completed successfully in the current release process.
-- The last explicitly discussed application version is `0.3.2`. The next planned release is `0.3.3`, which must include only changes that have passed the release checklist.
+- The current application version is `1.1.0`. The next release must include only changes that have passed the release checklist.
 - The most recent reported local test run passed **35 tests**. Treat this as a snapshot, not a permanent test-count requirement; the suite may grow.
 - The application has a customizable shortcut system, application-icon selection in Settings, and a system-font option for PDF filenames. The final dragon artwork/asset set is maintained separately from the Rust behavior and can be updated without redesigning the reader architecture.
 
@@ -35,7 +35,7 @@ Out of scope for this reader project: the former infinite canvas, snipping-to-ca
 - Keep `Cargo.lock` committed because DDpdf is an application.
 - Use `--locked` for CI and release builds.
 - Do not push a version tag until the corresponding `main` commit passes CI and the portable/installer packages have been verified.
-- A Git tag such as `v0.3.3` triggers the Windows release workflow. A tag is not itself a completed GitHub Release; verify the workflow run and release assets.
+- A Git tag such as `v1.1.0` triggers the Windows release workflow. A tag is not itself a completed GitHub Release; verify the workflow run and release assets.
 - Each Windows release should include:
   - `DDpdf-<version>-windows-x64-portable.zip`
   - `DDpdf-Setup-<version>-x64.exe`
@@ -287,7 +287,7 @@ Before creating a release tag:
 7. Run the portable and installer packaging scripts.
 8. Test both packages on a clean Windows machine/VM.
 9. Commit and push all release source changes to `main`; wait for CI to pass.
-10. Create and push the version tag (for example, `v0.3.3`).
+10. Create and push the version tag (for example, `v1.1.0`).
 11. Verify the tagged Release workflow succeeds and that the GitHub Release contains Portable ZIP, Installer and `SHA256SUMS.txt`.
 12. Install the published installer and verify the published Portable ZIP, not only local build outputs.
 
