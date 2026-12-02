@@ -134,6 +134,46 @@ impl<'p> HayroDocument<'p> {
     }
 }
 
+/// A page's characters with their boxes as fractions of the page, for search.
+/// Boxes are stored as `u16` (precision about 1/65535 of the page) so a long
+/// book's text stays small: 12 bytes per character.
+pub(super) struct SearchText {
+    pub chars: Vec<char>,
+    bounds: Vec<[u16; 4]>,
+}
+
+/// Marks characters without a box (inferred spaces and line breaks).
+const NO_BOX: [u16; 4] = [u16::MAX; 4];
+
+impl SearchText {
+    pub(super) fn bounds(&self, index: usize) -> Option<[f32; 4]> {
+        let bounds = *self.bounds.get(index)?;
+        (bounds != NO_BOX).then(|| bounds.map(|value| f32::from(value) / f32::from(u16::MAX)))
+    }
+}
+
+pub(super) fn search_text(glyphs: &[PageGlyph], width: f32, height: f32) -> SearchText {
+    let quantize = |value: f32, extent: f32| {
+        ((value / extent).clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16
+    };
+    let laid_out = layout(glyphs);
+    let mut chars = Vec::with_capacity(laid_out.len());
+    let mut bounds = Vec::with_capacity(laid_out.len());
+    for (character, bounding_box) in laid_out {
+        chars.push(character);
+        bounds.push(match bounding_box {
+            Some([x0, y0, x1, y1]) => [
+                quantize(x0, width),
+                quantize(y0, height),
+                quantize(x1, width),
+                quantize(y1, height),
+            ],
+            None => NO_BOX,
+        });
+    }
+    SearchText { chars, bounds }
+}
+
 /// Text of `glyphs`, limited to glyphs whose centre lies inside the
 /// normalized rectangle when one is given.
 pub(super) fn page_text(
@@ -252,6 +292,18 @@ mod tests {
         assert_eq!(chars.len(), 2);
         assert_eq!(chars[0].1, Some([10.0, 0.0, 14.0, 10.0]));
         assert_eq!(chars[1].1, Some([14.0, 0.0, 18.0, 10.0]));
+    }
+
+    #[test]
+    fn search_text_keeps_boxes_within_quantization_error() {
+        let glyphs = [glyph("a", 10.0, 20.0, 5.0), glyph("b", 40.0, 20.0, 5.0)];
+        let text = search_text(&glyphs, 100.0, 200.0);
+        assert_eq!(text.chars, vec!['a', ' ', 'b']);
+        let [x0, y0, x1, y1] = text.bounds(0).expect("glyph box");
+        assert!((x0 - 0.10).abs() < 1e-4 && (x1 - 0.15).abs() < 1e-4);
+        assert!((y0 - 0.10).abs() < 1e-4 && (y1 - 0.15).abs() < 1e-4);
+        assert!(text.bounds(1).is_none(), "inferred spaces have no box");
+        assert!(text.bounds(99).is_none());
     }
 
     #[test]

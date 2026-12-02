@@ -221,33 +221,21 @@ fn damaged_files_fail_to_open_with_a_message() {
 }
 
 #[test]
-fn text_cache_evicts_oldest_pages_within_its_budget() {
-    use super::text::PageGlyph;
-    let page = |count: usize| {
-        Rc::new(vec![
-            PageGlyph {
-                text: "a".to_owned(),
-                bounds: [0.0, 0.0, 1.0, 1.0],
-            };
-            count
-        ])
-    };
-    let mut cache = TextCache::default();
-    cache.insert(0, page(TEXT_CACHE_GLYPH_BUDGET / 2));
-    cache.insert(1, page(TEXT_CACHE_GLYPH_BUDGET / 2));
-    assert_eq!(cache.pages.len(), 2);
-    cache.insert(2, page(TEXT_CACHE_GLYPH_BUDGET / 4));
-    assert!(
-        !cache.pages.contains_key(&0),
-        "oldest page is evicted first"
-    );
-    assert!(cache.pages.contains_key(&1) && cache.pages.contains_key(&2));
-    assert!(cache.glyphs <= TEXT_CACHE_GLYPH_BUDGET);
-    cache.insert(3, page(TEXT_CACHE_GLYPH_BUDGET + 1));
-    assert!(
-        !cache.pages.contains_key(&3),
-        "oversized pages are not kept"
-    );
+fn bounded_cache_evicts_oldest_pages_within_its_budget() {
+    let mut cache = BoundedCache::<Vec<u8>>::new(100);
+    let value = || Rc::new(Vec::new());
+    cache.insert(0, value(), 50);
+    cache.insert(1, value(), 50);
+    assert!(cache.get(0).is_some() && cache.get(1).is_some());
+    cache.insert(2, value(), 25);
+    assert!(cache.get(0).is_none(), "oldest page is evicted first");
+    assert!(cache.get(1).is_some() && cache.get(2).is_some());
+    assert_eq!(cache.used(), 75);
+    cache.insert(3, value(), 101);
+    assert!(cache.get(3).is_none(), "oversized values are not kept");
+    // Re-inserting a page replaces it instead of double counting its cost.
+    cache.insert(2, value(), 10);
+    assert_eq!(cache.used(), 60);
 }
 
 #[test]
@@ -347,4 +335,68 @@ fn tiles_of_an_expensive_page_match_tile_by_tile_rendering() {
             "mirror={mirror} rotation={rotation}: cached tile differs by {largest}"
         );
     }
+}
+
+/// A PDF whose page `n` (1-based) shows the text "marker n end".
+fn numbered_pages_pdf(pages: usize) -> Vec<u8> {
+    let font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec();
+    let mut bodies: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        Vec::new(),
+        font,
+    ];
+    let mut kids = String::new();
+    for page in 0..pages {
+        let page_object = 4 + page * 2;
+        kids.push_str(&format!("{page_object} 0 R "));
+        bodies.push(
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents {} 0 R /Resources << /Font << /F1 3 0 R >> >> >>",
+                page_object + 1
+            )
+            .into_bytes(),
+        );
+        let content = format!("BT /F1 12 Tf 20 50 Td (marker {} end) Tj ET", page + 1);
+        bodies.push(
+            [
+                format!(
+                    "<< /Length {} >>
+stream
+",
+                    content.len()
+                )
+                .into_bytes(),
+                content.into_bytes(),
+                b"
+endstream"
+                    .to_vec(),
+            ]
+            .concat(),
+        );
+    }
+    bodies[1] = format!("<< /Type /Pages /Kids [{kids}] /Count {pages} >>").into_bytes();
+    let objects: Vec<&[u8]> = bodies.iter().map(Vec::as_slice).collect();
+    build_pdf(&objects, "")
+}
+
+#[test]
+fn parallel_search_finds_the_same_hits_as_sequential_search() {
+    let pdf = Pdf::new(Arc::new(numbered_pages_pdf(60))).expect("numbered PDF parses");
+    let document = HayroDocument::new(&pdf);
+    // More pages than SEARCH_PARALLEL_MIN_PAGES, so the first search prefills
+    // the cache on several threads.
+    let hits = document.search("marker 37 end", false, false);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].page_index, 36);
+    assert!(
+        document.search_pages.borrow().get(59).is_some(),
+        "the whole document's text should now be cached"
+    );
+    // Every page reports its own number once, in page order.
+    let all = document.search("marker", false, false);
+    assert_eq!(all.len(), 60);
+    assert!(all.iter().enumerate().all(|(i, hit)| hit.page_index == i));
+    // A later search is answered from the cache with the same boxes.
+    let again = document.search("marker 37 end", false, false);
+    assert_eq!(again[0].bounds, hits[0].bounds);
 }

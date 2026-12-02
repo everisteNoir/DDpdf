@@ -3,10 +3,12 @@
 //! extracts text with glyph boxes. Document-level data (outline, links,
 //! attachments, signatures) is read directly from the PDF object graph.
 
+mod cache;
 mod objects;
 mod render;
 mod text;
 
+use self::cache::BoundedCache;
 use super::backend::{BackendKind, PdfDocumentBackend, PdfEngine, RenderError, RenderedPage};
 use super::search::SearchQuery;
 use super::{
@@ -19,7 +21,7 @@ use hayro::hayro_syntax::{LoadPdfError, Pdf};
 use hayro::vello_cpu::{RenderContext, RenderSettings as RasterSettings, Resources};
 use hayro::RenderCache;
 use std::cell::{OnceCell, RefCell};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::rc::Rc;
@@ -93,37 +95,19 @@ fn new_render_context() -> RenderContext {
     )
 }
 
-/// Total glyphs kept in the per-document text cache (a few tens of MiB at most).
-/// Pages are evicted oldest-first; the interpreter pass that fills the cache
-/// is what makes repeated searches and selections slow.
+/// Total glyphs kept in the per-document text cache used for selection and
+/// copying (a few tens of MiB at most). Pages are evicted oldest-first.
 const TEXT_CACHE_GLYPH_BUDGET: usize = 250_000;
-
-#[derive(Default)]
-struct TextCache {
-    pages: HashMap<usize, Rc<Vec<text::PageGlyph>>>,
-    order: VecDeque<usize>,
-    glyphs: usize,
-}
-
-impl TextCache {
-    fn insert(&mut self, page_index: usize, glyphs: Rc<Vec<text::PageGlyph>>) {
-        // A single page larger than the budget is returned but never kept.
-        if glyphs.len() > TEXT_CACHE_GLYPH_BUDGET {
-            return;
-        }
-        while self.glyphs + glyphs.len() > TEXT_CACHE_GLYPH_BUDGET {
-            let Some(oldest) = self.order.pop_front() else {
-                break;
-            };
-            if let Some(evicted) = self.pages.remove(&oldest) {
-                self.glyphs -= evicted.len();
-            }
-        }
-        self.glyphs += glyphs.len();
-        self.order.push_back(page_index);
-        self.pages.insert(page_index, glyphs);
-    }
-}
+/// Characters kept in the compact search cache (12 bytes each, so about
+/// 24 MiB at the limit). A full search of a long book is dominated by
+/// interpreting every page; once its text is cached, further searches are
+/// nearly instant.
+const SEARCH_CACHE_CHAR_BUDGET: usize = 2_000_000;
+/// Pages interpreted together by the parallel search prefill; bounds the
+/// transient memory a worker round can hold.
+const SEARCH_PREFILL_ROUND: usize = 256;
+/// Fewer uncached pages than this are not worth starting threads for.
+const SEARCH_PARALLEL_MIN_PAGES: usize = 24;
 
 pub(super) struct HayroDocument<'p> {
     pdf: &'p Pdf,
@@ -135,7 +119,8 @@ pub(super) struct HayroDocument<'p> {
     context: RefCell<RenderContext>,
     resources: RefCell<Resources>,
     page_ids: OnceCell<HashMap<ObjectIdentifier, usize>>,
-    text_pages: RefCell<TextCache>,
+    text_pages: RefCell<BoundedCache<Vec<text::PageGlyph>>>,
+    search_pages: RefCell<BoundedCache<text::SearchText>>,
     named_dests: OnceCell<HashMap<Vec<u8>, hayro::hayro_syntax::object::Object<'p>>>,
     link_pages: RefCell<HashMap<usize, Vec<PdfLinkArea>>>,
     /// Pages whose tiles were slow to render; see `render::SLOW_TILE`.
@@ -153,7 +138,8 @@ impl<'p> HayroDocument<'p> {
             context: RefCell::new(new_render_context()),
             resources: RefCell::new(Resources::default()),
             page_ids: OnceCell::new(),
-            text_pages: RefCell::new(TextCache::default()),
+            text_pages: RefCell::new(BoundedCache::new(TEXT_CACHE_GLYPH_BUDGET)),
+            search_pages: RefCell::new(BoundedCache::new(SEARCH_CACHE_CHAR_BUDGET)),
             named_dests: OnceCell::new(),
             link_pages: RefCell::new(HashMap::new()),
             heavy_pages: RefCell::new(HashSet::new()),
@@ -177,14 +163,83 @@ impl<'p> HayroDocument<'p> {
         page_index: usize,
         page: &Page<'p>,
     ) -> Option<Rc<Vec<text::PageGlyph>>> {
-        if let Some(glyphs) = self.text_pages.borrow().pages.get(&page_index) {
-            return Some(Rc::clone(glyphs));
+        if let Some(glyphs) = self.text_pages.borrow().get(page_index) {
+            return Some(glyphs);
         }
         let glyphs = Rc::new(self.page_glyphs(page)?);
         self.text_pages
             .borrow_mut()
-            .insert(page_index, Rc::clone(&glyphs));
+            .insert(page_index, Rc::clone(&glyphs), glyphs.len());
         Some(glyphs)
+    }
+
+    /// Compact searchable text of a page, interpreted at most once while it
+    /// stays in the cache.
+    fn cached_search_text(
+        &self,
+        page_index: usize,
+        page: &Page<'p>,
+    ) -> Option<Rc<text::SearchText>> {
+        if let Some(text) = self.search_pages.borrow().get(page_index) {
+            return Some(text);
+        }
+        let [width, height] = Self::page_size(page);
+        let text = Rc::new(text::search_text(&self.page_glyphs(page)?, width, height));
+        let cost = text.chars.len();
+        self.search_pages
+            .borrow_mut()
+            .insert(page_index, Rc::clone(&text), cost);
+        Some(text)
+    }
+
+    /// Fills the search cache for `pages` using several threads. Each worker
+    /// opens its own parse of the same file bytes, so no engine object crosses
+    /// threads. This is only an accelerator: pages it skips or fails on are
+    /// interpreted later by `cached_search_text`, with identical results.
+    fn prefill_search_cache(&self, pages: std::ops::Range<usize>) {
+        let missing: Vec<usize> = pages
+            .filter(|index| *index < self.page_count())
+            .filter(|index| self.search_pages.borrow().get(*index).is_none())
+            .collect();
+        let workers = usize::from(render_thread_count()) + 1;
+        if workers < 2 || missing.len() < SEARCH_PARALLEL_MIN_PAGES {
+            return;
+        }
+        let data = self.pdf.data().clone();
+        let results: Vec<(usize, text::SearchText)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|worker| {
+                    let data = data.clone();
+                    let missing = &missing;
+                    scope.spawn(move || {
+                        let Ok(pdf) = Pdf::new(data) else {
+                            return Vec::new();
+                        };
+                        let document = HayroDocument::new(&pdf);
+                        let mut done = Vec::new();
+                        for &index in missing.iter().skip(worker).step_by(workers) {
+                            let Some(page) = document.page(index) else {
+                                continue;
+                            };
+                            let [width, height] = Self::page_size(page);
+                            if let Some(glyphs) = document.page_glyphs(page) {
+                                done.push((index, text::search_text(&glyphs, width, height)));
+                            }
+                        }
+                        done
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|handle| handle.join().unwrap_or_default())
+                .collect()
+        });
+        let mut cache = self.search_pages.borrow_mut();
+        for (index, text) in results {
+            let cost = text.chars.len();
+            cache.insert(index, Rc::new(text), cost);
+        }
     }
 
     /// Maps page-object identifiers to page indices, for link and outline targets.
@@ -247,30 +302,19 @@ impl PdfDocumentBackend for HayroDocument<'_> {
         };
         let mut hits = Vec::new();
         for page_index in 0..self.page_count() {
+            if page_index % SEARCH_PREFILL_ROUND == 0 {
+                // Interpret the next round of pages on several threads at once;
+                // the loop below then finds their text already cached.
+                self.prefill_search_cache(page_index..page_index + SEARCH_PREFILL_ROUND);
+            }
             let Some(page) = self.page(page_index) else {
                 continue;
             };
-            let Some(glyphs) = self.cached_page_glyphs(page_index, page) else {
+            let Some(text) = self.cached_search_text(page_index, page) else {
                 continue;
             };
-            let [width, height] = Self::page_size(page);
-            let (chars, bounds): (Vec<char>, Vec<Option<[f32; 4]>>) =
-                text::layout(&glyphs).into_iter().unzip();
-            let glyph_bounds = |offset: usize| {
-                bounds
-                    .get(offset)
-                    .copied()
-                    .flatten()
-                    .map(|[x0, y0, x1, y1]| {
-                        [
-                            (x0 / width).clamp(0.0, 1.0),
-                            (y0 / height).clamp(0.0, 1.0),
-                            (x1 / width).clamp(0.0, 1.0),
-                            (y1 / height).clamp(0.0, 1.0),
-                        ]
-                    })
-            };
-            if query.search_page(page_index, &chars, glyph_bounds, &mut hits) {
+            let glyph_bounds = |offset: usize| text.bounds(offset);
+            if query.search_page(page_index, &text.chars, glyph_bounds, &mut hits) {
                 break;
             }
         }

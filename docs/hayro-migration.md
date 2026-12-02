@@ -182,6 +182,12 @@ What was tried (build without LTO, three documents, back-to-back):
 | Colour transform | Per-pixel floating point; Warm Paper 152 ms per 1200×1600 page, Smart Dark 17 ms | 256-entry tables (gray pixels), previous-result reuse, up to 3 threads for large rasters: 3–5 ms, output proven bit-identical to the old code by tests |
 | Skip the alpha pass | The raster is opaque by construction (opaque white, drawn over) | **Kept**; a test asserts every page pixel is opaque |
 | `lto = "fat"` instead of `"thin"` | Not consistently faster (Smart Dark 537 → 684 ms); executable 5 % smaller | **Not adopted** |
+| Tile cache for expensive pages (found with two further local books of 454 and 243 pages, not part of the repository) | A page of large JPEGs took about 110 ms **per tile**, because Hayro re-decodes images for every tile. A tile slower than 20 ms now marks its page; later tiles are cut from one cached full-page raster (at most 16 M pixels) | **Kept**: tile benchmark on the 454-page book 4128 → 958 ms; other documents unchanged |
+| Compact search cache (12 bytes per character, 2 M character cap, about 24 MiB) | Searching a long book re-interpreted every page each time (752 ms for 454 pages), because the glyph cache holds only 250 000 glyphs and a sequential scan never hits a smaller FIFO cache | **Kept**: a repeated or different search of the same book 752 → 10–25 ms |
+| Parallel first search (workers re-open the same file bytes and interpret pages concurrently, 256-page rounds) | First full search of the 454-page book about 960 → 435 ms; 243-page book 497 → 181 ms; results are tested equal to the sequential path, and failures fall back to it | **Kept** |
+| `hayro-syntax` `unsafe` feature, re-tested on pages of 2550 px JPEGs | Still within noise (run-to-run swings of ±30 % were larger than any difference) | **Not enabled** |
+| Separate single-thread context for tiles and thumbnails | Median of 9 runs: tiles 474 → 470 ms and 756 → 711 ms; a thread-count sweep (0 vs 3 workers) had suggested up to 11 % | **Reverted**: not distinguishable from noise, so not worth the extra code |
+| Coalescing or cancelling stale render requests in the worker | The UI already caps pending page and tile requests, and dropping queued requests would leave its pending-sets stale | **Not done** |
 
 Release executable sizes (stripped, thin LTO, Windows x64):
 
@@ -228,8 +234,8 @@ Already done: the default build, `scripts/`, `build-installer.ps1`,
 
 ## Follow-ups noticed during the migration
 
-- Hayro re-interprets a page's content stream for every tile. A page cache of
-  the interpreter's output would help very large pages; measure first.
+- Hayro re-interprets a page's content stream for every tile of an ordinary page too; only pages detected as expensive use the page-raster cache.
+- Image-heavy pages remain the slowest (60–150 ms for a 2550 px JPEG page): the JPEG decoder is single-threaded inside Hayro.
 - Memory: Hayro's glyph and outline caches are unbounded (`RenderCache` has no
   clearing API in 0.9). They are dropped when the document closes.
 - Password prompts are not implemented for either engine.

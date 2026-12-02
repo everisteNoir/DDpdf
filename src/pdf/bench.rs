@@ -263,6 +263,13 @@ fn bench_document(
             millis(search_started.elapsed()),
             hits.len()
         );
+        // The same search again: shows what the engine keeps between searches.
+        let repeat_started = Instant::now();
+        let repeat_hits = document.search(query, false, false).len();
+        println!(
+            "search_repeat_ms={:.2} search_repeat_hits={repeat_hits}",
+            millis(repeat_started.elapsed())
+        );
     }
     if let Some(rss) = resident_memory_mb() {
         println!("rss_mb={rss:.1}");
