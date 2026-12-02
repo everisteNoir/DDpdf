@@ -8,7 +8,7 @@
 
 The project is inspired by the everyday reading workflow of [SumatraPDF](https://www.sumatrapdfreader.org/), while remaining an independent implementation. DDpdf does not embed or redistribute SumatraPDF source code, executables, icons, logos, or artwork. See [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md).
 
-> **Current source version: 1.0.0** — DDpdf now renders with the pure-Rust Hayro engine: one executable, no PDF library to ship.
+> **Current source version: 1.1.0** — reading mathematics: Smart Margin, two-column reading and maths colour profiles on top of the pure-Rust Hayro engine (one executable, no PDF library to ship).
 
 ## Features
 
@@ -22,12 +22,20 @@ The project is inspired by the everyday reading workflow of [SumatraPDF](https:/
 - Page rotation, mirror, automatic rotation of wide pages, fullscreen, and presentation mode.
 - Native PDF outline/bookmark navigation, virtualized thumbnails, favorites, metadata properties, and safe external/internal links.
 
+### Reading mathematics
+
+- **Smart Margin** trims blank margins page by page inside every view mode (Off, Auto, Tight, Manual), keeps headers, page numbers and the gutter, and remembers its analysis of each document between sessions.
+- **Two-column pages** can be read one column at a time (`V`; Page Down then goes left column, right column, next page).
+- **Math Dark**, **Math Paper** and **Adaptive Inversion** colour profiles that keep graph lines readable.
+- A document can keep its own colour profile, margins and zoom.
+- Details: [docs/math-reading.md](docs/math-reading.md).
+
 ### Zoom, scrolling, and interaction
 
 - Fit Page, Fit Width, Fit Height, fixed zoom presets, and manual zoom.
 - Native trackpad pinch zoom with pointer-anchored positioning and scroll-tail isolation.
 - `Ctrl` + mouse wheel and right-button + wheel zoom.
-- Faster scrolling with `Alt` + scroll.
+- Faster scrolling with `Alt` + scroll; the wheel and touchpad speed is a setting.
 - Right-button drag pan and a left-button Hand Tool (`H`, or temporary `Space` + drag).
 - Virtualized high-zoom rendering: a low-resolution full-page preview is shown while high-resolution 512×512 tiles are rendered for the visible viewport. Visible tiles are prioritized near the viewport centre.
 - Bounded texture caching and bounded background-render queues.
@@ -61,6 +69,7 @@ DDpdf changes rendered pixels for on-screen viewing. It does **not** rewrite or 
 - **Warm Paper** — map neutral pixels to a warm palette.
 - **Full Invert** — invert the rendered bitmap.
 - **Custom** — map neutral pixels between selected foreground and background colors.
+- **Math Dark**, **Math Paper** and **Adaptive Inversion** — profiles for reading mathematics (see [docs/math-reading.md](docs/math-reading.md)).
 
 The current recoloring engine is a bitmap-level prototype, not semantic or PDF-object-aware recoloring. A scanned page is commonly one raster image; a normal PDF can contain text, vector paths, shadings, and image objects. Recoloring these object classes independently remains future work.
 
@@ -179,11 +188,11 @@ To publish a new version:
 1. Update `version` in `Cargo.toml` and the corresponding release notes/changelog.
 2. Commit and push the changes to `main`.
 3. Wait for the **CI** workflow to pass.
-4. Create and push the matching tag. For the current `1.0.0` release:
+4. Create and push the matching tag. For the current `1.1.0` release:
 
    ```powershell
-   git tag -a v1.0.0 -m "DDpdf 1.0.0"
-   git push origin v1.0.0
+   git tag -a v1.1.0 -m "DDpdf 1.1.0"
+   git push origin v1.1.0
    
 5. Open the **Actions** tab and monitor **Release Windows**. When it succeeds, the Portable ZIP, Windows installer, and checksum file appear under [GitHub Releases](https://github.com/everisteNoir/DDpdf/releases).
 
@@ -250,6 +259,7 @@ The following table lists the default shortcuts. Supported actions can be reassi
 ## Project documents
 
 - [PLAN.md](PLAN.md) — milestone plan and scope.
+- [docs/math-reading.md](docs/math-reading.md) — reading mathematics: Smart Margin, two-column reading, colour profiles.
 - [docs/m1-milestones.md](docs/m1-milestones.md) — feature-by-feature reader status and the M1.1–M1.6 verification checklists.
 - [PROGRESS.md](PROGRESS.md) — implementation notes and verification record.
 - [CHANGELOG.md](CHANGELOG.md) — version history.

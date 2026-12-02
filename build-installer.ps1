@@ -2,7 +2,15 @@ $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot ".")).Path
 $IssFile = Join-Path $Root "DDpdf-Setup.iss"
-$PortableDir = Join-Path $Root "dist\DDpdf-0.3.2-windows-x64-portable"
+
+# The version comes from Cargo.toml, so this script never names an old release.
+$Manifest = Get-Content (Join-Path $Root "Cargo.toml") -Raw
+$VersionMatch = [regex]::Match($Manifest, '(?m)^version\s*=\s*"([^"]+)"')
+if (-not $VersionMatch.Success) {
+    throw "Could not read the package version from Cargo.toml."
+}
+$Version = $VersionMatch.Groups[1].Value
+$PortableDir = Join-Path $Root "dist\DDpdf-$Version-windows-x64-portable"
 
 if (-not (Test-Path $IssFile -PathType Leaf)) {
     throw "Installer script not found: $IssFile"
@@ -53,7 +61,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
 }
 
-$Installer = Join-Path $Root "dist\installer\DDpdf-Setup-0.3.2-x64.exe"
+$Installer = Join-Path $Root "dist\installer\DDpdf-Setup-$Version-x64.exe"
 if (-not (Test-Path $Installer -PathType Leaf)) {
     throw "Installer output was not created: $Installer"
 }

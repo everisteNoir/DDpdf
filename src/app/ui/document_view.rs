@@ -2,6 +2,12 @@
 
 use crate::app::*;
 
+/// How far one notch of the mouse wheel or touchpad scrolls the document,
+/// as a multiple of egui's own step, at the usual scroll speed.
+const WHEEL_SCROLL: Vec2 = Vec2::new(1.8, 2.35);
+/// The same while Alt is held.
+const ALT_WHEEL_SCROLL: Vec2 = Vec2::splat(3.2);
+
 impl DdPdfApp {
     pub(in crate::app) fn document_area(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -25,6 +31,10 @@ impl DdPdfApp {
                 return;
             }
 
+            // Rows are separated by the page gap alone, not by egui's item
+            // spacing on top of it.
+            ui.spacing_mut().item_spacing.y = 0.0;
+            self.update_page_height_ratio();
             let viewport_rect = ui.max_rect();
             let available = ui.available_size();
             let zoom_pointer_in_viewport = self
@@ -92,9 +102,9 @@ impl DdPdfApp {
                 let suppress_scroll = self.zoom_scroll_lock_active;
                 let alt_scroll = ui.input(|input| input.modifiers.alt);
                 let scroll_multiplier = if alt_scroll {
-                    Vec2::splat(3.2)
+                    ALT_WHEEL_SCROLL * self.settings.scroll_speed
                 } else {
-                    Vec2::new(1.8, 2.35)
+                    WHEEL_SCROLL * self.settings.scroll_speed
                 };
                 if !suppress_scroll && ui.rect_contains_pointer(viewport_rect) {
                     ui.ctx().input_mut(|input| {
@@ -202,9 +212,9 @@ impl DdPdfApp {
                 let suppress_scroll = self.zoom_scroll_lock_active;
                 let alt_scroll = ui.input(|input| input.modifiers.alt);
                 let scroll_multiplier = if alt_scroll {
-                    Vec2::splat(3.2)
+                    ALT_WHEEL_SCROLL * self.settings.scroll_speed
                 } else {
-                    Vec2::new(1.8, 2.35)
+                    WHEEL_SCROLL * self.settings.scroll_speed
                 };
                 if !suppress_scroll && ui.rect_contains_pointer(viewport_rect) {
                     ui.ctx().input_mut(|input| {
@@ -337,20 +347,17 @@ impl DdPdfApp {
         } else {
             target_width
         };
-        let mut estimated_page_height = slot_width * 1.42;
         for page_index in page_indices.iter().copied() {
             let key = self.texture_key(page_index, preview_width);
             self.drawing.textures.insert(key.clone());
             self.request_texture(&key);
-            estimated_page_height =
-                estimated_page_height.max(slot_width / self.page_aspect_ratio(page_index).max(0.1));
         }
         let columns = page_indices.len();
         let row_width =
             slot_width * columns as f32 + self.page_gap() * columns.saturating_sub(1) as f32;
         let available_width = ui.available_width();
-        let row_height =
-            estimated_page_height.max(slot_width * self.max_page_height_ratio()) + self.row_gap();
+        let page_room = slot_width * self.max_page_height_ratio();
+        let row_height = page_room + self.row_gap();
         let (row_rect, _) = ui.allocate_exact_size(
             Vec2::new(row_width.max(available_width), row_height),
             egui::Sense::hover(),
@@ -368,11 +375,15 @@ impl DdPdfApp {
             let key = self.texture_key(page_index, preview_width);
             let texture = self.cached_texture_for_display(&key);
             let aspect = self.page_aspect_ratio(page_index).max(0.1);
-            let display_height = slot_width / aspect;
-            let display_size = Vec2::new(slot_width, display_height);
+            // A page taller than its row is shrunk to fit and centred in its slot.
+            let display_height = (slot_width / aspect).min(page_room);
+            let display_width = display_height * aspect;
+            let display_size = Vec2::new(display_width, display_height);
             let image_rect = Rect::from_min_size(
                 egui::pos2(
-                    start_x + column as f32 * (slot_width + self.page_gap()),
+                    start_x
+                        + column as f32 * (slot_width + self.page_gap())
+                        + (slot_width - display_width) * 0.5,
                     row_rect.top() + self.page_pan_offset.y,
                 ),
                 display_size,
