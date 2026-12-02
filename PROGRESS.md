@@ -18,7 +18,7 @@
 - The toolbar has no dragon image beside File; the black dragon remains on the welcome screen and native app/window icon.
 - Add unit tests for bounded raster geometry, visible-only tile calculation, viewport-centre ordering and off-screen page suppression. Add the form-widget fallback to the Windows checklist.
 
-**Verification:** this container has no `rustc`/`cargo`; source review and ZIP integrity only. Run `cargo fmt --all -- --check`, `cargo check`, `cargo test`, and `cargo build --release` on Windows, then complete `M1.6_TEST_CHECKLIST.md`. Treat runtime tile alignment and memory use as unverified until checked against real PDFs at 400–800% zoom.
+**Verification:** this container has no `rustc`/`cargo`; source review and ZIP integrity only. Run `cargo fmt --all -- --check`, `cargo check`, `cargo test`, and `cargo build --release` on Windows, then complete `docs/m1-milestones.md`. Treat runtime tile alignment and memory use as unverified until checked against real PDFs at 400–800% zoom.
 
 ## M1.5 — Multi-resolution zoom cache and DarkDragon branding (v0.2.9 source)
 
@@ -27,7 +27,7 @@
 - Add two cache-selection regression tests. Add `assets/dragon-head.png` and `assets/ddpdf-icon.png`; the transparent black dragon mark appears on the empty state, and the light-backed icon is passed to the native eframe viewport. A later toolbar pass deliberately removed the dragon from beside File to preserve document/tab-name width. `image` 0.25.2 is used directly with PNG-only features for these embedded resources, keeping the project’s declared Rust 1.80.1 compatibility target.
 - Performance references reviewed: SumatraPDF's public rendering/cache behavior uses cached page/zoom/rotation variants and asynchronous rendering; Okular's generator contract requests page pictures at the desired size, while its core tracks pixmap memory and prefers freeing pages farthest from the viewport, including non-visible tiles under memory pressure. DDpdf adopts these ideas at a smaller scale without copying upstream code.
 
-**Verification:** this container has no `rustc` or `cargo`. The source archive is statically reviewed and its ZIP integrity is checked. On Windows run `cargo fmt --all -- --check`, `cargo check`, `cargo test`, and `cargo build --release`, then follow `M1.5_TEST_CHECKLIST.md`. In particular verify that a cached raster is shown instantly during zoom, the settled render replaces it, cache hits survive returning to prior zoom levels, and color/rotation changes do not show stale previews.
+**Verification:** this container has no `rustc` or `cargo`. The source archive is statically reviewed and its ZIP integrity is checked. On Windows run `cargo fmt --all -- --check`, `cargo check`, `cargo test`, and `cargo build --release`, then follow `docs/m1-milestones.md`. In particular verify that a cached raster is shown instantly during zoom, the settled render replaces it, cache hits survive returning to prior zoom levels, and color/rotation changes do not show stale previews.
 
 ## v0.2.8 — critical PDF worker lifetime fix
 
@@ -56,7 +56,7 @@ Last updated: 2026-11-27
 ### Verification status for v0.2.8
 
 - Source changes and project packaging are reviewed in this environment, but Cargo/Rust is unavailable here. Run `cargo fmt --all`, `cargo fmt --all -- --check`, `cargo check`, `cargo test` and `cargo build --release` on Windows.
-- Run `M1.4_TEST_CHECKLIST.md` for fast tab switching, restore after resize, lazy sidebar data, long-document rendering, cache eviction and feature regressions.
+- Run `docs/m1-milestones.md` for fast tab switching, restore after resize, lazy sidebar data, long-document rendering, cache eviction and feature regressions.
 
 DDpdf is a new Rust reader project inspired by the public, everyday SumatraPDF reader workflow. It is independent code and credits SumatraPDF in `ACKNOWLEDGEMENTS.md`. The former infinite-canvas, snipping-to-canvas, 2.5D page-flip animation, and custom floating/docking workspace remain out of scope.
 
@@ -137,7 +137,7 @@ DDpdf is a new Rust reader project inspired by the public, everyday SumatraPDF r
 - Added a Signatures sidebar using PDFium signature introspection; it displays available date/reason/payload size and explicitly labels signatures as unverified (no cryptographic or certificate validation).
 - Added full-document UTF-8 text extraction to `.txt`, performed on the PDF worker and available from File menu and Command Palette.
 - Fixed Manga continuous-view status/navigation to track the lowest logical page index in a reversed spread.
-- Updated `PLAN.md`, `README.md`, and `M1_FEATURE_MATRIX.md` to match source behavior and limitations.
+- Updated `PLAN.md`, `README.md`, and `docs/m1-milestones.md` to match source behavior and limitations.
 
 ## Still missing before M1 can be called complete
 

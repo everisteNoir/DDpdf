@@ -395,6 +395,81 @@ fn simple_text() -> Vec<u8> {
     doc.finish("", None)
 }
 
+/// Pages like those of a mathematics text, for Smart Margin: wide margins with
+/// a running header and page number, two columns, coloured graph lines, and
+/// tiny superscripts at the edge of the content.
+fn math_pages() -> Vec<u8> {
+    let mut doc = Doc::new();
+    let font = doc.font("Times-Roman");
+    let resources = format!("{LETTER} /Resources << /Font << /F1 {font} 0 R >> >>");
+    let body = |page: usize, x: f32, width_lines: usize, chars: usize| {
+        let lines: Vec<String> = (0..width_lines)
+            .map(|line| sentence(page * 100 + line).chars().take(chars).collect())
+            .collect();
+        text_block("F1", 11.0, x, 690.0, 14.0, &lines)
+    };
+    let running = |page: usize| {
+        let mut out = text_block("F1", 9.0, 120.0, 740.0, 10.0, &["Chapter 2 Limits".into()]);
+        out.extend(text_block(
+            "F1",
+            9.0,
+            300.0,
+            40.0,
+            10.0,
+            &[format!("{}", page + 1)],
+        ));
+        out
+    };
+    // One column, wide margins.
+    let mut content = body(0, 120.0, 40, 70);
+    content.extend(running(0));
+    doc.page(&resources, content);
+    // Two columns.
+    let mut content = body(1, 90.0, 40, 38);
+    content.extend(body(1, 320.0, 40, 38));
+    content.extend(running(1));
+    doc.page(&resources, content);
+    // A graph: grid, axes and three coloured curves.
+    let mut graph = String::from(
+        "0.85 G 0.5 w
+",
+    );
+    for step in 0..=20 {
+        let at = 100 + step * 20;
+        let _ = writeln!(
+            graph,
+            "{at} 300 m {at} 600 l S 100 {} m 500 {} l S",
+            at + 200,
+            at + 200
+        );
+    }
+    graph.push_str(
+        "0 G 1 w 100 450 m 500 450 l S 300 300 m 300 600 l S
+",
+    );
+    for (rgb, bend) in [
+        ("0.8 0.1 0.1", 120),
+        ("0.1 0.5 0.1", -120),
+        ("0.1 0.1 0.8", 60),
+    ] {
+        let _ = writeln!(
+            graph,
+            "{rgb} RG 2 w 100 450 m 200 {} 400 {} 500 450 c S",
+            450 + bend,
+            450 - bend
+        );
+    }
+    let mut content = graph.into_bytes();
+    content.extend(running(2));
+    doc.page(&resources, content);
+    // Text near the left edge with a tiny superscript beyond the text block.
+    let mut content = body(3, 40.0, 30, 70);
+    content.extend(text_block("F1", 4.0, 30.0, 705.0, 4.0, &["1".into()]));
+    content.extend(running(3));
+    doc.page(&resources, content);
+    doc.finish("", None)
+}
+
 fn fonts_mixed() -> Vec<u8> {
     let names = [
         "Helvetica",
@@ -1292,6 +1367,7 @@ fn main() {
     let simple = simple_text();
     let mut files: Vec<(String, Vec<u8>)> = vec![
         ("simple-text.pdf".to_owned(), simple.clone()),
+        ("math-pages.pdf".to_owned(), math_pages()),
         ("fonts-mixed.pdf".to_owned(), fonts_mixed()),
         ("fonts-nonembedded.pdf".to_owned(), fonts_nonembedded()),
         ("vector-heavy.pdf".to_owned(), vector_heavy()),

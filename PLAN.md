@@ -141,7 +141,7 @@ Out of scope for this reader project: the former infinite canvas, snipping-to-ca
 - [ ] Add settings import/export and a clear/reset-to-defaults flow.
 - [ ] Document which settings require restart (for example, the embedded Windows executable icon cannot be changed at runtime).
 
-M1 is not complete until the common reader functions are implemented or explicitly documented as unsupported with a technical reason. `M1_FEATURE_MATRIX.md` is the status source of truth.
+M1 is not complete until the common reader functions are implemented or explicitly documented as unsupported with a technical reason. `docs/m1-milestones.md` is the status source of truth.
 
 ## M1.3 — Tab restoration and responsive loading
 

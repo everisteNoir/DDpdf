@@ -250,10 +250,9 @@ The following table lists the default shortcuts. Supported actions can be reassi
 ## Project documents
 
 - [PLAN.md](PLAN.md) — milestone plan and scope.
-- [M1_FEATURE_MATRIX.md](M1_FEATURE_MATRIX.md) — feature-by-feature reader status.
+- [docs/m1-milestones.md](docs/m1-milestones.md) — feature-by-feature reader status and the M1.1–M1.6 verification checklists.
 - [PROGRESS.md](PROGRESS.md) — implementation notes and verification record.
 - [CHANGELOG.md](CHANGELOG.md) — version history.
-- [M1.1_TEST_CHECKLIST.md](M1.1_TEST_CHECKLIST.md), [M1.3_TEST_CHECKLIST.md](M1.3_TEST_CHECKLIST.md), [M1.4_TEST_CHECKLIST.md](M1.4_TEST_CHECKLIST.md), [M1.5_TEST_CHECKLIST.md](M1.5_TEST_CHECKLIST.md), and [M1.6_TEST_CHECKLIST.md](M1.6_TEST_CHECKLIST.md) — milestone regression checklists.
 - [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) — project acknowledgements and independence statement.
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — third-party notices.
 - [THIRD_PARTY_LICENSES.html](THIRD_PARTY_LICENSES.html) — generated Rust dependency license inventory.
