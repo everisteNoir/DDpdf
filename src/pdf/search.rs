@@ -1,72 +1,54 @@
-//! Full-document text search.
+//! Engine-independent text matching. Backends supply each page's characters
+//! and a way to look up a character's box; matching and hit shaping live here
+//! so every engine produces identical search results for identical text.
 
-use super::*;
+use super::SearchHit;
 
-pub(super) fn search_document(
-    document: &PdfDocument<'_>,
-    query: &str,
+pub(super) const MAX_SEARCH_HITS: usize = 2_000;
+
+pub(super) struct SearchQuery {
+    chars: Vec<char>,
     match_case: bool,
     whole_word: bool,
-) -> Vec<SearchHit> {
-    let query = query.trim();
-    if query.is_empty() {
-        return Vec::new();
+}
+
+impl SearchQuery {
+    /// Returns `None` for a blank query, which matches nothing.
+    pub(super) fn new(query: &str, match_case: bool, whole_word: bool) -> Option<Self> {
+        let query = query.trim();
+        if query.is_empty() {
+            return None;
+        }
+        let normalized = if match_case {
+            query.to_owned()
+        } else {
+            query.to_lowercase()
+        };
+        Some(Self {
+            chars: normalized.chars().collect(),
+            match_case,
+            whole_word,
+        })
     }
 
-    let normalized_query = if match_case {
-        query.to_owned()
-    } else {
-        query.to_lowercase()
-    };
-    let query_chars: Vec<char> = normalized_query.chars().collect();
-    let mut hits: Vec<SearchHit> = Vec::new();
-
-    for page_index in 0..usize::from(document.pages().len()) {
-        let Ok(page_number) = u16::try_from(page_index) else {
-            break;
-        };
-        let Ok(page) = document.pages().get(page_number) else {
-            continue;
-        };
-        let Ok(page_text) = page.text() else {
-            continue;
-        };
-
-        let page_width = page.width().value.max(1.0);
-        let page_height = page.height().value.max(1.0);
-        // Glyph boxes cost a PDFium call each, so collect only the text and each
-        // character's PDFium index here; boxes are fetched for matches only.
-        let chars = page_text.chars();
-        let mut original_chars = Vec::new();
-        let mut char_indices = Vec::new();
-        for character in chars.iter() {
-            let Some(value) = character.unicode_char() else {
-                continue;
-            };
-            original_chars.push(value);
-            char_indices.push(character.index());
-        }
-        let glyph_bounds = |index: PdfPageTextCharIndex| -> Option<[f32; 4]> {
-            let character = chars.get(index).ok()?;
-            let rect = character
-                .tight_bounds()
-                .or_else(|_| character.loose_bounds())
-                .ok()?;
-            Some([
-                (rect.left().value / page_width).clamp(0.0, 1.0),
-                (1.0 - rect.top().value / page_height).clamp(0.0, 1.0),
-                (rect.right().value / page_width).clamp(0.0, 1.0),
-                (1.0 - rect.bottom().value / page_height).clamp(0.0, 1.0),
-            ])
-        };
-
+    /// Appends this page's matches to `hits`. `glyph_bounds` receives an index
+    /// into `original_chars` and is called only for matched characters, so a
+    /// backend can fetch glyph boxes lazily. Returns `true` once the global hit
+    /// limit is reached and the search should stop.
+    pub(super) fn search_page(
+        &self,
+        page_index: usize,
+        original_chars: &[char],
+        glyph_bounds: impl Fn(usize) -> Option<[f32; 4]>,
+        hits: &mut Vec<SearchHit>,
+    ) -> bool {
         // Keep a one-to-one character map for ordinary case folding. Characters whose
         // lowercase representation expands to multiple codepoints are retained as-is;
         // this avoids corrupting the geometry-to-text index mapping.
         let normalized_chars: Vec<char> = original_chars
             .iter()
             .map(|character| {
-                if match_case {
+                if self.match_case {
                     *character
                 } else {
                     let mut lower = character.to_lowercase();
@@ -80,16 +62,17 @@ pub(super) fn search_document(
             })
             .collect();
 
+        let query_chars = &self.chars;
         if query_chars.len() > normalized_chars.len() {
-            continue;
+            return false;
         }
 
         for match_offset in 0..=normalized_chars.len() - query_chars.len() {
-            if normalized_chars[match_offset..match_offset + query_chars.len()] != query_chars {
+            if normalized_chars[match_offset..match_offset + query_chars.len()] != query_chars[..] {
                 continue;
             }
             let match_end = match_offset + query_chars.len();
-            if whole_word {
+            if self.whole_word {
                 let before_is_word =
                     match_offset > 0 && is_word_character(normalized_chars[match_offset - 1]);
                 let after_is_word = match_end < normalized_chars.len()
@@ -105,22 +88,20 @@ pub(super) fn search_document(
                 .iter()
                 .copied()
                 .collect();
-            let matched_glyphs: Vec<Option<[f32; 4]>> = char_indices[match_offset..match_end]
-                .iter()
-                .map(|index| glyph_bounds(*index))
-                .collect();
+            let matched_glyphs: Vec<Option<[f32; 4]>> =
+                (match_offset..match_end).map(&glyph_bounds).collect();
             let bounds = merge_glyph_bounds(&matched_glyphs);
             hits.push(SearchHit {
                 page_index,
                 preview: preview.split_whitespace().collect::<Vec<_>>().join(" "),
                 bounds,
             });
-            if hits.len() >= 2_000 {
-                return hits;
+            if hits.len() >= MAX_SEARCH_HITS {
+                return true;
             }
         }
+        false
     }
-    hits
 }
 
 pub(super) fn merge_glyph_bounds(glyphs: &[Option<[f32; 4]>]) -> Vec<[f32; 4]> {
@@ -147,4 +128,44 @@ pub(super) fn merge_glyph_bounds(glyphs: &[Option<[f32; 4]>]) -> Vec<[f32; 4]> {
 
 pub(super) fn is_word_character(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(text: &str, query: &str, match_case: bool, whole_word: bool) -> Vec<SearchHit> {
+        let chars: Vec<char> = text.chars().collect();
+        let query = SearchQuery::new(query, match_case, whole_word).expect("non-blank query");
+        let mut hits = Vec::new();
+        query.search_page(
+            3,
+            &chars,
+            |index| Some([index as f32 * 0.01, 0.1, index as f32 * 0.01 + 0.01, 0.12]),
+            &mut hits,
+        );
+        hits
+    }
+
+    #[test]
+    fn blank_query_matches_nothing() {
+        assert!(SearchQuery::new("   ", false, false).is_none());
+    }
+
+    #[test]
+    fn case_insensitive_match_reports_page_and_merged_line_box() {
+        let hits = run("Hello dragon world", "DRAGON", false, false);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].page_index, 3);
+        assert_eq!(hits[0].bounds.len(), 1);
+        let [x0, _, x1, _] = hits[0].bounds[0];
+        assert!((x0 - 0.06).abs() < 1e-6 && (x1 - 0.12).abs() < 1e-6);
+    }
+
+    #[test]
+    fn match_case_and_whole_word_filter_hits() {
+        assert!(run("Dragon", "dragon", true, false).is_empty());
+        assert!(run("dragons", "dragon", false, true).is_empty());
+        assert_eq!(run("a dragon.", "dragon", false, true).len(), 1);
+    }
 }

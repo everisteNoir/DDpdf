@@ -35,6 +35,12 @@ where
 }
 
 fn main() -> eframe::Result<()> {
+    // Headless engine benchmark; see `pdf::bench` and docs/hayro-migration.md.
+    let mut arguments = std::env::args_os().skip(1).peekable();
+    if arguments.peek().map(OsString::as_os_str) == Some(OsStr::new(pdf::bench::BENCH_ARGUMENT)) {
+        std::process::exit(pdf::bench::run(arguments.skip(1)));
+    }
+
     let (startup_files, requested_session_id) =
         parse_startup_arguments(std::env::args_os().skip(1));
     let icon = image::load_from_memory(include_bytes!("../assets/ddpdf-icon.png"))

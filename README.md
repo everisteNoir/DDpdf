@@ -93,6 +93,7 @@ Long document names are kept manageable in the tab strip: tabs remain on one hor
 - `serde`, `serde_json`, and `directories` for settings and persistent application state.
 - `winres` (Windows build only) embeds the application icon and version resources into the Windows executable.
 - One PDFium worker thread owns the PDFium bindings and active document. Owned pixel buffers and metadata are passed to the UI rather than sharing PDFium handles across threads.
+- Optional pure-Rust engine: [`hayro`](https://github.com/LaurenzV/hayro) behind the `hayro` Cargo feature (needs Rust 1.92+). `--no-default-features --features hayro` builds DDpdf without PDFium; with both engines compiled in, `DDPDF_PDF_BACKEND=hayro` selects Hayro. PDFium stays the default until the gates in [`docs/hayro-migration.md`](docs/hayro-migration.md) pass. `ddpdf --bench <file.pdf> [--compare]` measures and compares the engines.
 
 ### PDFium runtime
 

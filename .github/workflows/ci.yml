@@ -46,6 +46,9 @@ jobs:
       - name: Run tests
         run: cargo test --locked --all-targets
 
+      - name: Test with both PDF engines (PDFium + Hayro)
+        run: cargo test --locked --all-targets --features hayro
+
       - name: Build Windows release executable
         run: cargo build --release --locked --target x86_64-pc-windows-msvc
 
@@ -54,5 +57,60 @@ jobs:
         with:
           name: ddpdf-windows-x64-${{ github.sha }}
           path: target/x86_64-pc-windows-msvc/release/ddpdf.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  # PDFium-free builds with the pure-Rust Hayro engine on every primary
+  # platform (migration phases 4–5 in docs/hayro-migration.md). These jobs need
+  # no pdfium.dll or libpdfium.
+  hayro-only:
+    name: ${{ matrix.name }} — Hayro-only lint, test, build
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+          - name: Linux x64
+            os: ubuntu-latest
+          - name: macOS Apple Silicon
+            os: macos-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Install Linux GUI build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libxkbcommon-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev
+
+      - name: Cache Cargo dependencies and build outputs
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: hayro-only
+
+      - name: Run Clippy
+        run: cargo clippy --locked --all-targets --no-default-features --features hayro -- -D warnings
+
+      - name: Run tests
+        run: cargo test --locked --all-targets --no-default-features --features hayro
+
+      - name: Build release executable
+        run: cargo build --release --locked --no-default-features --features hayro
+
+      - name: Upload release executable for inspection
+        uses: actions/upload-artifact@v7
+        with:
+          name: ddpdf-hayro-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          path: |
+            target/release/ddpdf
+            target/release/ddpdf.exe
           if-no-files-found: error
           retention-days: 7
