@@ -49,6 +49,9 @@ jobs:
       - name: Build Windows release executable
         run: cargo build --release --locked --target x86_64-pc-windows-msvc
 
+      - name: Generate the mathematics PDF corpus
+        run: cargo run --release --locked --example make_corpus -- target/corpus
+
       - name: Smart Margin must not cut any ink on the mathematics pages
         shell: bash
         run: |
