@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! ddpdf --bench <file.pdf> [--backend pdfium|hayro|all] [--width PX]
-//!       [--pages N] [--search TEXT] [--out DIR] [--compare]
+//!       [--pages N] [--search TEXT] [--out DIR] [--compare] [--tiles]
 //! ```
 //!
 //! Results go to stdout as `key=value` lines so runs can be diffed and
@@ -11,7 +11,7 @@
 //! Windows, so redirect its output: `ddpdf.exe --bench a.pdf | Out-File r.txt`.
 
 use super::backend::{create_engine, BackendKind, PdfDocumentBackend, RenderError};
-use super::{ColorOptionsKey, PdfRenderRequest};
+use super::{ColorOptionsKey, PdfRenderRequest, PdfTileSpec};
 use crate::color::ColorMode;
 use eframe::egui::ColorImage;
 use std::ffi::OsString;
@@ -29,9 +29,11 @@ struct BenchOptions {
     search: Option<String>,
     out_dir: Option<PathBuf>,
     compare: bool,
+    /// Also render the first pages as 512×512 tiles, as the viewer does when zoomed in.
+    tiles: bool,
 }
 
-const USAGE: &str = "usage: ddpdf --bench <file.pdf> [--backend pdfium|hayro|all] [--width PX] [--pages N] [--search TEXT] [--out DIR] [--compare]";
+const USAGE: &str = "usage: ddpdf --bench <file.pdf> [--backend pdfium|hayro|all] [--width PX] [--pages N] [--search TEXT] [--out DIR] [--compare] [--tiles]";
 
 fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOptions, String> {
     let mut args = args.into_iter();
@@ -42,6 +44,7 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOption
     let mut search = None;
     let mut out_dir = None;
     let mut compare = false;
+    let mut tiles = false;
     let value = |args: &mut dyn Iterator<Item = OsString>, flag: &str| {
         args.next()
             .and_then(|value| value.into_string().ok())
@@ -76,6 +79,7 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOption
             Some("--search") => search = Some(value(&mut args, "--search")?),
             Some("--out") => out_dir = Some(PathBuf::from(value(&mut args, "--out")?)),
             Some("--compare") => compare = true,
+            Some("--tiles") => tiles = true,
             Some(flag) if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             _ if file.is_none() => file = Some(PathBuf::from(argument)),
             _ => return Err("only one PDF file can be benchmarked at a time".to_owned()),
@@ -95,6 +99,7 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOption
         search,
         out_dir,
         compare,
+        tiles,
     })
 }
 
@@ -206,6 +211,10 @@ fn bench_document(
         millis(render_times.last().copied().unwrap_or_default()),
     );
 
+    if options.tiles {
+        bench_tiles(document, options, pages.min(10));
+    }
+
     let text_started = Instant::now();
     let characters: usize = (0..pages)
         .map(|page_index| {
@@ -233,6 +242,46 @@ fn bench_document(
         println!("rss_mb={rss:.1}");
     }
     Ok(images)
+}
+
+/// Renders every 512×512 tile of the first `pages` pages at 2× the page width.
+fn bench_tiles(document: &dyn PdfDocumentBackend, options: &BenchOptions, pages: usize) {
+    const TILE: i32 = 512;
+    let full_width = options.width * 2;
+    let mut times = Vec::new();
+    for page_index in 0..pages {
+        let base = render_request(page_index, full_width);
+        let Ok(page) = document.render(base) else {
+            continue;
+        };
+        let full_height = page.image.size[1] as i32;
+        for y in (0..full_height).step_by(TILE as usize) {
+            for x in (0..full_width).step_by(TILE as usize) {
+                let mut request = base;
+                request.tile = Some(PdfTileSpec {
+                    full_width,
+                    full_height,
+                    x,
+                    y,
+                    width: TILE.min(full_width - x),
+                    height: TILE.min(full_height - y),
+                });
+                let started = Instant::now();
+                if document.render(request).is_ok() {
+                    times.push(started.elapsed());
+                }
+            }
+        }
+    }
+    let total: Duration = times.iter().sum();
+    times.sort();
+    println!(
+        "tiles={} tile_total_ms={:.2} tile_p50_ms={:.2} tile_p95_ms={:.2}",
+        times.len(),
+        millis(total),
+        millis(percentile(&times, 0.50)),
+        millis(percentile(&times, 0.95)),
+    );
 }
 
 fn render_request(page_index: usize, width: i32) -> PdfRenderRequest {
@@ -345,7 +394,7 @@ fn print_comparison(renders: &[(BackendKind, Vec<Option<ColorImage>>)]) {
                         difference.mean,
                         difference.changed_fraction * 100.0
                     );
-                    if worst.map_or(true, |(_, w)| difference.mean > w.mean) {
+                    if worst.is_none_or(|(_, w)| difference.mean > w.mean) {
                         worst = Some((page_index, difference));
                     }
                 }

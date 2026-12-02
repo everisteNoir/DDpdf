@@ -7,33 +7,36 @@ gate below passes.
 
 ## Current state
 
+Hayro is the **default engine**. A default build (`cargo build --release`) is
+a single executable with no native PDF library. PDFium is kept behind the
+optional `pdfium` feature as a comparison baseline; it is not removed yet
+(Phase 4 below).
+
 | Phase | Status |
 |---|---|
-| 0 — Baseline | Inventory done (below). Benchmark tool added: `ddpdf --bench`. First measurements recorded below; a redistributable corpus is still to be assembled. |
-| 1 — Backend boundary | Done. The worker talks to engines only through `src/pdf/backend.rs`; the UI never saw engine types and still does not. |
-| 2 — Hayro backend | Done for every operation the reader uses (parity table below). Behind the `hayro` Cargo feature. |
-| 3 — Validation | Tooling done (`--bench --compare`). Corpus-wide comparison not yet run. |
-| 4 — Remove PDFium | **Not started — blocked on the Phase 3 gate.** |
-| 5 — Release hardening | Linux and macOS build/test jobs added to CI for the PDFium-free build; packaging and manual OS testing not started. |
+| 0 — Baseline | Inventory done (below). Benchmark tool: `ddpdf --bench`. Measurements below are from two local documents; a redistributable corpus is still to be assembled. |
+| 1 — Backend boundary | Done. The worker talks to engines only through `src/pdf/backend.rs`. |
+| 2 — Hayro backend | Done for every operation the reader uses (parity table below). |
+| 3 — Optimization and validation | Done for performance: multi-threaded rasterization, per-document text cache, tile benchmark. Pixel comparison against PDFium run on one document; **corpus-wide comparison still to do.** |
+| 4 — Remove PDFium | Packaging, CI and the default build no longer use PDFium. The optional `pdfium` feature, `src/pdf/pdfium/` and `pdfium-render` remain until the corpus gate passes. |
+| 5 — Release hardening | Linux and macOS build/test jobs in CI; manual OS testing and signing/notarization not started. |
 
 ## Building and selecting an engine
 
 | Build | Command | Engines |
 |---|---|---|
-| Default | `cargo build --release --locked` | PDFium |
-| Comparison | `cargo build --release --locked --features hayro` | PDFium (default) and Hayro |
-| Pure Rust | `cargo build --release --locked --no-default-features --features hayro` | Hayro only; no `pdfium.dll` needed |
+| Default | `cargo build --release --locked` | Hayro only; no `pdfium.dll` |
+| Comparison | `cargo build --release --locked --features pdfium` | Hayro (default) and PDFium |
 
-With both engines compiled in, `DDPDF_PDF_BACKEND=hayro` selects Hayro at run
-time (`pdfium` is the default). The document-properties panel lists the active
-engine as "PDF engine".
+With both compiled in, `DDPDF_PDF_BACKEND=pdfium` selects PDFium at run time.
+The document-properties panel lists the active engine as "PDF engine".
+`DDPDF_RENDER_THREADS=<n>` overrides the rasterizer thread count (default:
+CPU cores − 1, at most 3; `0` renders on the PDF worker thread alone).
 
-**MSRV.** Hayro 0.9 requires Rust 1.92. The package keeps
-`rust-version = "1.80.1"` because the default (PDFium) build still compiles on
-it; any build with `--features hayro` needs Rust 1.92 or newer. Raise
-`rust-version` to 1.92 deliberately in Phase 4, when Hayro becomes mandatory;
-at that point the `=` pins on `eframe` and `sysinfo` that exist only for the
-old MSRV can be revisited.
+**MSRV.** `rust-version` is now **1.92**, which Hayro 0.9 requires. Raising it
+enabled newer Clippy lints; the few affected lines were updated (`is_multiple_of`,
+`is_none_or`, `as_chunks`). The `=` pins on `eframe` and `sysinfo` that existed
+for the old MSRV could now be revisited, but nothing requires it.
 
 ## Architecture
 
@@ -125,36 +128,54 @@ worst pages.
 Release builds on Windows are GUI-subsystem programs, so always redirect the
 output as shown.
 
-### First measurements
+### Measurements
 
-One machine (Windows 10 x64), one document: a 42-page LaTeX-generated
-Vietnamese mathematics note set (text and formulas, embedded Type 1/CFF fonts,
-no scans or transparency). Release build with both engines, `--width 1200`,
-every page rendered, one engine per process. **One document is not a corpus;
+One machine (Windows 10 x64, 8 logical cores), release build with LTO, `--width 1200`, first
+60 pages, one engine per process. `--tiles` renders every 512×512 tile of the first 10 pages at
+2× width, as the viewer does when zoomed in. **Two documents are not a corpus;
 these numbers do not pass the Phase 3 gate on their own.**
 
-| Metric | PDFium | Hayro |
-|---|---|---|
-| Open | 1.9 ms | 1.2 ms |
-| First page | 33 ms | 28 ms |
-| All 42 pages (sum) | 730 ms | 434 ms |
-| Page p50 / p95 | 15.8 / 31.3 ms | 9.3 / 14.9 ms |
-| Text of all pages | 340 ms (76 588 chars) | 42 ms (74 362 chars) |
-| Search "không" | 379 ms, 218 hits | 45 ms, 218 hits |
-| Resident memory after run | 12.8 MiB (+ DLL) | 21.1 MiB |
-| Pixel difference vs PDFium | — | worst page: mean 2.4/255, 3.7 % of pixels differ by > 32 (anti-aliasing and glyph hinting) |
+| Document | Metric | PDFium | Hayro |
+|---|---|---|---|
+| 42-page Vietnamese maths notes (fonts, formulas) | Page render, all pages | 601 ms | **382 ms** |
+| | Page p50 / p95 | 13.3 / 21.7 ms | **8.2 / 12.8 ms** |
+| | 350 tiles | 1367 ms | **668 ms** |
+| | Text of all pages | 241 ms | **43 ms** |
+| | Search "the" (text already read) | 233 ms | **3 ms** (cached) |
+| 261-page number-theory textbook, 60 pages rendered | Page render, 60 pages | 820 ms | **778 ms** |
+| | 400 tiles | 1215 ms | **704 ms** |
+| | Text of 60 pages | 217 ms | **72 ms** |
+| | Search "the", first run, 2000-hit cap | 283 ms | **61 ms** |
 
-Release executable sizes (stripped, thin LTO):
+The first page of the 42-page document renders slower in Hayro (34 ms vs 18 ms; the
+first page pays for loading fonts), faster for the textbook (8 vs 15 ms).
+Resident memory after these runs was 22–35 MiB for PDFium (plus the DLL) and
+35–48 MiB for Hayro.
+
+Pixel difference against PDFium on the 42-page document: worst page mean
+2.4/255 per channel, 3.7 % of pixels differ by more than 32 (anti-aliasing and
+hinting).
+
+What was tried (build without LTO, three documents, back-to-back):
+
+| Change | Result | Decision |
+|---|---|---|
+| `vello_cpu` `multithreading` | Page render time down about 35–45 % | **Kept**, capped at 3 worker threads |
+| Worker threads 0 / 1 / 2 / 3 / 4 / 7 | 1620 / 1600 / 1300 / 1090 / 1200 / 1230 ms (60 pages) | 3 is the sweet spot; more threads add no speed |
+| `hayro-syntax` `unsafe` feature (`flate2`, SIMD image decoding) | Within noise (1042 vs 1095 ms; 2057 vs 2069 ms) | **Not enabled**: no gain for added unsafe code |
+| Per-document text cache (250 000 glyphs, oldest page evicted first) | A repeat search or selection no longer re-interprets pages: 61 ms → 3 ms | **Kept** |
+
+Release executable sizes (stripped, thin LTO, Windows x64):
 
 | Build | `ddpdf.exe` | Extra runtime files | Total |
 |---|---|---|---|
-| PDFium (default) | 9.2 MB | `pdfium.dll` 7.8 MB | 17.0 MB |
-| Both engines | 15.6 MB | `pdfium.dll` 7.8 MB | 23.4 MB |
-| Hayro only | 14.7 MB | none | 14.7 MB |
+| Default (Hayro) | 15.0 MB | none | **15.0 MB** |
+| Comparison (Hayro + PDFium) | 15.9 MB | `pdfium.dll` 7.8 MB | 23.7 MB |
+| Previous default (PDFium only) | 9.2 MB | `pdfium.dll` 7.8 MB | 17.0 MB |
 
-The Hayro-only executable embeds the standard 14 fonts and the predefined
-CMaps (`embed-fonts`, `embed-cmaps`); disabling them would shrink it but
-break documents that rely on non-embedded standard fonts or CJK CMaps.
+The Hayro executable embeds the standard 14 fonts and the predefined CMaps
+(`embed-fonts`, `embed-cmaps`); removing them would shrink it but break
+documents that rely on non-embedded standard fonts or CJK CMaps.
 
 ### Corpus still to assemble
 
@@ -172,28 +193,25 @@ copyrighted documents.
 | Phase 1: no regression with PDFium | ✅ all tests pass; UI unchanged |
 | Phase 2: parity report exists, gaps documented | ✅ this document |
 | Phase 3: no critical workflow lost; performance and memory acceptable | ⏳ run `--compare` on the corpus; review worst pages; compare release-build timings on Windows, Linux and macOS |
-| Phase 4: clean builds without PDFium | ✅ in CI for the Hayro-only build; ⏳ removal itself |
+| Phase 4: clean builds without PDFium | ✅ default build, CI and packaging; ⏳ deleting the optional `pdfium` feature |
 | Phase 5: release artifacts on each platform | ⏳ packaging, signing/notarization, manual OS checks |
 
-### Phase 4 checklist (do not start before the Phase 3 gate)
+### What remains of Phase 4 (do not start before the Phase 3 gate)
 
-- Make `hayro` the default feature, then delete `src/pdf/pdfium/`, the
-  `pdfium` feature and `pdfium-render`.
+- Delete `src/pdf/pdfium/`, the `pdfium` feature and `pdfium-render`.
 - Remove `RenderError::TileUnsupported` and `PdfEvent::TileRenderingUnsupported`
   if no engine can produce them any more.
-- Remove PDFium download, DLL copy and packaging steps from
-  `scripts/`, `build-installer.ps1`, `DDpdf-Setup.iss` and
-  `.github/workflows/release-windows.yml`.
-- Update `README.md`, `THIRD_PARTY_NOTICES.md`, `licenses/` and the
-  generated licence report (Hayro's embedded standard fonts are Foxit fonts
-  carried by `hayro-font`).
-- Raise `rust-version` to 1.92.
+- Remove the `-WithPdfium` option and the PDFium download/licence code from
+  `scripts/package-release.ps1`, and `licenses/pdfium/`.
+
+Already done: the default build, `scripts/`, `build-installer.ps1`,
+`.github/workflows/` and the licence report no longer require PDFium;
+`rust-version` is 1.92.
 
 ## Follow-ups noticed during the migration
 
-- Hayro text is re-extracted for every search. A bounded per-document text
-  cache (the roadmap's "text/search index" budget) would speed repeat searches.
-- `hayro-syntax`'s `unsafe` feature switches Flate decoding to `flate2` and
-  enables SIMD image decoding. It is off to keep the dependency tree free of
-  extra unsafe code; benchmark it before deciding.
+- Hayro re-interprets a page's content stream for every tile. A page cache of
+  the interpreter's output would help very large pages; measure first.
+- Memory: Hayro's glyph and outline caches are unbounded (`RenderCache` has no
+  clearing API in 0.9). They are dropped when the document closes.
 - Password prompts are not implemented for either engine.

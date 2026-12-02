@@ -2,7 +2,15 @@
 
 This file records the principal third-party components selected for the DDpdf 0.1.1 source drop. It is not a complete generated Software Bill of Materials; a full dependency/license audit is required before redistributing a packaged application.
 
-## PDFium
+## Hayro (default PDF engine)
+
+- Project: <https://github.com/LaurenzV/hayro> (crates `hayro`, `hayro-syntax`, `hayro-interpret`, `hayro-font`, `hayro-cmap`, `hayro-jpeg2000`, `hayro-jbig2`, `hayro-ccitt`, `hayro-postscript`) and its rasterizer `vello_cpu` from the Linebender project.
+- Version selected: `hayro 0.9.0`, `vello_cpu 0.3.0`.
+- License: MIT OR Apache-2.0. The `embed-fonts` feature compiles standard-font data into the executable (Foxit CFF fonts); `embed-cmaps` embeds the predefined CMaps. Their license terms are covered by the generated `THIRD_PARTY_LICENSES.html`.
+
+## PDFium (optional comparison engine)
+
+This section applies only to builds made with `--features pdfium`; the default build does not use PDFium.
 
 - Project: <https://pdfium.googlesource.com/pdfium/> / <https://github.com/chromium/pdfium>
 - License: BSD 3-Clause (see the upstream `LICENSE` file).

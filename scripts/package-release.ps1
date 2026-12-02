@@ -1,7 +1,11 @@
 ﻿[CmdletBinding()]
 param(
     [string]$Version,
-    [string]$PdfiumBuild = '7543'
+    [string]$PdfiumBuild = '7543',
+    # DDpdf now renders with the pure-Rust Hayro engine and needs no native PDF
+    # library. Pass -WithPdfium only to package a build made with
+    # `--features pdfium` for engine comparison.
+    [switch]$WithPdfium
 )
 
 $ErrorActionPreference = 'Stop'
@@ -52,43 +56,47 @@ try {
     New-Item -ItemType Directory -Path $Stage -Force | Out-Null
     New-Item -ItemType Directory -Path $InstallerDir -Force | Out-Null
 
-    Write-Host "Downloading pinned PDFium API build $PdfiumBuild..." -ForegroundColor Cyan
-    $PdfiumUrl = "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F$PdfiumBuild/pdfium-win-x64.tgz"
-    $PdfiumArchive = Join-Path ([System.IO.Path]::GetTempPath()) "ddpdf-pdfium-$PdfiumBuild-win-x64.tgz"
-    $PdfiumExtract = Join-Path ([System.IO.Path]::GetTempPath()) "ddpdf-pdfium-$PdfiumBuild-extract"
+    if ($WithPdfium) {
+        Write-Host "Downloading pinned PDFium API build $PdfiumBuild..." -ForegroundColor Cyan
+        $PdfiumUrl = "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F$PdfiumBuild/pdfium-win-x64.tgz"
+        $PdfiumArchive = Join-Path ([System.IO.Path]::GetTempPath()) "ddpdf-pdfium-$PdfiumBuild-win-x64.tgz"
+        $PdfiumExtract = Join-Path ([System.IO.Path]::GetTempPath()) "ddpdf-pdfium-$PdfiumBuild-extract"
 
-    if (Test-Path $PdfiumArchive) { Remove-Item $PdfiumArchive -Force }
-    if (Test-Path $PdfiumExtract) { Remove-Item $PdfiumExtract -Recurse -Force }
-    New-Item -ItemType Directory -Path $PdfiumExtract -Force | Out-Null
+        if (Test-Path $PdfiumArchive) { Remove-Item $PdfiumArchive -Force }
+        if (Test-Path $PdfiumExtract) { Remove-Item $PdfiumExtract -Recurse -Force }
+        New-Item -ItemType Directory -Path $PdfiumExtract -Force | Out-Null
 
-    Invoke-WebRequest -Uri $PdfiumUrl -OutFile $PdfiumArchive
-    if (-not (Test-Path $PdfiumArchive) -or (Get-Item $PdfiumArchive).Length -lt 1MB) {
-        throw 'PDFium archive download failed or the archive is unexpectedly small.'
-    }
+        Invoke-WebRequest -Uri $PdfiumUrl -OutFile $PdfiumArchive
+        if (-not (Test-Path $PdfiumArchive) -or (Get-Item $PdfiumArchive).Length -lt 1MB) {
+            throw 'PDFium archive download failed or the archive is unexpectedly small.'
+        }
 
-    & tar.exe -xzf $PdfiumArchive -C $PdfiumExtract
-    if ($LASTEXITCODE -ne 0) {
-        throw "Could not extract PDFium archive (tar exit code $LASTEXITCODE)."
-    }
+        & tar.exe -xzf $PdfiumArchive -C $PdfiumExtract
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not extract PDFium archive (tar exit code $LASTEXITCODE)."
+        }
 
-    $VersionFile = Get-ChildItem $PdfiumExtract -Filter 'VERSION' -File -Recurse | Select-Object -First 1
-    if (-not $VersionFile) {
-        throw 'PDFium archive did not contain its VERSION metadata.'
-    }
-    $PdfiumVersionText = Get-Content $VersionFile.FullName -Raw
-    if ($PdfiumVersionText -notmatch "(?m)(?:^|\s)BUILD=$PdfiumBuild(?:\s|$)") {
-        throw "PDFium archive does not identify BUILD=$PdfiumBuild. Refusing to package an incompatible runtime."
-    }
+        $VersionFile = Get-ChildItem $PdfiumExtract -Filter 'VERSION' -File -Recurse | Select-Object -First 1
+        if (-not $VersionFile) {
+            throw 'PDFium archive did not contain its VERSION metadata.'
+        }
+        $PdfiumVersionText = Get-Content $VersionFile.FullName -Raw
+        if ($PdfiumVersionText -notmatch "(?m)(?:^|\s)BUILD=$PdfiumBuild(?:\s|$)") {
+            throw "PDFium archive does not identify BUILD=$PdfiumBuild. Refusing to package an incompatible runtime."
+        }
 
-    $PdfiumDll = Get-ChildItem $PdfiumExtract -Filter 'pdfium.dll' -File -Recurse |
-        Where-Object { $_.FullName -match '[\\/]bin[\\/]pdfium\.dll$' } |
-        Select-Object -First 1
-    if (-not $PdfiumDll) {
-        throw 'The pinned PDFium archive did not contain bin/pdfium.dll.'
+        $PdfiumDll = Get-ChildItem $PdfiumExtract -Filter 'pdfium.dll' -File -Recurse |
+            Where-Object { $_.FullName -match '[\\/]bin[\\/]pdfium\.dll$' } |
+            Select-Object -First 1
+        if (-not $PdfiumDll) {
+            throw 'The pinned PDFium archive did not contain bin/pdfium.dll.'
+        }
     }
 
     Copy-Item $Exe (Join-Path $Stage 'ddpdf.exe')
-    Copy-Item $PdfiumDll.FullName (Join-Path $Stage 'pdfium.dll')
+    if ($WithPdfium) {
+        Copy-Item $PdfiumDll.FullName (Join-Path $Stage 'pdfium.dll')
+    }
 
     # Application documentation and license inventory.
     $RootFiles = @(
@@ -112,62 +120,64 @@ try {
         Copy-Item (Join-Path $ProjectLicenses '*') $LicenseDir -Recurse -Force
     }
 
-    $PdfiumLicenseDir = Join-Path $LicenseDir 'pdfium'
-    New-Item -ItemType Directory -Path $PdfiumLicenseDir -Force | Out-Null
+    if ($WithPdfium) {
+        $PdfiumLicenseDir = Join-Path $LicenseDir 'pdfium'
+        New-Item -ItemType Directory -Path $PdfiumLicenseDir -Force | Out-Null
 
-    # Keep the PDFium engine's BSD license and the binary distributor's
-    # repository license with the separately downloaded runtime.
-    Invoke-WebRequest `
-        -Uri 'https://raw.githubusercontent.com/chromium/pdfium/main/LICENSE' `
-        -OutFile (Join-Path $PdfiumLicenseDir 'PDFium-LICENSE.txt')
-    Invoke-WebRequest `
-        -Uri 'https://raw.githubusercontent.com/bblanchon/pdfium-binaries/master/LICENSE' `
-        -OutFile (Join-Path $PdfiumLicenseDir 'PDFium-Binaries-LICENSE.txt')
+        # Keep the PDFium engine's BSD license and the binary distributor's
+        # repository license with the separately downloaded runtime.
+        Invoke-WebRequest `
+            -Uri 'https://raw.githubusercontent.com/chromium/pdfium/main/LICENSE' `
+            -OutFile (Join-Path $PdfiumLicenseDir 'PDFium-LICENSE.txt')
+        Invoke-WebRequest `
+            -Uri 'https://raw.githubusercontent.com/bblanchon/pdfium-binaries/master/LICENSE' `
+            -OutFile (Join-Path $PdfiumLicenseDir 'PDFium-Binaries-LICENSE.txt')
 
-    # Preserve any additional license/notice files included in the upstream archive.
-    $UpstreamLegalFiles = Get-ChildItem $PdfiumExtract -File -Recurse |
-        Where-Object { $_.Name -match '^(LICENSE|NOTICE|COPYING)(\.|$)|^LICENSES\.chromium\.html$' }
-    if ($UpstreamLegalFiles) {
-        $UpstreamLegalDir = Join-Path $PdfiumLicenseDir 'upstream'
-        New-Item -ItemType Directory -Path $UpstreamLegalDir -Force | Out-Null
-        foreach ($legalFile in $UpstreamLegalFiles) {
-            Copy-Item $legalFile.FullName (Join-Path $UpstreamLegalDir $legalFile.Name) -Force
+        # Preserve any additional license/notice files included in the upstream archive.
+        $UpstreamLegalFiles = Get-ChildItem $PdfiumExtract -File -Recurse |
+            Where-Object { $_.Name -match '^(LICENSE|NOTICE|COPYING)(\.|$)|^LICENSES\.chromium\.html$' }
+        if ($UpstreamLegalFiles) {
+            $UpstreamLegalDir = Join-Path $PdfiumLicenseDir 'upstream'
+            New-Item -ItemType Directory -Path $UpstreamLegalDir -Force | Out-Null
+            foreach ($legalFile in $UpstreamLegalFiles) {
+                Copy-Item $legalFile.FullName (Join-Path $UpstreamLegalDir $legalFile.Name) -Force
+            }
         }
-    }
 
-    $ArchiveHash = (Get-FileHash $PdfiumArchive -Algorithm SHA256).Hash
-    $DllHash = (Get-FileHash (Join-Path $Stage 'pdfium.dll') -Algorithm SHA256).Hash
-    $PdfiumInfo = @"
-PDFium runtime bundled with DDpdf $Version
+        $ArchiveHash = (Get-FileHash $PdfiumArchive -Algorithm SHA256).Hash
+        $DllHash = (Get-FileHash (Join-Path $Stage 'pdfium.dll') -Algorithm SHA256).Hash
+        $PdfiumInfo = @"
+    PDFium runtime bundled with DDpdf $Version
 
-Engine API build: $PdfiumBuild
-Upstream binary release: bblanchon/pdfium-binaries, tag chromium/$PdfiumBuild
-Download URL: $PdfiumUrl
-Archive SHA-256: $ArchiveHash
-pdfium.dll SHA-256: $DllHash
+    Engine API build: $PdfiumBuild
+    Upstream binary release: bblanchon/pdfium-binaries, tag chromium/$PdfiumBuild
+    Download URL: $PdfiumUrl
+    Archive SHA-256: $ArchiveHash
+    pdfium.dll SHA-256: $DllHash
 
-The PDFium DLL is a third-party prebuilt binary. Its engine license and the
-binary distributor's license are included in this directory. Additional
-upstream license files found in the archive are preserved under licenses/pdfium/upstream.
-"@
-    $PdfiumInfo | Set-Content (Join-Path $PdfiumLicenseDir 'PDFIUM-RUNTIME.txt') -Encoding utf8
+    The PDFium DLL is a third-party prebuilt binary. Its engine license and the
+    binary distributor's license are included in this directory. Additional
+    upstream license files found in the archive are preserved under licenses/pdfium/upstream.
+    "@
+        $PdfiumInfo | Set-Content (Join-Path $PdfiumLicenseDir 'PDFIUM-RUNTIME.txt') -Encoding utf8
 
-    # Add a distribution-specific note without changing the repository copy.
-    $NoticesPath = Join-Path $Stage 'THIRD_PARTY_NOTICES.md'
-    if (Test-Path $NoticesPath) {
-        @"
+        # Add a distribution-specific note without changing the repository copy.
+        $NoticesPath = Join-Path $Stage 'THIRD_PARTY_NOTICES.md'
+        if (Test-Path $NoticesPath) {
+            @"
 
-## PDFium runtime in this Windows package
+    ## PDFium runtime in this Windows package
 
-This Windows package includes the prebuilt 64-bit PDFium runtime for API build $PdfiumBuild,
-obtained from the immutable `chromium/$PdfiumBuild` release of
-[bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F$PdfiumBuild).
-The PDFium engine license and binary distributor license are included under
-`licenses/pdfium/`. Any additional license or notice files present in the upstream
-runtime archive are preserved under `licenses/pdfium/upstream/`.
+    This Windows package includes the prebuilt 64-bit PDFium runtime for API build $PdfiumBuild,
+    obtained from the immutable `chromium/$PdfiumBuild` release of
+    [bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F$PdfiumBuild).
+    The PDFium engine license and binary distributor license are included under
+    `licenses/pdfium/`. Any additional license or notice files present in the upstream
+    runtime archive are preserved under `licenses/pdfium/upstream/`.
 
-See `licenses/pdfium/PDFIUM-RUNTIME.txt` for the exact source URL and SHA-256 values.
-"@ | Add-Content -Path $NoticesPath -Encoding utf8
+    See `licenses/pdfium/PDFIUM-RUNTIME.txt` for the exact source URL and SHA-256 values.
+    "@ | Add-Content -Path $NoticesPath -Encoding utf8
+        }
     }
 
     Write-Host 'Creating Portable ZIP...' -ForegroundColor Cyan
@@ -202,14 +212,15 @@ See `licenses/pdfium/PDFIUM-RUNTIME.txt` for the exact source URL and SHA-256 va
     if (-not (Test-Path $Stage -PathType Container)) {
         throw "Portable staging directory does not exist: $Stage"
     }
-    foreach ($required in @('ddpdf.exe', 'pdfium.dll')) {
+    $RequiredStaged = if ($WithPdfium) { @('ddpdf.exe', 'pdfium.dll') } else { @('ddpdf.exe') }
+    foreach ($required in $RequiredStaged) {
         $requiredPath = Join-Path $Stage $required
         if (-not (Test-Path $requiredPath -PathType Leaf)) {
             throw "Portable staging directory is missing required file: $requiredPath"
         }
     }
     $StagedFileCount = @(Get-ChildItem $Stage -File -Recurse).Count
-    if ($StagedFileCount -lt 2) {
+    if ($StagedFileCount -lt $RequiredStaged.Count) {
         throw "Portable staging directory contains too few files ($StagedFileCount): $Stage"
     }
     Write-Host "Installer source directory: $Stage ($StagedFileCount files)" -ForegroundColor DarkCyan

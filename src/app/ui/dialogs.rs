@@ -60,7 +60,7 @@ impl DdPdfApp {
         let page_size = self.page_sizes.get(page_index).copied();
         let effective_rotation = self.effective_rotation_for_page(page_index);
         let display_page_size = page_size.map(|[width, height]| {
-            if effective_rotation % 2 == 0 {
+            if effective_rotation.is_multiple_of(2) {
                 [width, height]
             } else {
                 [height, width]

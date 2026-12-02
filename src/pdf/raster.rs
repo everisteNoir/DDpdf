@@ -14,7 +14,7 @@ pub(super) fn rgba_into_color_image(
     }
     // egui stores premultiplied alpha. Rendered pages are normally opaque, where
     // both forms are identical, so only translucent pixels need rewriting.
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         if pixel[3] != u8::MAX {
             let premultiplied =
                 Color32::from_rgba_unmultiplied(pixel[0], pixel[1], pixel[2], pixel[3]);
@@ -33,7 +33,9 @@ pub(super) fn bytes_into_color32(bytes: Vec<u8>) -> Vec<Color32> {
     // allocation whenever its capacity is a whole number of pixels.
     bytemuck::allocation::try_cast_vec(bytes).unwrap_or_else(|(_, bytes)| {
         bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| Color32::from_rgba_premultiplied(p[0], p[1], p[2], p[3]))
             .collect()
     })

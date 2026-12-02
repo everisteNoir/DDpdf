@@ -215,3 +215,48 @@ fn damaged_files_fail_to_open_with_a_message() {
     let _ = std::fs::remove_file(&path);
     assert!(result.is_err());
 }
+
+#[test]
+fn text_cache_evicts_oldest_pages_within_its_budget() {
+    use super::text::PageGlyph;
+    let page = |count: usize| {
+        Rc::new(vec![
+            PageGlyph {
+                text: "a".to_owned(),
+                bounds: [0.0, 0.0, 1.0, 1.0],
+            };
+            count
+        ])
+    };
+    let mut cache = TextCache::default();
+    cache.insert(0, page(TEXT_CACHE_GLYPH_BUDGET / 2));
+    cache.insert(1, page(TEXT_CACHE_GLYPH_BUDGET / 2));
+    assert_eq!(cache.pages.len(), 2);
+    cache.insert(2, page(TEXT_CACHE_GLYPH_BUDGET / 4));
+    assert!(
+        !cache.pages.contains_key(&0),
+        "oldest page is evicted first"
+    );
+    assert!(cache.pages.contains_key(&1) && cache.pages.contains_key(&2));
+    assert!(cache.glyphs <= TEXT_CACHE_GLYPH_BUDGET);
+    cache.insert(3, page(TEXT_CACHE_GLYPH_BUDGET + 1));
+    assert!(
+        !cache.pages.contains_key(&3),
+        "oversized pages are not kept"
+    );
+}
+
+#[test]
+fn repeated_searches_reuse_cached_text() {
+    with_sample(|document| {
+        let first = document.search("hello", false, false);
+        let second = document.search("hello", false, false);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].bounds, second[0].bounds);
+        assert_eq!(
+            document.page_text(0, None),
+            document.page_text(0, None),
+            "cached text stays identical"
+        );
+    });
+}

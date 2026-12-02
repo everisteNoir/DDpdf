@@ -10,7 +10,6 @@ if (-not (Test-Path $IssFile -PathType Leaf)) {
 
 $RequiredFiles = @(
     "ddpdf.exe",
-    "pdfium.dll",
     "THIRD_PARTY_LICENSES.html",
     "THIRD_PARTY_NOTICES.md"
 )

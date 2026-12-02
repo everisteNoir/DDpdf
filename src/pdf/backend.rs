@@ -27,10 +27,10 @@ impl BackendKind {
     /// Every engine compiled into this build, default first.
     pub fn available() -> &'static [BackendKind] {
         &[
-            #[cfg(feature = "pdfium")]
-            BackendKind::Pdfium,
             #[cfg(feature = "hayro")]
             BackendKind::Hayro,
+            #[cfg(feature = "pdfium")]
+            BackendKind::Pdfium,
         ]
     }
 

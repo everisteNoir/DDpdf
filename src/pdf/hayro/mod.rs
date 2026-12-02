@@ -14,12 +14,13 @@ use hayro::hayro_interpret::{InterpreterCache, InterpreterSettings};
 use hayro::hayro_syntax::object::ObjectIdentifier;
 use hayro::hayro_syntax::page::Page;
 use hayro::hayro_syntax::{LoadPdfError, Pdf};
-use hayro::vello_cpu::{RenderContext, Resources};
+use hayro::vello_cpu::{RenderContext, RenderSettings as RasterSettings, Resources};
 use hayro::RenderCache;
 use std::cell::{OnceCell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 
 pub(super) struct HayroEngine;
@@ -61,6 +62,67 @@ fn describe_load_error(error: LoadPdfError) -> String {
     }
 }
 
+/// Environment variable that overrides the number of rasterizer worker threads
+/// (0 renders on the worker thread alone). For benchmarking and tuning.
+pub(super) const RENDER_THREADS_ENV_VAR: &str = "DDPDF_RENDER_THREADS";
+/// Measured on a text-heavy 260-page book (8-core x64): 3 workers cut render
+/// time by a third; more workers gave no further gain.
+const MAX_RENDER_THREADS: usize = 3;
+
+/// Rasterizer worker threads besides the PDF worker thread itself.
+fn render_thread_count() -> u16 {
+    let requested = std::env::var(RENDER_THREADS_ENV_VAR)
+        .ok()
+        .and_then(|value| value.trim().parse::<usize>().ok());
+    let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
+    requested
+        .unwrap_or_else(|| cores.saturating_sub(1).min(MAX_RENDER_THREADS))
+        .min(usize::from(u16::MAX)) as u16
+}
+
+fn new_render_context() -> RenderContext {
+    RenderContext::new_with(
+        1,
+        1,
+        RasterSettings {
+            num_threads: render_thread_count(),
+            ..Default::default()
+        },
+    )
+}
+
+/// Total glyphs kept in the per-document text cache (a few tens of MiB at most).
+/// Pages are evicted oldest-first; the interpreter pass that fills the cache
+/// is what makes repeated searches and selections slow.
+const TEXT_CACHE_GLYPH_BUDGET: usize = 250_000;
+
+#[derive(Default)]
+struct TextCache {
+    pages: HashMap<usize, Rc<Vec<text::PageGlyph>>>,
+    order: VecDeque<usize>,
+    glyphs: usize,
+}
+
+impl TextCache {
+    fn insert(&mut self, page_index: usize, glyphs: Rc<Vec<text::PageGlyph>>) {
+        // A single page larger than the budget is returned but never kept.
+        if glyphs.len() > TEXT_CACHE_GLYPH_BUDGET {
+            return;
+        }
+        while self.glyphs + glyphs.len() > TEXT_CACHE_GLYPH_BUDGET {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(evicted) = self.pages.remove(&oldest) {
+                self.glyphs -= evicted.len();
+            }
+        }
+        self.glyphs += glyphs.len();
+        self.order.push_back(page_index);
+        self.pages.insert(page_index, glyphs);
+    }
+}
+
 pub(super) struct HayroDocument<'p> {
     pdf: &'p Pdf,
     render_cache: RenderCache<'p>,
@@ -71,6 +133,7 @@ pub(super) struct HayroDocument<'p> {
     context: RefCell<RenderContext>,
     resources: RefCell<Resources>,
     page_ids: OnceCell<HashMap<ObjectIdentifier, usize>>,
+    text_pages: RefCell<TextCache>,
 }
 
 impl<'p> HayroDocument<'p> {
@@ -80,9 +143,10 @@ impl<'p> HayroDocument<'p> {
             render_cache: RenderCache::new(),
             text_cache: InterpreterCache::new(),
             settings: InterpreterSettings::default(),
-            context: RefCell::new(RenderContext::new(1, 1)),
+            context: RefCell::new(new_render_context()),
             resources: RefCell::new(Resources::default()),
             page_ids: OnceCell::new(),
+            text_pages: RefCell::new(TextCache::default()),
         }
     }
 
@@ -94,6 +158,22 @@ impl<'p> HayroDocument<'p> {
     fn page_size(page: &Page<'_>) -> [f32; 2] {
         let (width, height) = page.render_dimensions();
         [width.max(1.0), height.max(1.0)]
+    }
+
+    /// Glyphs of a page, interpreted at most once while they stay in the cache.
+    fn cached_page_glyphs(
+        &self,
+        page_index: usize,
+        page: &Page<'p>,
+    ) -> Option<Rc<Vec<text::PageGlyph>>> {
+        if let Some(glyphs) = self.text_pages.borrow().pages.get(&page_index) {
+            return Some(Rc::clone(glyphs));
+        }
+        let glyphs = Rc::new(self.page_glyphs(page)?);
+        self.text_pages
+            .borrow_mut()
+            .insert(page_index, Rc::clone(&glyphs));
+        Some(glyphs)
     }
 
     /// Maps page-object identifiers to page indices, for link and outline targets.
@@ -140,7 +220,7 @@ impl PdfDocumentBackend for HayroDocument<'_> {
         match catch_unwind(AssertUnwindSafe(|| self.render_page(request))) {
             Ok(result) => result,
             Err(_) => {
-                self.context.replace(RenderContext::new(1, 1));
+                self.context.replace(new_render_context());
                 self.resources.replace(Resources::default());
                 Err(RenderError::Failed(format!(
                     "Hayro could not render page {}",
@@ -159,7 +239,7 @@ impl PdfDocumentBackend for HayroDocument<'_> {
             let Some(page) = self.page(page_index) else {
                 continue;
             };
-            let Some(glyphs) = self.page_glyphs(page) else {
+            let Some(glyphs) = self.cached_page_glyphs(page_index, page) else {
                 continue;
             };
             let [width, height] = Self::page_size(page);
@@ -188,7 +268,7 @@ impl PdfDocumentBackend for HayroDocument<'_> {
 
     fn page_text(&self, page_index: usize, normalized_rect: Option<[f32; 4]>) -> Option<String> {
         let page = self.page(page_index)?;
-        let glyphs = self.page_glyphs(page)?;
+        let glyphs = self.cached_page_glyphs(page_index, page)?;
         let [width, height] = Self::page_size(page);
         Some(text::page_text(&glyphs, normalized_rect, width, height))
     }

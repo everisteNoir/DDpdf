@@ -46,8 +46,10 @@ jobs:
       - name: Run tests
         run: cargo test --locked --all-targets
 
-      - name: Test with both PDF engines (PDFium + Hayro)
-        run: cargo test --locked --all-targets --features hayro
+      - name: Lint and test with both PDF engines (Hayro + PDFium comparison build)
+        run: |
+          cargo clippy --locked --all-targets --features pdfium -- -D warnings
+          cargo test --locked --all-targets --features pdfium
 
       - name: Build Windows release executable
         run: cargo build --release --locked --target x86_64-pc-windows-msvc
@@ -60,11 +62,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # PDFium-free builds with the pure-Rust Hayro engine on every primary
-  # platform (migration phases 4–5 in docs/hayro-migration.md). These jobs need
-  # no pdfium.dll or libpdfium.
-  hayro-only:
-    name: ${{ matrix.name }} — Hayro-only lint, test, build
+  # The default build uses the pure-Rust Hayro engine and needs no pdfium.dll
+  # or libpdfium, so it is checked on every primary platform.
+  cross-platform:
+    name: ${{ matrix.name }} — lint, test, build
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -94,21 +95,21 @@ jobs:
       - name: Cache Cargo dependencies and build outputs
         uses: Swatinem/rust-cache@v2
         with:
-          key: hayro-only
+          key: cross-platform
 
       - name: Run Clippy
-        run: cargo clippy --locked --all-targets --no-default-features --features hayro -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Run tests
-        run: cargo test --locked --all-targets --no-default-features --features hayro
+        run: cargo test --locked --all-targets
 
       - name: Build release executable
-        run: cargo build --release --locked --no-default-features --features hayro
+        run: cargo build --release --locked
 
       - name: Upload release executable for inspection
         uses: actions/upload-artifact@v7
         with:
-          name: ddpdf-hayro-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          name: ddpdf-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
           path: |
             target/release/ddpdf
             target/release/ddpdf.exe
