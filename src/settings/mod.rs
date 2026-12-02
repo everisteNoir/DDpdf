@@ -13,7 +13,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use self::options::{AppIconVariant, PageLayout, SidebarMode, UiStyle, UiTheme};
+pub use self::options::{
+    AppIconVariant, ColumnFocus, PageLayout, SidebarMode, SmartMarginMode, UiStyle, UiTheme,
+};
 pub use self::session::{
     any_session_window_in_use, claim_session_window, load_session_window, load_session_windows,
     new_session_window_id, remove_session_window, save_session_window, SessionClaim,
@@ -64,6 +66,35 @@ pub struct AppSettings {
     pub sidebar_collapsed: bool,
     /// The collapsed dock was moved into the sidebar rail.
     pub dock_in_sidebar: bool,
+    /// Smart Margin: how each page's margins are trimmed (display only).
+    pub smart_margin: SmartMarginMode,
+    /// Space kept around trimmed content, as a share of the content's width.
+    pub content_padding: f32,
+    /// Fit-to-width uses the trimmed content; off trims only top and bottom.
+    pub fit_content_width: bool,
+    /// One margin box for the whole document, with per-page growth.
+    pub document_wide_margin: bool,
+    /// Keep headers, footers and page numbers inside the trimmed page.
+    pub preserve_header_footer: bool,
+    /// Manual margins to remove as shares of the page: left, top, right, bottom.
+    pub manual_margins: [f32; 4],
+    /// Extra raster resolution at low zoom so hairlines survive being scaled down.
+    pub fine_stroke_preservation: bool,
+    /// Render again at full quality once zooming stops.
+    pub high_quality_zoom: bool,
+    /// Render the rows next to the reading position ahead of time.
+    pub smart_prefetch: bool,
+    /// Vertical space between page rows, in points; `None` uses the default.
+    pub page_spacing: Option<f32>,
+    /// Horizontal space between the pages of a spread, in points; `None` uses the default.
+    pub gutter_spacing: Option<f32>,
+    /// Shows one column of two-column pages.
+    pub column_focus: ColumnFocus,
+    /// Appearance and margin choices that belong to single documents.
+    pub document_profiles: Vec<DocumentProfile>,
+    /// The global appearance while a document's own profile is applied, so a
+    /// restart restores it instead of keeping the document's choices.
+    pub base_profile: Option<ViewProfile>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -71,6 +102,109 @@ pub struct FavoritePage {
     pub path: String,
     pub page_index: usize,
     pub label: String,
+}
+
+/// The appearance choices a document can keep for itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ViewProfile {
+    pub color_mode: ColorMode,
+    pub smart_margin: SmartMarginMode,
+    pub manual_margins: [f32; 4],
+    pub zoom: f32,
+    pub fit_width: bool,
+    pub fit_page: bool,
+    pub fit_height: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DocumentProfile {
+    pub path: String,
+    pub profile: ViewProfile,
+}
+
+impl AppSettings {
+    pub fn view_profile(&self) -> ViewProfile {
+        ViewProfile {
+            color_mode: self.color_mode,
+            smart_margin: self.smart_margin,
+            manual_margins: self.manual_margins,
+            zoom: self.zoom,
+            fit_width: self.fit_width,
+            fit_page: self.fit_page,
+            fit_height: self.fit_height,
+        }
+    }
+
+    pub fn apply_profile(&mut self, profile: &ViewProfile) {
+        self.color_mode = profile.color_mode;
+        self.smart_margin = profile.smart_margin;
+        self.manual_margins = profile.manual_margins;
+        self.zoom = profile.zoom;
+        self.fit_width = profile.fit_width;
+        self.fit_page = profile.fit_page;
+        self.fit_height = profile.fit_height;
+    }
+
+    /// Makes `path`'s own profile current, or brings back the global one.
+    /// Returns whether anything changed.
+    pub fn switch_document_profile(&mut self, path: &str) -> bool {
+        let wanted = self
+            .document_profiles
+            .iter()
+            .find(|entry| entry.path == path)
+            .map(|entry| entry.profile.clone());
+        let before = self.view_profile();
+        match wanted {
+            Some(profile) => {
+                if self.base_profile.is_none() {
+                    self.base_profile = Some(before.clone());
+                }
+                self.apply_profile(&profile);
+            }
+            None => {
+                if let Some(base) = self.base_profile.take() {
+                    self.apply_profile(&base);
+                }
+            }
+        }
+        self.view_profile() != before
+    }
+
+    /// Keeps the live choices in the profile of `path`, if it has one.
+    pub fn sync_document_profile(&mut self, path: &str) {
+        let live = self.view_profile();
+        if let Some(entry) = self
+            .document_profiles
+            .iter_mut()
+            .find(|entry| entry.path == path)
+        {
+            entry.profile = live;
+        }
+    }
+
+    pub fn has_document_profile(&self, path: &str) -> bool {
+        self.document_profiles
+            .iter()
+            .any(|entry| entry.path == path)
+    }
+
+    /// Gives `path` its own profile (starting from the live choices), or takes it back to the global one.
+    pub fn set_document_profile(&mut self, path: &str, own: bool) {
+        if own && !self.has_document_profile(path) {
+            if self.base_profile.is_none() {
+                self.base_profile = Some(self.view_profile());
+            }
+            self.document_profiles.push(DocumentProfile {
+                path: path.to_owned(),
+                profile: self.view_profile(),
+            });
+        } else if !own {
+            self.document_profiles.retain(|entry| entry.path != path);
+            if let Some(base) = self.base_profile.take() {
+                self.apply_profile(&base);
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -125,6 +259,20 @@ impl Default for AppSettings {
             dock_collapsed: false,
             sidebar_collapsed: false,
             dock_in_sidebar: false,
+            smart_margin: SmartMarginMode::Auto,
+            content_padding: 0.02,
+            fit_content_width: true,
+            document_wide_margin: true,
+            preserve_header_footer: true,
+            manual_margins: [0.0; 4],
+            fine_stroke_preservation: true,
+            high_quality_zoom: true,
+            smart_prefetch: true,
+            page_spacing: None,
+            gutter_spacing: None,
+            column_focus: ColumnFocus::Off,
+            document_profiles: Vec::new(),
+            base_profile: None,
         }
     }
 }
@@ -136,6 +284,10 @@ impl AppSettings {
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         settings.ensure_shortcuts_complete();
+        // The file may have been saved while a document's own choices were live.
+        if let Some(base) = settings.base_profile.take() {
+            settings.apply_profile(&base);
+        }
         settings
     }
 
@@ -317,5 +469,24 @@ mod tests {
             .expect("legacy settings should retain the saved colour mode");
         assert_eq!(settings.interface_style, UiStyle::Modern);
         assert_eq!(settings.interface_theme, UiTheme::Light);
+    }
+
+    #[test]
+    fn a_document_profile_is_applied_and_the_global_one_comes_back() {
+        use crate::color::ColorMode;
+        let mut settings = AppSettings::default();
+        assert_eq!(settings.color_mode, ColorMode::Original);
+        settings.set_document_profile("a.pdf", true);
+        settings.color_mode = ColorMode::MathDark;
+        settings.sync_document_profile("a.pdf");
+        // Another document without a profile gets the global appearance back.
+        assert!(settings.switch_document_profile("b.pdf"));
+        assert_eq!(settings.color_mode, ColorMode::Original);
+        assert!(settings.switch_document_profile("a.pdf"));
+        assert_eq!(settings.color_mode, ColorMode::MathDark);
+        // Giving the profile up restores the global appearance too.
+        settings.set_document_profile("a.pdf", false);
+        assert_eq!(settings.color_mode, ColorMode::Original);
+        assert!(settings.document_profiles.is_empty());
     }
 }

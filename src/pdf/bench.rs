@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! ddpdf --bench <file.pdf> [--width PX] [--pages N] [--search TEXT]
-//!       [--out DIR] [--tiles] [--color original|smart-dark|warm-paper|full-invert]
+//!       [--out DIR] [--tiles] [--margins]
+//!       [--color original|smart-dark|warm-paper|full-invert|math-dark|math-paper|adaptive-invert]
 //! ```
 //!
 //! Results go to stdout as `key=value` lines so runs can be diffed and
@@ -28,10 +29,12 @@ struct BenchOptions {
     out_dir: Option<PathBuf>,
     /// Also render the first pages as 512×512 tiles, as the viewer does when zoomed in.
     tiles: bool,
+    /// Check Smart Margin analysis against the rendered ink of every page.
+    margins: bool,
     color_mode: ColorMode,
 }
 
-const USAGE: &str = "usage: ddpdf --bench <file.pdf> [--width PX] [--pages N] [--search TEXT] [--out DIR] [--tiles] [--color MODE]";
+const USAGE: &str = "usage: ddpdf --bench <file.pdf> [--width PX] [--pages N] [--search TEXT] [--out DIR] [--tiles] [--margins] [--color MODE]";
 
 fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOptions, String> {
     let mut args = args.into_iter();
@@ -41,6 +44,7 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOption
     let mut search = None;
     let mut out_dir = None;
     let mut tiles = false;
+    let mut margins = false;
     let mut color_mode = ColorMode::Original;
     let value = |args: &mut dyn Iterator<Item = OsString>, flag: &str| {
         args.next()
@@ -66,12 +70,16 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOption
             Some("--search") => search = Some(value(&mut args, "--search")?),
             Some("--out") => out_dir = Some(PathBuf::from(value(&mut args, "--out")?)),
             Some("--tiles") => tiles = true,
+            Some("--margins") => margins = true,
             Some("--color") => {
                 color_mode = match value(&mut args, "--color")?.as_str() {
                     "original" => ColorMode::Original,
                     "smart-dark" => ColorMode::SmartDark,
                     "warm-paper" => ColorMode::WarmPaper,
                     "full-invert" => ColorMode::FullInvert,
+                    "math-dark" => ColorMode::MathDark,
+                    "math-paper" => ColorMode::MathPaper,
+                    "adaptive-invert" => ColorMode::AdaptiveInvert,
                     other => return Err(format!("unknown color mode {other:?}")),
                 };
             }
@@ -87,6 +95,7 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOption
         search,
         out_dir,
         tiles,
+        margins,
         color_mode,
     })
 }
@@ -194,6 +203,9 @@ fn bench_document(
     if options.tiles {
         bench_tiles(document, options, pages.min(10));
     }
+    if options.margins {
+        bench_margins(document, options, pages);
+    }
 
     let text_started = Instant::now();
     let characters: usize = (0..pages)
@@ -229,6 +241,72 @@ fn bench_document(
         println!("rss_mb={rss:.1}");
     }
     Ok(())
+}
+
+/// Where a page's content is, per the analysis, against the ink of the
+/// rendered page: ink outside the analysed box would be cut by Smart Margin.
+fn bench_margins(document: &dyn PdfDocumentBackend, options: &BenchOptions, pages: usize) {
+    let mut analysis_times = Vec::new();
+    let (mut blank, mut leaking) = (0_usize, 0_usize);
+    for page_index in 0..pages {
+        let started = Instant::now();
+        let bounds = document.analyze_content(page_index);
+        analysis_times.push(started.elapsed());
+        let Some(bounds) = bounds else {
+            blank += 1;
+            continue;
+        };
+        let Ok(page) = document.render(render_request(
+            page_index,
+            options.width,
+            ColorMode::Original,
+        )) else {
+            continue;
+        };
+        let leak = ink_outside(&page.image, bounds.rect);
+        if leak > 0 {
+            leaking += 1;
+        }
+        println!(
+            "margins page={} box=[{:.3},{:.3},{:.3},{:.3}] columns={} split={:?} ink_outside_px={leak}",
+            page_index + 1,
+            bounds.rect[0],
+            bounds.rect[1],
+            bounds.rect[2],
+            bounds.rect[3],
+            bounds.columns,
+            bounds.split
+        );
+    }
+    let total: Duration = analysis_times.iter().sum();
+    println!(
+        "margins_pages={pages} margins_blank={blank} margins_leaking_pages={leaking} analysis_total_ms={:.2}",
+        millis(total)
+    );
+}
+
+/// Counts dark pixels outside `rect` (fractions of the image), allowing one
+/// pixel of slack for anti-aliasing at the edge.
+fn ink_outside(image: &ColorImage, rect: [f32; 4]) -> usize {
+    let [width, height] = image.size;
+    let (x0, y0) = (
+        (rect[0] * width as f32) as isize - 1,
+        (rect[1] * height as f32) as isize - 1,
+    );
+    let (x1, y1) = (
+        (rect[2] * width as f32).ceil() as isize + 1,
+        (rect[3] * height as f32).ceil() as isize + 1,
+    );
+    image
+        .pixels
+        .iter()
+        .enumerate()
+        .filter(|(index, pixel)| {
+            let (x, y) = ((index % width) as isize, (index / width) as isize);
+            let outside = x < x0 || x >= x1 || y < y0 || y >= y1;
+            outside && u32::from(pixel.r()) + u32::from(pixel.g()) + u32::from(pixel.b()) < 3 * 200
+        })
+        .count()
 }
 
 /// Renders every 512×512 tile of the first `pages` pages at 2× the page width.
@@ -295,6 +373,7 @@ fn render_request(page_index: usize, width: i32, color_mode: ColorMode) -> PdfRe
         rotation_quarters: 0,
         mirror_pages: false,
         tile: None,
+        crop: None,
     }
 }
 

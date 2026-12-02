@@ -9,15 +9,21 @@ pub enum ColorMode {
     WarmPaper,
     FullInvert,
     Custom,
+    MathDark,
+    MathPaper,
+    AdaptiveInvert,
 }
 
 impl ColorMode {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 8] = [
         Self::Original,
         Self::SmartDark,
         Self::WarmPaper,
         Self::FullInvert,
         Self::Custom,
+        Self::MathDark,
+        Self::MathPaper,
+        Self::AdaptiveInvert,
     ];
 
     pub fn label(self) -> &'static str {
@@ -27,6 +33,9 @@ impl ColorMode {
             Self::WarmPaper => "Warm Paper",
             Self::FullInvert => "Full Invert",
             Self::Custom => "Custom",
+            Self::MathDark => "Math Dark",
+            Self::MathPaper => "Math Paper",
+            Self::AdaptiveInvert => "Adaptive Inversion",
         }
     }
 }
@@ -148,7 +157,13 @@ impl ToneTables {
                 ColorMode::Custom => {
                     map_neutral_tone([0; 3], luminance, options.background_rgb, options.text_rgb)
                 }
-                ColorMode::Original | ColorMode::FullInvert => [0; 3],
+                ColorMode::MathDark => {
+                    map_neutral_tone([0; 3], luminance, MATH_DARK_BACKGROUND, MATH_DARK_TEXT)
+                }
+                ColorMode::MathPaper => {
+                    map_neutral_tone([0; 3], luminance, MATH_PAPER_BACKGROUND, MATH_PAPER_TEXT)
+                }
+                ColorMode::Original | ColorMode::FullInvert | ColorMode::AdaptiveInvert => [0; 3],
             };
         }
         Self { values }
@@ -186,14 +201,51 @@ fn transform_pixel(
                 source
             }
         }
-        ColorMode::WarmPaper | ColorMode::Custom => {
+        ColorMode::WarmPaper | ColorMode::Custom | ColorMode::MathPaper => {
             if options.preserve_color_pixels && chroma > 24 {
                 source
             } else {
                 tables.values[usize::from(luminance)]
             }
         }
+        ColorMode::MathDark => {
+            if options.preserve_color_pixels && chroma > 24 {
+                math_dark_accent(source, luminance)
+            } else {
+                tables.values[usize::from(luminance)]
+            }
+        }
+        ColorMode::AdaptiveInvert => adaptive_invert(source, luminance),
     }
+}
+
+const MATH_DARK_BACKGROUND: [u8; 3] = [24, 27, 33];
+const MATH_DARK_TEXT: [u8; 3] = [228, 228, 222];
+const MATH_PAPER_BACKGROUND: [u8; 3] = [250, 247, 238];
+const MATH_PAPER_TEXT: [u8; 3] = [28, 28, 32];
+
+/// A coloured pixel (a graph line, a highlighted term) on the dark surface:
+/// dark saturated colours are lifted towards white until they read, keeping
+/// their hue; bright saturated fills are dimmed so they do not glare.
+fn math_dark_accent(source: [u8; 3], luminance: u8) -> [u8; 3] {
+    const MIN_LUMINANCE: f32 = 150.0;
+    let l = f32::from(luminance);
+    if l < MIN_LUMINANCE {
+        let lift = (MIN_LUMINANCE - l) / (255.0 - l);
+        source.map(|c| (f32::from(c) + (255.0 - f32::from(c)) * lift).round() as u8)
+    } else if luminance > 200 {
+        source.map(|c| (f32::from(c) * 0.6).round() as u8)
+    } else {
+        source
+    }
+}
+
+/// Inverts lightness only: the colour offset from gray is kept, so hue
+/// survives (full inversion turns red into cyan). The extremes stop short of
+/// pure black and white.
+fn adaptive_invert(source: [u8; 3], luminance: u8) -> [u8; 3] {
+    let target = (255 - i32::from(luminance)).clamp(20, 235);
+    source.map(|c| (target + i32::from(c) - i32::from(luminance)).clamp(0, 255) as u8)
 }
 
 fn map_neutral_tone(
@@ -249,6 +301,24 @@ mod tests {
         assert_eq!(pixels, [210, 60, 40, 255]);
     }
 
+    #[test]
+    fn math_dark_lifts_dark_colours_keeps_hue_and_dims_bright_fills() {
+        let dark_blue = math_dark_accent([20, 30, 160], 40);
+        assert!(dark_blue[2] > dark_blue[0] && dark_blue[2] > dark_blue[1]);
+        assert!(dark_blue.iter().map(|&c| u32::from(c)).sum::<u32>() > 20 + 30 + 160 + 150);
+        let yellow = math_dark_accent([255, 255, 80], 240);
+        assert!(yellow[0] < 255 && yellow[2] < 80);
+        assert_eq!(math_dark_accent([200, 120, 40], 160), [200, 120, 40]);
+    }
+
+    #[test]
+    fn adaptive_invert_keeps_the_hue_of_colours() {
+        let red = adaptive_invert([200, 40, 40], 85);
+        assert!(red[0] > red[1] && red[0] > red[2], "{red:?}");
+        assert_eq!(adaptive_invert([255; 3], 255), [20; 3]);
+        assert_eq!(adaptive_invert([0; 3], 0), [235; 3]);
+    }
+
     /// The straightforward per-pixel implementation the table version replaced.
     fn reference(source: [u8; 3], mode: ColorMode, options: ColorOptions) -> [u8; 3] {
         let max = source[0].max(source[1]).max(source[2]);
@@ -291,6 +361,21 @@ mod tests {
                     map_neutral_tone(source, luminance, options.background_rgb, options.text_rgb)
                 }
             }
+            ColorMode::MathPaper => {
+                if options.preserve_color_pixels && chroma > 24 {
+                    source
+                } else {
+                    map_neutral_tone(source, luminance, MATH_PAPER_BACKGROUND, MATH_PAPER_TEXT)
+                }
+            }
+            ColorMode::MathDark => {
+                if options.preserve_color_pixels && chroma > 24 {
+                    math_dark_accent(source, luminance)
+                } else {
+                    map_neutral_tone(source, luminance, MATH_DARK_BACKGROUND, MATH_DARK_TEXT)
+                }
+            }
+            ColorMode::AdaptiveInvert => adaptive_invert(source, luminance),
         }
     }
 

@@ -21,6 +21,10 @@ pub(super) enum Request {
     LoadSignatures {
         generation: u64,
     },
+    AnalyzeContent {
+        generation: u64,
+        page_index: usize,
+    },
     Render(PdfRenderRequest),
     Search {
         generation: u64,
@@ -164,6 +168,14 @@ impl PdfWorker {
 
     pub fn load_signatures(&self, generation: u64) -> Result<(), String> {
         self.queue_details_request(Request::LoadSignatures { generation })
+    }
+
+    /// Asks for the content bounds of a page (background priority).
+    pub fn analyze_content(&self, generation: u64, page_index: usize) -> Result<(), String> {
+        self.queue_details_request(Request::AnalyzeContent {
+            generation,
+            page_index,
+        })
     }
 
     pub fn request_page(&self, request: PdfRenderRequest) -> Result<(), String> {
@@ -435,6 +447,17 @@ impl WorkerQueues {
                     attachments,
                 });
             }
+            Request::AnalyzeContent {
+                generation,
+                page_index,
+            } => {
+                let bounds = document.analyze_content(page_index);
+                let _ = event_tx.send(PdfEvent::ContentAnalyzed {
+                    generation,
+                    page_index,
+                    bounds,
+                });
+            }
             Request::LoadSignatures { generation } => {
                 let signatures = document.signatures();
                 let _ = event_tx.send(PdfEvent::SignaturesLoaded {
@@ -580,6 +603,7 @@ impl Request {
             | Request::LoadMetadata { generation }
             | Request::LoadAttachments { generation }
             | Request::LoadSignatures { generation }
+            | Request::AnalyzeContent { generation, .. }
             | Request::Search { generation, .. }
             | Request::ExtractText { generation, .. }
             | Request::ExportText { generation, .. }
@@ -643,6 +667,7 @@ mod tests {
             rotation_quarters: 0,
             mirror_pages: false,
             tile: None,
+            crop: None,
         }
     }
 

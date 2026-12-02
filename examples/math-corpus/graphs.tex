@@ -1,0 +1,17 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=15mm]{geometry}
+\usepackage{xcolor}
+\begin{document}
+\section*{Graphs}
+\setlength{\unitlength}{1mm}
+\begin{picture}(175,110)(0,0)
+\linethickness{0.1pt}
+\multiput(0,0)(5,0){36}{\line(0,1){100}}
+\multiput(0,0)(0,5){21}{\line(1,0){175}}
+\linethickness{0.5pt}
+\put(0,50){\vector(1,0){175}}\put(10,0){\vector(0,1){105}}
+{\color{red}\qbezier(10,50)(60,120)(110,50)}
+{\color{blue}\qbezier(10,10)(90,100)(170,20)}
+{\color[rgb]{0,0.6,0}\qbezier(10,80)(80,0)(170,90)}
+\end{picture}
+\end{document}

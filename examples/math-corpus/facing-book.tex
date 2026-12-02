@@ -1,0 +1,20 @@
+\documentclass[11pt,twoside]{book}
+\usepackage[a5paper,inner=28mm,outer=14mm,top=20mm,bottom=22mm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{fancyhdr}\pagestyle{fancy}
+\fancyhf{}\fancyhead[LE]{\leftmark}\fancyhead[RO]{\rightmark}\fancyfoot[C]{\thepage}
+\begin{document}
+\chapter{Groups}
+\section{Definition}
+A group is a set $G$ with an operation $\cdot$ such that $(a\cdot b)\cdot c=a\cdot(b\cdot c)$ for all $a,b,c\in G$.
+\newpage
+\section{Subgroups}
+A subset $H\le G$ is a subgroup if $H$ is closed under $\cdot$ and inverses. Lagrange: $|G|=[G:H]\,|H|$.
+\newpage
+\chapter{Rings}
+\section{Ideals}
+An ideal $I\trianglelefteq R$ gives the quotient ring $R/I$ with $(a+I)(b+I)=ab+I$.
+\newpage
+\section{Fields}
+Every finite integral domain is a field: $\mathbb{F}_{p^n}\cong\mathbb{F}_p[x]/(f)$.
+\end{document}

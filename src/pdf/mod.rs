@@ -5,6 +5,7 @@
 mod backend;
 pub mod bench;
 mod document;
+pub mod geometry;
 mod hayro;
 mod raster;
 mod search;
@@ -24,7 +25,7 @@ use self::document::unique_attachment_path;
 
 pub use self::document::safe_attachment_filename;
 pub use self::types::{
-    AttachmentInfo, ColorOptionsKey, OutlineEntry, PdfEvent, PdfLinkArea, PdfLinkTarget,
-    PdfRenderRequest, PdfTileSpec, SearchHit, SignatureInfo,
+    AttachmentInfo, ColorOptionsKey, ContentBounds, CropKey, OutlineEntry, PdfEvent, PdfLinkArea,
+    PdfLinkTarget, PdfRenderRequest, PdfTileSpec, SearchHit, SignatureInfo,
 };
 pub use self::worker::PdfWorker;

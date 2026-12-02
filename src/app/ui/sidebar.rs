@@ -328,7 +328,7 @@ impl DdPdfApp {
         scroll.show_rows(ui, row_height, self.page_count, |ui, rows| {
             self.thumbnail_rows = rows.clone();
             for page_index in rows {
-                let key = self.texture_key(page_index, THUMBNAIL_TARGET_WIDTH);
+                let key = self.uncropped_texture_key(page_index, THUMBNAIL_TARGET_WIDTH);
                 self.drawing.textures.insert(key.clone());
                 // Sidebar thumbnails are speculative/background work. They must
                 // never delay the full-resolution page currently in the viewport.

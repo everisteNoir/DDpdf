@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — Reading mathematics
+
+- **Smart Margin** (Settings → Reading, View → Margins): trims the blank margins of every page for display only, inside the existing Single, Continuous, Facing and Book views. Modes: Off, Auto, Tight and Manual. Header and page numbers can be kept, Facing/Book views keep the gutter, and a document-wide box keeps pages from jumping in size. A preview shows what will be cropped; the PDF is never modified.
+- Search highlights, links and text selection stay aligned on cropped pages at every rotation and mirror setting; the reading position is kept when margins change.
+- **Math Dark**, **Math Paper** and **Adaptive Inversion** colour profiles: dark saturated graph lines are lifted so they stay readable on dark backgrounds, bright fills are dimmed, and Adaptive Inversion flips lightness while keeping hue. Custom colours still use the Custom mode.
+- A document can keep its own colour profile, Smart Margin and zoom ("Keep appearance and margins for this document").
+- **Two-column pages**: Settings → Reading → Two-column pages shows the left or right column filling the width (columns are detected even under a full-width title). The `V` key (and the command palette) cycles whole page, left column, right column. `ddpdf --bench file.pdf --margins` checks the margin analysis against the rendered pages.
+- Rendering quality: small pages are rendered finer, zooming shows a draft first (switchable), and prefetch follows the scrolling direction.
+- LaTeX test sources for calculus, linear algebra, geometry, graphs, two-column and book layouts in `examples/math-corpus` (`scripts/build-math-corpus.ps1`).
+- Not included: OCR, formula recognition, LaTeX copy, a separate "Math View" mode.
+
 ## 1.0.0 — Pure-Rust PDF engine
 
 - DDpdf now renders with **Hayro**, a pure-Rust PDF engine. PDFium and `pdfium.dll` are gone: the application is one executable, the installer and portable ZIP no longer carry a PDF library, and Linux and macOS builds no longer depend on a bundled binary.

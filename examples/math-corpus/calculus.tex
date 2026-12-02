@@ -1,0 +1,29 @@
+\documentclass[11pt]{report}
+\usepackage[a4paper,margin=25mm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\newtheorem{theorem}{Theorem}[chapter]
+\newtheorem{definition}[theorem]{Definition}
+\begin{document}
+\chapter{Limits and continuity}
+\section{The $\varepsilon$--$\delta$ definition}
+\begin{definition}
+Let $f:\mathbb{R}\to\mathbb{R}$ and $a\in\mathbb{R}$. We write $\lim_{x\to a}f(x)=L$ if for every $\varepsilon>0$ there exists $\delta>0$ such that
+\[0<|x-a|<\delta\implies|f(x)-L|<\varepsilon.\]
+\end{definition}
+\begin{theorem}[Squeeze]
+If $g(x)\le f(x)\le h(x)$ near $a$ and $\lim g=\lim h=L$, then $\lim_{x\to a}f(x)=L$.
+\end{theorem}
+\section{Derivatives}
+For $f(x)=\sqrt{\dfrac{x^{2}+1}{x^{3}-2}}$ we have
+\[ f'(x)=\frac{1}{2}\left(\frac{x^{2}+1}{x^{3}-2}\right)^{-1/2}\cdot\frac{2x(x^{3}-2)-3x^{2}(x^{2}+1)}{(x^{3}-2)^{2}}. \]
+\chapter{Integration}
+\[\int_{0}^{\infty}e^{-x^{2}}\,dx=\frac{\sqrt\pi}{2},\qquad
+\sum_{n=1}^{\infty}\frac{(-1)^{n+1}}{n}=\ln 2,\qquad
+\prod_{p}\Bigl(1-p^{-s}\Bigr)^{-1}=\sum_{n=1}^{\infty}n^{-s}.\]
+\begin{align}
+\oint_{\gamma}f(z)\,dz&=2\pi i\sum_{k}\operatorname{Res}(f,z_k),\\
+\nabla\cdot\mathbf{E}&=\frac{\rho}{\varepsilon_0}.
+\end{align}
+\newpage
+Exercises. Evaluate $\displaystyle\lim_{x\to0}\frac{\sin x}{x}$ and $\displaystyle\int_{1}^{e}\frac{\ln x}{x}\,dx$.
+\end{document}

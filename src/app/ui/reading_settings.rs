@@ -1,0 +1,189 @@
+//! Settings for reading mathematics: Smart Margin, page spacing and
+//! rendering quality. They are part of the Reading page of the settings and
+//! of the View menu; there is no separate mode.
+
+use crate::app::*;
+
+impl DdPdfApp {
+    pub(in crate::app) fn row_gap(&self) -> f32 {
+        self.settings
+            .page_spacing
+            .unwrap_or(ROW_GAP)
+            .clamp(0.0, 80.0)
+    }
+
+    pub(in crate::app) fn page_gap(&self) -> f32 {
+        self.settings
+            .gutter_spacing
+            .unwrap_or(PAGE_GAP)
+            .clamp(0.0, 80.0)
+    }
+
+    /// Shows every page whole again and forgets manual margins.
+    pub(in crate::app) fn reset_page_bounds(&mut self) {
+        self.settings.smart_margin = SmartMarginMode::Off;
+        self.settings.manual_margins = [0.0; 4];
+        self.margins.preview = false;
+    }
+
+    /// The Smart Margin, spacing and quality controls. Returns whether
+    /// anything changed (the caller saves settings).
+    pub(in crate::app) fn reading_settings_ui(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut changed = false;
+        ui.separator();
+        if let Some(path) = self.document_path.clone() {
+            let path = path.to_string_lossy().into_owned();
+            let mut own = self.settings.has_document_profile(&path);
+            if ui
+                .checkbox(&mut own, "Keep appearance and margins for this document")
+                .on_hover_text("This document remembers its colour profile and Smart Margin")
+                .changed()
+            {
+                self.settings.set_document_profile(&path, own);
+                changed = true;
+            }
+        }
+        ui.heading("Page layout");
+        ui.label("Margins are trimmed for display only; the PDF itself is never changed.");
+        ui.horizontal(|ui| {
+            ui.label("Smart Margin");
+            egui::ComboBox::from_id_salt("ddpdf_smart_margin")
+                .selected_text(self.settings.smart_margin.label())
+                .show_ui(ui, |ui| {
+                    for mode in SmartMarginMode::ALL {
+                        changed |= ui
+                            .selectable_value(&mut self.settings.smart_margin, mode, mode.label())
+                            .changed();
+                    }
+                });
+        });
+        let analysing = matches!(
+            self.settings.smart_margin,
+            SmartMarginMode::Auto | SmartMarginMode::Tight
+        );
+        if analysing {
+            let mut percent = self.settings.content_padding * 100.0;
+            if ui
+                .add(
+                    egui::Slider::new(&mut percent, 0.0..=8.0)
+                        .suffix(" %")
+                        .text("Content padding"),
+                )
+                .changed()
+            {
+                self.settings.content_padding = percent / 100.0;
+                changed = true;
+            }
+            changed |= ui
+                .checkbox(
+                    &mut self.settings.document_wide_margin,
+                    "Document-wide margin (steady page width)",
+                )
+                .changed();
+            changed |= ui
+                .checkbox(
+                    &mut self.settings.preserve_header_footer,
+                    "Keep headers, footers and page numbers",
+                )
+                .changed();
+        }
+        if self.settings.smart_margin == SmartMarginMode::Manual {
+            for (index, label) in ["Left", "Top", "Right", "Bottom"].into_iter().enumerate() {
+                let mut percent = self.settings.manual_margins[index] * 100.0;
+                if ui
+                    .add(
+                        egui::Slider::new(&mut percent, 0.0..=35.0)
+                            .suffix(" %")
+                            .text(format!("{label} margin")),
+                    )
+                    .changed()
+                {
+                    self.settings.manual_margins[index] = percent / 100.0;
+                    changed = true;
+                }
+            }
+        }
+        if self.settings.smart_margin != SmartMarginMode::Off {
+            changed |= ui
+                .checkbox(
+                    &mut self.settings.fit_content_width,
+                    "Fit width to the content (off trims only top and bottom)",
+                )
+                .changed();
+            changed |= ui
+                .checkbox(
+                    &mut self.margins.preview,
+                    "Preview the crop (whole page with the crop outlined)",
+                )
+                .changed();
+        }
+        ui.horizontal(|ui| {
+            ui.label("Two-column pages")
+                .on_hover_text("Show one column at a time, filling the width");
+            egui::ComboBox::from_id_salt("ddpdf_column_focus")
+                .selected_text(self.settings.column_focus.label())
+                .show_ui(ui, |ui| {
+                    for focus in ColumnFocus::ALL {
+                        changed |= ui
+                            .selectable_value(&mut self.settings.column_focus, focus, focus.label())
+                            .changed();
+                    }
+                });
+        });
+        if ui.button("Reset to original page bounds").clicked() {
+            self.reset_page_bounds();
+            changed = true;
+        }
+
+        ui.separator();
+        ui.heading("Spacing");
+        let mut spacing = self.row_gap();
+        if ui
+            .add(
+                egui::Slider::new(&mut spacing, 0.0..=60.0)
+                    .suffix(" pt")
+                    .text("Space between pages"),
+            )
+            .changed()
+        {
+            self.settings.page_spacing = Some(spacing);
+            changed = true;
+        }
+        let mut gutter = self.page_gap();
+        if ui
+            .add(
+                egui::Slider::new(&mut gutter, 0.0..=60.0)
+                    .suffix(" pt")
+                    .text("Gutter between facing pages"),
+            )
+            .changed()
+        {
+            self.settings.gutter_spacing = Some(gutter);
+            changed = true;
+        }
+
+        ui.separator();
+        ui.heading("Rendering quality");
+        let mut quality_changed = false;
+        quality_changed |= ui
+            .checkbox(
+                &mut self.settings.high_quality_zoom,
+                "High-quality zoom (sharpen once zooming stops)",
+            )
+            .changed();
+        quality_changed |= ui
+            .checkbox(
+                &mut self.settings.fine_stroke_preservation,
+                "Preserve fine strokes (render finer when zoomed out)",
+            )
+            .changed();
+        quality_changed |= ui
+            .checkbox(
+                &mut self.settings.smart_prefetch,
+                "Prefetch pages next to the reading position",
+            )
+            .changed();
+        changed |= quality_changed;
+        changed
+    }
+}

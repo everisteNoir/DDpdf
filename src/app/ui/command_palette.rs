@@ -35,6 +35,7 @@ pub(in crate::app) enum PaletteAction {
     ToggleMirror,
     TogglePreserveColors,
     CycleColorMode,
+    CycleColumn,
 }
 
 impl DdPdfApp {
@@ -96,6 +97,7 @@ impl DdPdfApp {
                 PaletteAction::TogglePreserveColors,
             ),
             ("Cycle PDF color mode", PaletteAction::CycleColorMode),
+            ("Cycle column focus", PaletteAction::CycleColumn),
         ];
 
         let trimmed = self.command_query.trim_start();
@@ -413,6 +415,7 @@ impl DdPdfApp {
                         self.settings.preserve_color_pixels = !self.settings.preserve_color_pixels;
                         self.invalidate_render_cache();
                     }
+                    PaletteAction::CycleColumn => self.cycle_column_focus(),
                     PaletteAction::CycleColorMode => {
                         let current = ColorMode::ALL
                             .iter()

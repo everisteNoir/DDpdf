@@ -169,6 +169,19 @@ impl DdPdfApp {
             color_options: self.color_options().into(),
             rotation_quarters: self.effective_rotation_for_page(page_index),
             mirror_pages: self.settings.mirror_pages,
+            crop: self.crop_for_page(page_index),
+        }
+    }
+
+    /// A key for the whole page, without any Smart Margin crop (thumbnails).
+    pub(in crate::app) fn uncropped_texture_key(
+        &self,
+        page_index: usize,
+        target_width: i32,
+    ) -> TextureKey {
+        TextureKey {
+            crop: None,
+            ..self.texture_key(page_index, target_width)
         }
     }
 
@@ -185,6 +198,7 @@ impl DdPdfApp {
             color_options: self.color_options().into(),
             rotation_quarters: self.effective_rotation_for_page(page_index),
             mirror_pages: self.settings.mirror_pages,
+            crop: self.crop_for_page(page_index),
         }
     }
 
@@ -222,6 +236,7 @@ impl DdPdfApp {
             rotation_quarters: key.rotation_quarters,
             mirror_pages: key.mirror_pages,
             tile: Some(key.tile),
+            crop: key.crop,
         };
         let Some(worker) = self.worker.as_ref() else {
             return;
@@ -282,8 +297,26 @@ impl DdPdfApp {
         {
             return;
         }
+        if !self.settings.smart_prefetch {
+            return;
+        }
         let current_row = self.row_for_page(self.page_index);
-        let next_row = current_row.saturating_add(1);
+        // Warm the row in the direction the reader is moving.
+        if current_row != self.prefetch_row {
+            self.prefetch_direction = if current_row > self.prefetch_row {
+                1
+            } else {
+                -1
+            };
+            self.prefetch_row = current_row;
+        }
+        let next_row = if self.prefetch_direction >= 0 {
+            current_row.saturating_add(1)
+        } else if let Some(previous) = current_row.checked_sub(1) {
+            previous
+        } else {
+            return;
+        };
         if next_row >= self.page_row_count() {
             return;
         }
@@ -388,6 +421,16 @@ impl DdPdfApp {
         if !self.document_ready {
             return;
         }
+        // Without high-quality zoom a raster within about a third of the wanted
+        // size is kept instead of rendering the exact size once zooming stops.
+        if !self.settings.high_quality_zoom && !background {
+            if let Some(near) = self.best_cached_texture_key(key) {
+                let ratio = near.target_width as f32 / key.target_width.max(1) as f32;
+                if (0.75..=1.35).contains(&ratio) {
+                    return;
+                }
+            }
+        }
 
         let promoted_background = if background {
             if self.pending.contains(key) || self.background_pending.contains(key) {
@@ -413,6 +456,7 @@ impl DdPdfApp {
             rotation_quarters: key.rotation_quarters,
             mirror_pages: key.mirror_pages,
             tile: None,
+            crop: key.crop,
         };
         let Some(worker) = self.worker.as_ref() else {
             return;
@@ -445,6 +489,18 @@ impl DdPdfApp {
     }
 }
 
+/// How many raster pixels to render per displayed pixel. Slightly more than
+/// one keeps text clean; pages shown small are rendered finer still when fine
+/// strokes are to be preserved, because fraction bars, radicals and graph
+/// lines thinner than a pixel are otherwise lost when the texture is scaled down.
+pub(in crate::app) fn render_oversample(fine_strokes: bool, display_pixels: f32) -> f32 {
+    if fine_strokes {
+        (1.55 - display_pixels / 2400.0).clamp(1.15, 1.5)
+    } else {
+        1.15
+    }
+}
+
 pub(in crate::app) fn same_render_variant(left: &TextureKey, right: &TextureKey) -> bool {
     left.document_path == right.document_path
         && left.page_index == right.page_index
@@ -452,6 +508,7 @@ pub(in crate::app) fn same_render_variant(left: &TextureKey, right: &TextureKey)
         && left.color_options == right.color_options
         && left.rotation_quarters == right.rotation_quarters
         && left.mirror_pages == right.mirror_pages
+        && left.crop == right.crop
 }
 
 pub(in crate::app) fn best_cached_resolution<'a>(

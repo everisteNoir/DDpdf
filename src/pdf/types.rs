@@ -14,6 +14,60 @@ pub struct PdfRenderRequest {
     pub mirror_pages: bool,
     /// `None` renders the complete page. `Some` renders only the requested output-pixel tile.
     pub tile: Option<PdfTileSpec>,
+    /// Shows only this part of the page; `None` shows all of it. The raster
+    /// (`target_width`, tiles) is that of the cropped region.
+    pub crop: Option<CropKey>,
+}
+
+/// A part of a page, in fractions of the page as displayed with its own
+/// `/Rotate` (top-left origin, before the reader's rotation and mirroring),
+/// the same coordinates as links, text boxes and search highlights. Stored
+/// in ten-thousandths so that it can be part of cache keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CropKey(pub [u16; 4]);
+
+impl CropKey {
+    const SCALE: f32 = 10_000.0;
+    /// A crop must keep at least this share of the page in each direction.
+    pub const MIN_SPAN: f32 = 0.05;
+
+    /// `None` for rectangles that are empty, not finite or cover the whole
+    /// page (no crop is needed then).
+    pub fn from_rect(rect: [f32; 4]) -> Option<Self> {
+        if rect.iter().any(|value| !value.is_finite()) {
+            return None;
+        }
+        let [x0, y0, x1, y1] = rect.map(|value| value.clamp(0.0, 1.0));
+        if x1 - x0 < Self::MIN_SPAN || y1 - y0 < Self::MIN_SPAN {
+            return None;
+        }
+        let quantized = [x0, y0, x1, y1].map(|value| (value * Self::SCALE).round() as u16);
+        if quantized == [0, 0, Self::SCALE as u16, Self::SCALE as u16] {
+            return None;
+        }
+        Some(Self(quantized))
+    }
+
+    pub fn rect(self) -> [f32; 4] {
+        self.0.map(|value| f32::from(value) / Self::SCALE)
+    }
+}
+
+/// What a page contains and where, found by analysing it for Smart Margin.
+/// Rectangles are `[x0, y0, x1, y1]` fractions of the page as displayed with
+/// its own `/Rotate`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContentBounds {
+    /// Everything drawn on the page.
+    pub rect: [f32; 4],
+    /// The body: `rect` without a running header or footer band.
+    pub body: [f32; 4],
+    /// Share of the analysed raster that is ink (0–1).
+    pub ink: f32,
+    /// Text columns found in the body (1 or 2).
+    pub columns: u8,
+    /// Where the gap between two columns is (a fraction of the page width).
+    pub split: Option<f32>,
 }
 
 /// A rectangle in the complete, rotated page raster coordinate space.
@@ -136,6 +190,13 @@ pub enum PdfEvent {
     PageRenderFailed {
         request: PdfRenderRequest,
         message: String,
+    },
+    /// Result of a content analysis; `bounds` is `None` for a blank or
+    /// unreadable page.
+    ContentAnalyzed {
+        generation: u64,
+        page_index: usize,
+        bounds: Option<ContentBounds>,
     },
     SearchCompleted {
         generation: u64,

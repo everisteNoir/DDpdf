@@ -1,0 +1,14 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,left=30mm,right=18mm,top=22mm,bottom=25mm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{fancyhdr}\pagestyle{fancy}
+\begin{document}
+\section{Matrices}
+\[A=\begin{pmatrix}a_{11}&a_{12}&\cdots&a_{1n}\\a_{21}&a_{22}&\cdots&a_{2n}\\\vdots&\vdots&\ddots&\vdots\\a_{m1}&a_{m2}&\cdots&a_{mn}\end{pmatrix},\qquad \det\begin{pmatrix}a&b\\c&d\end{pmatrix}=ad-bc.\]
+\begin{align}
+(AB)^{T}&=B^{T}A^{T},\\
+\mathbf{x}\cdot\mathbf{y}&=\sum_{i=1}^{n}x_iy_i=\|\mathbf{x}\|\,\|\mathbf{y}\|\cos\theta.
+\end{align}
+\section{Eigenvalues}
+A vector $v\ne0$ is an eigenvector of $A$ if $Av=\lambda v$. The characteristic polynomial is $p(\lambda)=\det(A-\lambda I)$.
+\end{document}

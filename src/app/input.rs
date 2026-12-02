@@ -258,6 +258,9 @@ impl DdPdfApp {
                 ShortcutAction::ToggleHandTool,
             )
         });
+        let cycle_column = ctx.input(|input| {
+            shortcut_pressed(input, &self.settings.shortcuts, ShortcutAction::CycleColumn)
+        });
         let quick_fullscreen = ctx.input(|input| {
             shortcut_pressed(
                 input,
@@ -276,6 +279,9 @@ impl DdPdfApp {
         }
         if quick_fullscreen {
             self.toggle_fullscreen();
+        }
+        if cycle_column {
+            self.cycle_column_focus();
         }
         if hand_tool_toggle {
             self.hand_tool = !self.hand_tool;

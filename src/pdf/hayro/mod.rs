@@ -3,6 +3,7 @@
 //! extracts text with glyph boxes. Document-level data (outline, links,
 //! attachments, signatures) is read directly from the PDF object graph.
 
+mod analysis;
 mod cache;
 mod objects;
 mod render;
@@ -13,7 +14,8 @@ use self::cache::BoundedCache;
 use super::backend::{PdfDocumentBackend, PdfEngine, RenderedPage};
 use super::search::SearchQuery;
 use super::{
-    AttachmentInfo, OutlineEntry, PdfLinkArea, PdfRenderRequest, SearchHit, SignatureInfo,
+    AttachmentInfo, ContentBounds, OutlineEntry, PdfLinkArea, PdfRenderRequest, SearchHit,
+    SignatureInfo,
 };
 use hayro::hayro_interpret::{InterpreterCache, InterpreterSettings};
 use hayro::hayro_syntax::object::ObjectIdentifier;
@@ -298,6 +300,13 @@ impl PdfDocumentBackend for HayroDocument<'_> {
                 ))
             }
         }
+    }
+
+    fn analyze_content(&self, page_index: usize) -> Option<ContentBounds> {
+        // Like rendering, analysis must not take the worker down with it.
+        catch_unwind(AssertUnwindSafe(|| self.analyze_page(page_index)))
+            .ok()
+            .flatten()
     }
 
     fn search(&self, query: &str, match_case: bool, whole_word: bool) -> Vec<SearchHit> {

@@ -22,6 +22,7 @@ fn texture_key(target_width: i32, page_index: usize) -> TextureKey {
         },
         rotation_quarters: 0,
         mirror_pages: false,
+        crop: None,
     }
 }
 
@@ -267,4 +268,18 @@ fn completely_offscreen_page_does_not_schedule_tiles() {
         eframe::egui::pos2(800.0, 800.0),
     );
     assert!(visible_tile_specs(page, viewport, 1600, 2200, 512).is_empty());
+}
+
+#[test]
+fn small_pages_are_rendered_finer_when_fine_strokes_are_preserved() {
+    use super::render_oversample;
+    // Off: the fixed factor of before.
+    assert_eq!(render_oversample(false, 300.0), 1.15);
+    assert_eq!(render_oversample(false, 3000.0), 1.15);
+    // On: finer when the page is shown small, never below the fixed factor,
+    // never above 1.5, and falling smoothly in between.
+    assert_eq!(render_oversample(true, 0.0), 1.5);
+    assert!(render_oversample(true, 600.0) > render_oversample(true, 900.0));
+    assert_eq!(render_oversample(true, 1500.0), 1.15);
+    assert_eq!(render_oversample(true, 9000.0), 1.15);
 }
