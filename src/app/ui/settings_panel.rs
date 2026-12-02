@@ -98,7 +98,7 @@ impl DdPdfApp {
                             &mut self.settings.use_system_filename_font,
                             "Use the system UI font for document names",
                         ).changed();
-                        ui.label("This affects DDpdf's file labels only; PDF page text remains rendered by PDFium.");
+                        ui.label("This affects DDpdf's file labels only; PDF page text is drawn by the PDF engine.");
                         if self.settings.use_system_filename_font && !self.system_filename_font_available {
                             ui.colored_label(
                                 Color32::YELLOW,
@@ -291,7 +291,7 @@ impl DdPdfApp {
                     }
                     SettingsSection::Performance => {
                         ui.heading("Performance");
-                        ui.label("DDpdf keeps PDFium work on a dedicated worker and bounds the page texture caches.");
+                        ui.label("DDpdf keeps PDF rendering on a dedicated worker and bounds the page texture caches.");
                         ui.separator();
                         ui.label(format!("Page texture cache: up to {TEXTURE_CACHE_LIMIT} entries"));
                         ui.label(format!("Estimated texture memory budget: {} MiB", TEXTURE_CACHE_BUDGET_BYTES / (1024 * 1024)));

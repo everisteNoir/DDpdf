@@ -236,8 +236,7 @@ pub(super) fn is_safe_session_id(id: &str) -> bool {
 }
 
 pub(super) fn session_directory() -> Option<PathBuf> {
-    ProjectDirs::from("com", "DarkDragon", "DDpdf")
-        .map(|directories| directories.config_dir().join("sessions"))
+    super::config_directory().map(|directory| directory.join("sessions"))
 }
 
 pub(super) fn session_file_path(id: &str) -> Option<PathBuf> {

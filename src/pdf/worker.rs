@@ -299,13 +299,7 @@ pub(super) fn worker_main(
     wake_rx: Receiver<()>,
     event_tx: EventSender,
 ) {
-    let engine = match create_engine(BackendKind::from_env()) {
-        Ok(engine) => engine,
-        Err(message) => {
-            let _ = event_tx.send(PdfEvent::WorkerFailed(message));
-            return;
-        }
-    };
+    let engine = create_engine();
     let queues = WorkerQueues {
         control_rx,
         request_rx,
@@ -318,13 +312,13 @@ pub(super) fn worker_main(
     // UI only receives owned RGBA buffers; no engine handle crosses a thread
     // boundary.
     let mut active_generation = 0_u64;
-    let mut next = queues.serve(None, active_generation, engine.kind());
+    let mut next = queues.serve(None, active_generation, engine.name());
     loop {
         match next {
             ControlRequest::Shutdown => return,
             ControlRequest::Close { generation } => {
                 active_generation = generation;
-                next = queues.serve(None, active_generation, engine.kind());
+                next = queues.serve(None, active_generation, engine.name());
             }
             ControlRequest::Open { generation, path } => {
                 active_generation = generation;
@@ -335,7 +329,7 @@ pub(super) fn worker_main(
                         page_count: document.page_count(),
                         first_page_size: document.first_page_size(),
                     });
-                    after_session = queues.serve(Some(document), generation, engine.kind());
+                    after_session = queues.serve(Some(document), generation, engine.name());
                 });
                 next = match opened {
                     Ok(()) => after_session,
@@ -344,7 +338,7 @@ pub(super) fn worker_main(
                             generation,
                             message,
                         });
-                        queues.serve(None, active_generation, engine.kind())
+                        queues.serve(None, active_generation, engine.name())
                     }
                 };
             }
@@ -367,14 +361,8 @@ impl WorkerQueues {
         &self,
         document: Option<&dyn PdfDocumentBackend>,
         active_generation: u64,
-        engine: BackendKind,
+        engine: &'static str,
     ) -> ControlRequest {
-        // A page the engine cannot tile is remembered for the life of this
-        // document so one unsupported page does not repeatedly inspect
-        // annotations for every tile.
-        let mut tile_unsupported_pages: std::collections::HashSet<usize> =
-            std::collections::HashSet::new();
-
         loop {
             // Always apply pending control messages before taking another render job.
             // This makes tab switches responsive even if the old document had several
@@ -418,17 +406,11 @@ impl WorkerQueues {
             let Some(document) = document else {
                 continue;
             };
-            self.handle(document, request, engine, &mut tile_unsupported_pages);
+            self.handle(document, request, engine);
         }
     }
 
-    fn handle(
-        &self,
-        document: &dyn PdfDocumentBackend,
-        request: Request,
-        engine: BackendKind,
-        tile_unsupported_pages: &mut std::collections::HashSet<usize>,
-    ) {
+    fn handle(&self, document: &dyn PdfDocumentBackend, request: Request, engine: &'static str) {
         let event_tx = &self.event_tx;
         match request {
             Request::LoadOutline { generation } => {
@@ -440,7 +422,7 @@ impl WorkerQueues {
             }
             Request::LoadMetadata { generation } => {
                 let mut metadata = document.metadata();
-                metadata.push(("PDF engine".to_owned(), engine.name().to_owned()));
+                metadata.push(("PDF engine".to_owned(), engine.to_owned()));
                 let _ = event_tx.send(PdfEvent::MetadataLoaded {
                     generation,
                     metadata,
@@ -460,37 +442,19 @@ impl WorkerQueues {
                     signatures,
                 });
             }
-            Request::Render(request) => {
-                if request.tile.is_some() && tile_unsupported_pages.contains(&request.page_index) {
-                    return;
+            Request::Render(request) => match document.render(request) {
+                Ok(rendered) => {
+                    let _ = event_tx.send(PdfEvent::PageRendered {
+                        request,
+                        image: rendered.image,
+                        page_size: rendered.page_size,
+                        links: rendered.links,
+                    });
                 }
-                match document.render(request) {
-                    Ok(rendered) => {
-                        let _ = event_tx.send(PdfEvent::PageRendered {
-                            request,
-                            image: rendered.image,
-                            page_size: rendered.page_size,
-                            links: rendered.links,
-                        });
-                    }
-                    Err(RenderError::TileUnsupported) if request.tile.is_some() => {
-                        tile_unsupported_pages.insert(request.page_index);
-                        let _ = event_tx.send(PdfEvent::TileRenderingUnsupported {
-                            generation: request.generation,
-                            page_index: request.page_index,
-                        });
-                    }
-                    Err(RenderError::TileUnsupported) => {
-                        let _ = event_tx.send(PdfEvent::PageRenderFailed {
-                            request,
-                            message: "The PDF engine could not render this page".to_owned(),
-                        });
-                    }
-                    Err(RenderError::Failed(message)) => {
-                        let _ = event_tx.send(PdfEvent::PageRenderFailed { request, message });
-                    }
+                Err(message) => {
+                    let _ = event_tx.send(PdfEvent::PageRenderFailed { request, message });
                 }
-            }
+            },
             Request::Search {
                 generation,
                 search_id,

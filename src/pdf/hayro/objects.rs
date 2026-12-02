@@ -184,13 +184,19 @@ impl<'p> HayroDocument<'p> {
                     break;
                 }
             }
-            if let Some(title) = item.get::<PdfString<'_>>(b"Title") {
+            // Items with an empty title (some converters write hundreds of
+            // `/Title ()` entries) are not shown, but their children still are.
+            let title = item
+                .get::<PdfString<'_>>(b"Title")
+                .map(|title| single_line(&decode_text_string(title.as_bytes())))
+                .filter(|title| !title.is_empty());
+            if let Some(title) = title {
                 let page_index = match self.link_target(&item) {
                     Some(PdfLinkTarget::InternalPage(index)) => Some(index),
                     _ => None,
                 };
                 output.push(OutlineEntry {
-                    title: decode_text_string(title.as_bytes()),
+                    title,
                     page_index,
                     depth,
                 });
@@ -221,8 +227,9 @@ impl<'p> HayroDocument<'p> {
             ("Producer", &info.producer),
         ];
         for (label, value) in text_fields {
-            if let Some(value) = value {
-                metadata.push((label.to_owned(), decode_text_string(value)));
+            let text = value.as_ref().map(|value| decode_text_string(value));
+            if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
+                metadata.push((label.to_owned(), text));
             }
         }
         for (label, value) in [
@@ -409,6 +416,12 @@ fn collect_name_tree<'a>(node: &Dict<'a>, depth: usize, output: &mut Vec<(Vec<u8
     }
 }
 
+/// Collapses line breaks and runs of whitespace into single spaces, for
+/// titles that are shown on one line (outline entries often contain CR LF).
+fn single_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Decodes a PDF text string: UTF-16 with a byte-order mark, UTF-8 with a
 /// BOM, or PDFDocEncoding.
 pub(super) fn decode_text_string(bytes: &[u8]) -> String {
@@ -486,5 +499,14 @@ mod tests {
             utc_offset_minute: 30,
         };
         assert_eq!(format_date(&date), "2026-12-02 09:05:07 -03:30");
+    }
+
+    #[test]
+    fn titles_are_shown_on_one_line() {
+        assert_eq!(
+            single_line("ON COMMON\r\nINDEX  DIVISORS\n"),
+            "ON COMMON INDEX DIVISORS"
+        );
+        assert_eq!(single_line("  \r\n "), "");
     }
 }

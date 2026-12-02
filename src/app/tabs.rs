@@ -197,8 +197,6 @@ impl DdPdfApp {
             .retain(|key| key.document_path != closed_path);
         self.tile_pending
             .retain(|key| key.document_path != closed_path);
-        self.tile_unsupported_pages
-            .retain(|(path, _)| path != &closed_path);
         self.background_pending
             .retain(|key| key.document_path != closed_path);
         self.pending.retain(|key| key.document_path != closed_path);
@@ -232,7 +230,6 @@ impl DdPdfApp {
             self.thumbnail_cache.clear();
             self.thumbnail_order.clear();
             self.tile_pending.clear();
-            self.tile_unsupported_pages.clear();
             self.pending.clear();
             self.background_pending.clear();
             self.page_links.clear();
@@ -277,8 +274,6 @@ impl DdPdfApp {
             .retain(|key, _| key.document_path != path);
         self.thumbnail_order.retain(|key| key.document_path != path);
         self.tile_pending.retain(|key| key.document_path != path);
-        self.tile_unsupported_pages
-            .retain(|(cached_path, _)| cached_path != &path);
         self.pending.retain(|key| key.document_path != path);
         self.background_pending
             .retain(|key| key.document_path != path);

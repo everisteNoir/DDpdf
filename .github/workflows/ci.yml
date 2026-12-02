@@ -46,11 +46,6 @@ jobs:
       - name: Run tests
         run: cargo test --locked --all-targets
 
-      - name: Lint and test with both PDF engines (Hayro + PDFium comparison build)
-        run: |
-          cargo clippy --locked --all-targets --features pdfium -- -D warnings
-          cargo test --locked --all-targets --features pdfium
-
       - name: Build Windows release executable
         run: cargo build --release --locked --target x86_64-pc-windows-msvc
 
@@ -62,8 +57,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The default build uses the pure-Rust Hayro engine and needs no pdfium.dll
-  # or libpdfium, so it is checked on every primary platform.
+  # DDpdf renders with the pure-Rust Hayro engine and needs no native PDF
+  # library, so the same build is checked on every primary platform.
   cross-platform:
     name: ${{ matrix.name }} — lint, test, build
     runs-on: ${{ matrix.os }}
@@ -105,6 +100,22 @@ jobs:
 
       - name: Build release executable
         run: cargo build --release --locked
+
+      - name: Corpus smoke test (damaged and hostile PDFs must not crash)
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          cargo run --release --locked --example make_corpus -- target/corpus
+          for file in target/corpus/*.pdf; do
+            code=0
+            target/release/ddpdf --bench "$file" --pages 5 --width 600 > /dev/null || code=$?
+            # 0 = rendered, 1 = refused to open (expected for damaged files).
+            # Anything else is a crash or a usage error.
+            if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
+              echo "::error::$file ended with exit code $code"
+              exit 1
+            fi
+          done
 
       - name: Upload release executable for inspection
         uses: actions/upload-artifact@v7

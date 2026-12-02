@@ -92,8 +92,7 @@ fn request(page_index: usize, target_width: i32) -> PdfRenderRequest {
 fn rendered(document: &dyn PdfDocumentBackend, request: PdfRenderRequest) -> RenderedPage {
     match document.render(request) {
         Ok(page) => page,
-        Err(RenderError::Failed(message)) => panic!("render failed: {message}"),
-        Err(RenderError::TileUnsupported) => panic!("tile unsupported"),
+        Err(message) => panic!("render failed: {message}"),
     }
 }
 
@@ -399,4 +398,53 @@ fn parallel_search_finds_the_same_hits_as_sequential_search() {
     // A later search is answered from the cache with the same boxes.
     let again = document.search("marker 37 end", false, false);
     assert_eq!(again[0].bounds, hits[0].bounds);
+}
+
+#[test]
+fn links_are_normalized_to_the_visible_box_not_the_media_origin() {
+    // The media box starts at (50, 50): a link rectangle's position must be
+    // measured from that corner, not from the origin of user space.
+    let objects: Vec<&[u8]> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [50 50 350 450] /Annots [4 0 R] >>",
+        b"<< /Type /Annot /Subtype /Link /Rect [50 350 200 450] /A << /S /URI /URI (https://example.com) >> >>",
+    ];
+    let pdf = Pdf::new(Arc::new(build_pdf(&objects, ""))).expect("parses");
+    let document = HayroDocument::new(&pdf);
+    let links = rendered(&document, request(0, 300)).links;
+    assert_eq!(links.len(), 1);
+    let [x0, y0, x1, y1] = links[0].bounds;
+    // 300 x 400 visible box; the link covers its top-left 150 x 100.
+    assert!(
+        (x0 - 0.0).abs() < 1e-4 && (x1 - 0.5).abs() < 1e-4,
+        "{:?}",
+        links[0].bounds
+    );
+    assert!(
+        (y0 - 0.0).abs() < 1e-4 && (y1 - 0.25).abs() < 1e-4,
+        "{:?}",
+        links[0].bounds
+    );
+}
+
+#[test]
+fn remote_links_and_empty_outline_titles_are_not_listed() {
+    let objects: Vec<&[u8]> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [4 0 R] >>",
+        b"<< /Type /Annot /Subtype /Link /Rect [0 0 50 50] /A << /S /GoToR /F (other.pdf) /D (somewhere) >> >>",
+        b"<< /Type /Outlines /First 6 0 R /Last 6 0 R /Count 2 >>",
+        b"<< /Title () /Parent 5 0 R /First 7 0 R /Last 7 0 R /Count 1 /Dest [3 0 R /Fit] >>",
+        b"<< /Title (Child\r\nentry) /Parent 6 0 R /Dest [3 0 R /Fit] >>",
+    ];
+    let pdf = Pdf::new(Arc::new(build_pdf(&objects, ""))).expect("parses");
+    let document = HayroDocument::new(&pdf);
+    assert!(rendered(&document, request(0, 100)).links.is_empty());
+    let outline = document.outline();
+    assert_eq!(outline.len(), 1, "{outline:?}");
+    assert_eq!(outline[0].title, "Child entry");
+    // The skipped empty parent still counts as a level.
+    assert_eq!(outline[0].depth, 1);
 }

@@ -137,13 +137,6 @@ pub enum PdfEvent {
         request: PdfRenderRequest,
         message: String,
     },
-    /// High-resolution tile rendering is intentionally skipped for a page with
-    /// interactive form widgets because PDFium's matrix+clip path cannot draw
-    /// form data. The full-page preview remains available underneath.
-    TileRenderingUnsupported {
-        generation: u64,
-        page_index: usize,
-    },
     SearchCompleted {
         generation: u64,
         search_id: u64,

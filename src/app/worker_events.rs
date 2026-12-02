@@ -112,6 +112,9 @@ impl DdPdfApp {
                     page_size,
                     links,
                 } if request.generation == self.generation => {
+                    if let Some(bench) = self.ui_bench.as_mut() {
+                        bench.page_rendered();
+                    }
                     // Clear de-duplication before any stale-variant checks so a render
                     // that discovers Auto-Rotate geometry cannot leave a request stuck.
                     if let Some(tile) = request.tile {
@@ -210,22 +213,6 @@ impl DdPdfApp {
                                 .or_default()
                                 .insert(request.page_index, links);
                         }
-                    }
-                    ctx.request_repaint();
-                }
-                PdfEvent::TileRenderingUnsupported {
-                    generation,
-                    page_index,
-                } if generation == self.generation => {
-                    if let Some(path) = self.document_path.clone() {
-                        self.tile_unsupported_pages
-                            .insert((path.clone(), page_index));
-                        // The worker may already have several tile requests queued
-                        // for this page. Remove their UI de-duplication records; the
-                        // worker remembers the unsupported page and skips them.
-                        self.tile_pending.retain(|key| {
-                            key.document_path != path || key.page_index != page_index
-                        });
                     }
                     ctx.request_repaint();
                 }

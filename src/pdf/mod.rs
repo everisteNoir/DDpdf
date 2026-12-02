@@ -2,16 +2,10 @@
 //! the UI talks to it only through `PdfWorker` and `PdfEvent`. Engines sit
 //! behind the DDpdf-owned interface in `backend.rs`.
 
-#[cfg(not(any(feature = "pdfium", feature = "hayro")))]
-compile_error!("DDpdf needs at least one PDF engine: enable the `pdfium` or `hayro` feature.");
-
 mod backend;
 pub mod bench;
 mod document;
-#[cfg(feature = "hayro")]
 mod hayro;
-#[cfg(feature = "pdfium")]
-mod pdfium;
 mod raster;
 mod search;
 mod types;
@@ -25,7 +19,7 @@ use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError, TrySendE
 use std::sync::Arc;
 use std::thread;
 
-use self::backend::{create_engine, BackendKind, PdfDocumentBackend, RenderError};
+use self::backend::{create_engine, PdfDocumentBackend};
 use self::document::unique_attachment_path;
 
 pub use self::document::safe_attachment_filename;

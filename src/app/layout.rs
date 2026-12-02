@@ -128,7 +128,7 @@ impl DdPdfApp {
                 3 => (y, 1.0 - x),
                 _ => (x, y),
             };
-            // PDFium's render config applies rotation first and horizontal flip second.
+            // The renderer applies rotation first and the horizontal flip second.
             if self.settings.mirror_pages {
                 x = 1.0 - x;
             }

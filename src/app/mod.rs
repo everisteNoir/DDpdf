@@ -17,7 +17,10 @@ mod tabs;
 #[cfg(test)]
 mod tests;
 mod ui;
+mod ui_bench;
 mod worker_events;
+
+pub use self::ui_bench::mark_process_start;
 
 use self::assets::{
     install_system_filename_font, load_embedded_icon, load_icon_data_from_path, store_custom_icon,
@@ -142,7 +145,7 @@ pub struct DdPdfApp {
     document_path: Option<PathBuf>,
     document_name: String,
     page_count: usize,
-    // True only after PDFium has opened this tab's document in the worker.
+    // True only after the PDF engine has opened this tab's document in the worker.
     // Cached textures may still be shown while a tab is being reactivated.
     document_ready: bool,
     page_sizes: Vec<[f32; 2]>,
@@ -157,9 +160,6 @@ pub struct DdPdfApp {
     thumbnail_cache: HashMap<TextureKey, TextureHandle>,
     thumbnail_order: VecDeque<TextureKey>,
     tile_pending: HashSet<TileTextureKey>,
-    // Pages with interactive form widgets retain their full-page preview at
-    // high zoom; PDFium's partial matrix+clip path cannot draw form data.
-    tile_unsupported_pages: HashSet<(PathBuf, usize)>,
     pending: HashSet<TextureKey>,
     background_pending: HashSet<TextureKey>,
     outline: Vec<OutlineEntry>,
@@ -210,7 +210,7 @@ pub struct DdPdfApp {
     zoom_scroll_lock_active: bool,
     zoom_scroll_quiet_frames: u8,
     // Reuse the closest cached raster while the user is actively zooming; only
-    // ask PDFium for the final resolution after a short quiet period.
+    // ask the PDF engine for the final resolution after a short quiet period.
     zoom_render_debounce_until: Option<Instant>,
     dragon_logo: TextureHandle,
     show_settings_window: bool,
@@ -219,6 +219,8 @@ pub struct DdPdfApp {
     // Hand-tool movement is translated into ScrollArea offsets on the next frame.
     // This pans the virtualized document, not just the currently-painted page texture.
     pending_hand_pan_delta: Vec2,
+    // Present only when DDPDF_UI_BENCH is set; see `ui_bench`.
+    ui_bench: Option<ui_bench::UiBench>,
     pending_favorite_page: Option<usize>,
     show_command_palette: bool,
     command_query: String,
@@ -316,7 +318,6 @@ impl DdPdfApp {
             thumbnail_cache: HashMap::new(),
             thumbnail_order: VecDeque::new(),
             tile_pending: HashSet::new(),
-            tile_unsupported_pages: HashSet::new(),
             pending: HashSet::new(),
             background_pending: HashSet::new(),
             outline: Vec::new(),
@@ -369,6 +370,7 @@ impl DdPdfApp {
             settings_section: SettingsSection::General,
             system_filename_font_available,
             pending_hand_pan_delta: Vec2::ZERO,
+            ui_bench: ui_bench::UiBench::from_environment(),
             pending_favorite_page: None,
             show_command_palette: false,
             command_query: String::new(),
@@ -465,6 +467,13 @@ impl DdPdfApp {
 
 impl eframe::App for DdPdfApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let frame_started = Instant::now();
+        if let Some(bench) = self.ui_bench.as_mut() {
+            if let Some(zoom) = bench.zoom.take() {
+                self.settings.zoom = zoom;
+            }
+            self.pending_hand_pan_delta += bench.begin_frame();
+        }
         self.on_screen = std::mem::take(&mut self.drawing);
         self.poll_worker(ctx);
         self.handle_input(ctx);
@@ -525,6 +534,9 @@ impl eframe::App for DdPdfApp {
             || self.pending_text_export
         {
             ctx.request_repaint_after(Duration::from_millis(35));
+        }
+        if let Some(bench) = self.ui_bench.as_mut() {
+            bench.end_frame(ctx, frame_started.elapsed());
         }
     }
 }
