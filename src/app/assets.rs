@@ -250,7 +250,7 @@ fn first_readable_font(candidates: &[PathBuf]) -> Option<Vec<u8>> {
 
 /// Monospace font for page numbers, percentages and shortcut hints.
 fn monospace_font_candidates() -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
+    let mut candidates = Vec::with_capacity(2);
     #[cfg(target_os = "windows")]
     if let Some(windir) = std::env::var_os("WINDIR") {
         let fonts = PathBuf::from(windir).join("Fonts");

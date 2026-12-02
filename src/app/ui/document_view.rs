@@ -409,7 +409,7 @@ impl DdPdfApp {
                 );
             }
 
-            let tile_supported = self.document_path.as_ref().map_or(true, |path| {
+            let tile_supported = self.document_path.as_ref().is_none_or(|path| {
                 !self
                     .tile_unsupported_pages
                     .contains(&(path.clone(), page_index))
@@ -512,8 +512,7 @@ impl DdPdfApp {
                                         * image_rect.height(),
                             ),
                         );
-                        if pointer_position
-                            .map_or(true, |position| !selected_rect.contains(position))
+                        if pointer_position.is_none_or(|position| !selected_rect.contains(position))
                         {
                             self.text_selection = None;
                         }

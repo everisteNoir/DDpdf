@@ -21,8 +21,7 @@ $Stage = Join-Path $DistDir $PackageName
 $Zip = Join-Path $DistDir "$PackageName.zip"
 
 $RequiredFiles = @(
-    "ddpdf.exe",
-    "pdfium.dll"
+    "ddpdf.exe"
 )
 
 foreach ($File in $RequiredFiles) {
@@ -41,7 +40,7 @@ if (Test-Path $Stage) {
 New-Item -ItemType Directory -Path $Stage -Force |
     Out-Null
 
-# Copy executable and PDFium
+# Copy the executable (the Hayro engine needs no native PDF library)
 foreach ($File in $RequiredFiles) {
     Copy-Item (Join-Path $ReleaseDir $File) $Stage
 }

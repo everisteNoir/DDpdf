@@ -1,0 +1,315 @@
+//! Text extraction for the Hayro backend.
+//!
+//! A drawing device records every glyph Hayro's interpreter shows, with its
+//! Unicode text and a box in displayed page coordinates (points, top-left
+//! origin). `layout` then turns glyphs into a character stream with spaces and
+//! line breaks inferred from glyph positions, which is what search, selection
+//! and text export consume.
+
+use super::HayroDocument;
+use crate::pdf::backend::normalized_rect_to_absolute;
+use hayro::hayro_interpret::font::{Glyph, GlyphRun};
+use hayro::hayro_interpret::hayro_cmap::BfString;
+use hayro::hayro_interpret::hayro_syntax::page::Page;
+use hayro::hayro_interpret::util::TransformExt;
+use hayro::hayro_interpret::{
+    interpret_page, BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image,
+    ImageDrawProps, RenderContent, SoftMask,
+};
+use hayro::kurbo::{BezPath, Point, Rect};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+/// Glyph outlines use 1000 units per em. A box from the descender to the
+/// ascender of a typical Latin font covers this vertical range.
+const GLYPH_BOTTOM: f64 = -200.0;
+const GLYPH_TOP: f64 = 800.0;
+/// Advance used when a font does not report one.
+const DEFAULT_ADVANCE: f64 = 500.0;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct PageGlyph {
+    pub text: String,
+    /// `[left, top, right, bottom]` in displayed page points.
+    pub bounds: [f32; 4],
+}
+
+#[derive(Default)]
+struct TextCollector {
+    glyphs: Vec<PageGlyph>,
+}
+
+impl<'a> Device<'a> for TextCollector {
+    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {}
+    fn push_clip_path(&mut self, _: &ClipPath) {}
+    fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode) {}
+    fn draw_image(&mut self, _: Image<'a, '_>, _: ImageDrawProps<'a>) {}
+    fn pop_clip(&mut self) {}
+    fn pop_transparency_group(&mut self) {}
+
+    fn draw_glyph_run(&mut self, run: &GlyphRun<'_, 'a>, props: DrawProps<'a>, mode: &DrawMode) {
+        let glyphs = collect_run(run, &props);
+        // Fill+stroke text shows each glyph twice; record it once.
+        if matches!(mode, DrawMode::Stroke(_))
+            && !glyphs.is_empty()
+            && self.glyphs.ends_with(&glyphs)
+        {
+            return;
+        }
+        self.glyphs.extend(glyphs);
+    }
+}
+
+fn collect_run(run: &GlyphRun<'_, '_>, props: &DrawProps<'_>) -> Vec<PageGlyph> {
+    let mut glyphs = Vec::with_capacity(run.glyphs().len());
+    for positioned in run.glyphs() {
+        let Some(unicode) = positioned.as_unicode() else {
+            continue;
+        };
+        let text = match unicode {
+            BfString::Char(character) => character.to_string(),
+            BfString::String(text) => text,
+        };
+        if text.is_empty() {
+            continue;
+        }
+        let glyph: &Glyph<'_> = positioned;
+        let advance = match glyph {
+            Glyph::Outline(outline) => outline.advance_width(),
+            Glyph::Type3(type3) => type3.advance_width(),
+        }
+        .map(f64::from)
+        .filter(|advance| advance.is_finite() && *advance > 0.0)
+        .unwrap_or(DEFAULT_ADVANCE);
+        let transform = props.transform * positioned.transform();
+        let corners = [
+            Point::new(0.0, GLYPH_BOTTOM),
+            Point::new(advance, GLYPH_BOTTOM),
+            Point::new(0.0, GLYPH_TOP),
+            Point::new(advance, GLYPH_TOP),
+        ]
+        .map(|corner| transform * corner);
+        let bounds = corners
+            .iter()
+            .skip(1)
+            .fold(Rect::from_points(corners[0], corners[0]), |rect, point| {
+                rect.union_pt(*point)
+            });
+        if !bounds.is_finite() || bounds.width() <= 0.0 || bounds.height() <= 0.0 {
+            continue;
+        }
+        glyphs.push(PageGlyph {
+            text,
+            bounds: [
+                bounds.x0 as f32,
+                bounds.y0 as f32,
+                bounds.x1 as f32,
+                bounds.y1 as f32,
+            ],
+        });
+    }
+    glyphs
+}
+
+impl<'p> HayroDocument<'p> {
+    /// Interprets one page's content stream and returns its glyphs in
+    /// content-stream order, or `None` if the interpreter fails on it.
+    pub(super) fn page_glyphs(&self, page: &Page<'p>) -> Option<Vec<PageGlyph>> {
+        let [width, height] = Self::page_size(page);
+        let mut settings = self.settings.clone();
+        // Annotation appearances are drawings, not page text.
+        settings.render_content = RenderContent::PAGE;
+        catch_unwind(AssertUnwindSafe(|| {
+            let mut context = Context::new(
+                page.initial_transform(true).to_kurbo(),
+                Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
+                &self.text_cache,
+                page.xref(),
+                settings,
+            );
+            let mut collector = TextCollector::default();
+            interpret_page(page, &mut context, &mut collector);
+            collector.glyphs
+        }))
+        .ok()
+    }
+}
+
+/// A page's characters with their boxes as fractions of the page, for search.
+/// Boxes are stored as `u16` (precision about 1/65535 of the page) so a long
+/// book's text stays small: 12 bytes per character.
+pub(super) struct SearchText {
+    pub chars: Vec<char>,
+    bounds: Vec<[u16; 4]>,
+}
+
+/// Marks characters without a box (inferred spaces and line breaks).
+const NO_BOX: [u16; 4] = [u16::MAX; 4];
+
+impl SearchText {
+    pub(super) fn bounds(&self, index: usize) -> Option<[f32; 4]> {
+        let bounds = *self.bounds.get(index)?;
+        (bounds != NO_BOX).then(|| bounds.map(|value| f32::from(value) / f32::from(u16::MAX)))
+    }
+}
+
+pub(super) fn search_text(glyphs: &[PageGlyph], width: f32, height: f32) -> SearchText {
+    let quantize = |value: f32, extent: f32| {
+        ((value / extent).clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16
+    };
+    let laid_out = layout(glyphs);
+    let mut chars = Vec::with_capacity(laid_out.len());
+    let mut bounds = Vec::with_capacity(laid_out.len());
+    for (character, bounding_box) in laid_out {
+        chars.push(character);
+        bounds.push(match bounding_box {
+            Some([x0, y0, x1, y1]) => [
+                quantize(x0, width),
+                quantize(y0, height),
+                quantize(x1, width),
+                quantize(y1, height),
+            ],
+            None => NO_BOX,
+        });
+    }
+    SearchText { chars, bounds }
+}
+
+/// Text of `glyphs`, limited to glyphs whose centre lies inside the
+/// normalized rectangle when one is given.
+pub(super) fn page_text(
+    glyphs: &[PageGlyph],
+    normalized_rect: Option<[f32; 4]>,
+    width: f32,
+    height: f32,
+) -> String {
+    let chars = match normalized_rect {
+        None => layout(glyphs),
+        Some(rect) => {
+            let [left, top, right, bottom] = normalized_rect_to_absolute(rect, width, height);
+            let inside: Vec<PageGlyph> = glyphs
+                .iter()
+                .filter(|glyph| {
+                    let [x0, y0, x1, y1] = glyph.bounds;
+                    let (cx, cy) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+                    cx >= left && cx <= right && cy >= top && cy <= bottom
+                })
+                .cloned()
+                .collect();
+            layout(&inside)
+        }
+    };
+    chars.into_iter().map(|(character, _)| character).collect()
+}
+
+/// Flattens glyphs into characters. Each character from a glyph gets a share
+/// of that glyph's box; inferred spaces and line breaks have no box.
+pub(super) fn layout(glyphs: &[PageGlyph]) -> Vec<(char, Option<[f32; 4]>)> {
+    let mut output: Vec<(char, Option<[f32; 4]>)> = Vec::new();
+    let mut previous: Option<&PageGlyph> = None;
+    for glyph in glyphs {
+        let [x0, y0, x1, y1] = glyph.bounds;
+        let glyph_height = y1 - y0;
+        if let Some(previous) = previous {
+            let [px0, py0, px1, py1] = previous.bounds;
+            let line_height = glyph_height.max(py1 - py0);
+            let vertical_shift = ((y0 + y1) - (py0 + py1)).abs() * 0.5;
+            let ends_with_space = output
+                .last()
+                .is_some_and(|(character, _)| character.is_whitespace());
+            let starts_with_space = glyph.text.starts_with(char::is_whitespace);
+            if vertical_shift > line_height * 0.5 {
+                while output
+                    .last()
+                    .is_some_and(|(character, bounds)| *character == ' ' && bounds.is_none())
+                {
+                    output.pop();
+                }
+                output.push(('\n', None));
+            } else if !ends_with_space && !starts_with_space {
+                let gap = x0 - px1;
+                // A clear gap, or a jump backwards on the same line (the next
+                // column or a re-ordered run), separates words.
+                if gap > glyph_height * 0.15 || x1 < px0 {
+                    output.push((' ', None));
+                }
+            }
+        }
+        let count = glyph.text.chars().count().max(1) as f32;
+        let share = (x1 - x0) / count;
+        for (index, character) in glyph.text.chars().enumerate() {
+            let left = x0 + share * index as f32;
+            output.push((character, Some([left, y0, left + share, y1])));
+        }
+        previous = Some(glyph);
+    }
+    output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn glyph(text: &str, x: f32, y: f32, width: f32) -> PageGlyph {
+        PageGlyph {
+            text: text.to_owned(),
+            bounds: [x, y, x + width, y + 10.0],
+        }
+    }
+
+    fn text(glyphs: &[PageGlyph]) -> String {
+        layout(glyphs).into_iter().map(|(c, _)| c).collect()
+    }
+
+    #[test]
+    fn adjacent_glyphs_join_and_gaps_become_spaces() {
+        let glyphs = [
+            glyph("H", 0.0, 0.0, 6.0),
+            glyph("i", 6.0, 0.0, 3.0),
+            glyph("y", 15.0, 0.0, 5.0),
+        ];
+        assert_eq!(text(&glyphs), "Hi y");
+    }
+
+    #[test]
+    fn a_new_baseline_starts_a_new_line() {
+        let glyphs = [glyph("a", 0.0, 0.0, 5.0), glyph("b", 0.0, 14.0, 5.0)];
+        assert_eq!(text(&glyphs), "a\nb");
+    }
+
+    #[test]
+    fn explicit_space_glyphs_are_not_doubled() {
+        let glyphs = [
+            glyph("a", 0.0, 0.0, 5.0),
+            glyph(" ", 5.0, 0.0, 3.0),
+            glyph("b", 20.0, 0.0, 5.0),
+        ];
+        assert_eq!(text(&glyphs), "a b");
+    }
+
+    #[test]
+    fn ligatures_split_their_box_between_characters() {
+        let chars = layout(&[glyph("fi", 10.0, 0.0, 8.0)]);
+        assert_eq!(chars.len(), 2);
+        assert_eq!(chars[0].1, Some([10.0, 0.0, 14.0, 10.0]));
+        assert_eq!(chars[1].1, Some([14.0, 0.0, 18.0, 10.0]));
+    }
+
+    #[test]
+    fn search_text_keeps_boxes_within_quantization_error() {
+        let glyphs = [glyph("a", 10.0, 20.0, 5.0), glyph("b", 40.0, 20.0, 5.0)];
+        let text = search_text(&glyphs, 100.0, 200.0);
+        assert_eq!(text.chars, vec!['a', ' ', 'b']);
+        let [x0, y0, x1, y1] = text.bounds(0).expect("glyph box");
+        assert!((x0 - 0.10).abs() < 1e-4 && (x1 - 0.15).abs() < 1e-4);
+        assert!((y0 - 0.10).abs() < 1e-4 && (y1 - 0.15).abs() < 1e-4);
+        assert!(text.bounds(1).is_none(), "inferred spaces have no box");
+        assert!(text.bounds(99).is_none());
+    }
+
+    #[test]
+    fn rectangle_selection_keeps_glyphs_whose_centre_is_inside() {
+        let glyphs = [glyph("a", 0.0, 0.0, 10.0), glyph("b", 50.0, 0.0, 10.0)];
+        let selected = page_text(&glyphs, Some([0.0, 0.0, 0.2, 1.0]), 100.0, 100.0);
+        assert_eq!(selected, "a");
+    }
+}

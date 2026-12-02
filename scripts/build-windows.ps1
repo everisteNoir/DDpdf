@@ -71,48 +71,9 @@ try {
     Get-Item $Exe |
         Format-List FullName, Length, LastWriteTime
 
-    # 6. Locate PDFium
-    $PdfiumCandidates = @()
-
-    if ($env:PDFIUM_DLL) {
-        $PdfiumCandidates += $env:PDFIUM_DLL
-    }
-
-    $PdfiumCandidates += Join-Path $ProjectRoot "pdfium.dll"
-    $PdfiumCandidates += Join-Path $OutputDir "pdfium.dll"
-
-    $PdfiumFound = $null
-
-    foreach ($Candidate in $PdfiumCandidates) {
-        if (Test-Path $Candidate -PathType Leaf) {
-            $PdfiumFound = (Resolve-Path $Candidate).Path
-            break
-        }
-    }
-
-    # 7. Copy PDFium beside executable
-    if ($PdfiumFound) {
-        $PdfiumDestination = Join-Path $OutputDir "pdfium.dll"
-
-        if ([System.IO.Path]::GetFullPath($PdfiumFound) -ne
-            [System.IO.Path]::GetFullPath($PdfiumDestination)) {
-
-            Copy-Item $PdfiumFound $PdfiumDestination -Force
-        }
-
-        Write-Host "PDFium runtime found and prepared." -ForegroundColor Green
-    }
-    else {
-        Write-Warning @"
-PDFium DLL was not found.
-
-The executable was built successfully, but it cannot be
-used until a compatible 64-bit PDFium 7543 DLL is supplied.
-
-Set the PDFIUM_DLL environment variable or place pdfium.dll
-in the project root and run this script again.
-"@
-    }
+    # DDpdf renders with the pure-Rust Hayro engine; no native PDF library is
+    # needed beside the executable. (For an engine comparison build with
+    # `--features pdfium`, place a PDFium 7543 pdfium.dll beside the executable.)
 
     Write-Host "`nDDpdf RELEASE BUILD SUCCESSFUL" -ForegroundColor Green
 

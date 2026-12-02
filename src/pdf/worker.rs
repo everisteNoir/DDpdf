@@ -100,7 +100,7 @@ impl PdfWorker {
 
         let startup_error_tx = event_tx.clone();
         let spawn_result = thread::Builder::new()
-            .name("ddpdfium-worker".to_owned())
+            .name("ddpdf-pdf-worker".to_owned())
             .spawn(move || worker_main(control_rx, request_rx, background_rx, wake_rx, event_tx));
 
         if let Err(error) = spawn_result {
@@ -299,177 +299,194 @@ pub(super) fn worker_main(
     wake_rx: Receiver<()>,
     event_tx: EventSender,
 ) {
-    let bindings = match bind_pdfium() {
-        Ok(bindings) => bindings,
+    let engine = match create_engine(BackendKind::from_env()) {
+        Ok(engine) => engine,
         Err(message) => {
             let _ = event_tx.send(PdfEvent::WorkerFailed(message));
             return;
         }
     };
+    let queues = WorkerQueues {
+        control_rx,
+        request_rx,
+        background_rx,
+        wake_rx,
+        event_tx,
+    };
 
-    // Pdfium and its document remain owned by this one worker thread. The UI only
-    // receives owned RGBA buffers; no PDFium handle crosses a thread boundary.
-    let pdfium = Pdfium::new(bindings);
-    let mut document: Option<PdfDocument<'_>> = None;
+    // The engine and its document remain owned by this one worker thread. The
+    // UI only receives owned RGBA buffers; no engine handle crosses a thread
+    // boundary.
     let mut active_generation = 0_u64;
-    // A page containing form widgets cannot use PdfRenderConfig's custom
-    // matrix+clip path. Remember that fact per document generation so one
-    // unsupported page does not repeatedly inspect annotations for every tile.
-    let mut tile_unsupported_pages: std::collections::HashSet<(u64, usize)> =
-        std::collections::HashSet::new();
-
+    let mut next = queues.serve(None, active_generation, engine.kind());
     loop {
-        // Always apply pending control messages before taking another render job.
-        // This makes tab switches responsive even if the old document had several
-        // queued prefetch renders waiting behind the current PDFium operation.
-        let mut latest_control = None;
-        while let Ok(control) = control_rx.try_recv() {
-            match control {
-                ControlRequest::Shutdown => return,
-                other => latest_control = Some(other),
+        match next {
+            ControlRequest::Shutdown => return,
+            ControlRequest::Close { generation } => {
+                active_generation = generation;
+                next = queues.serve(None, active_generation, engine.kind());
             }
-        }
-        // Multi-select/open-session flows can enqueue several Open commands in
-        // one UI frame. Only the newest document is active; skip opening files
-        // that are already superseded before PDFium even starts loading them.
-        if let Some(control) = latest_control {
-            match control {
-                ControlRequest::Shutdown => return,
-                ControlRequest::Close { generation } => {
-                    active_generation = generation;
-                    document = None;
-                    tile_unsupported_pages.clear();
-                }
-                ControlRequest::Open { generation, path } => {
-                    active_generation = generation;
-                    document = None;
-                    tile_unsupported_pages.clear();
-                    match pdfium.load_pdf_from_file(&path, None) {
-                        Ok(loaded) => {
-                            let page_count = usize::from(loaded.pages().len());
-                            let fallback_size = first_page_size(&loaded);
-                            document = Some(loaded);
-                            let _ = event_tx.send(PdfEvent::DocumentOpened {
-                                generation,
-                                page_count,
-                                first_page_size: fallback_size,
-                            });
-                        }
-                        Err(error) => {
-                            let _ = event_tx.send(PdfEvent::DocumentOpenFailed {
-                                generation,
-                                message: format!("Could not open PDF: {error:?}"),
-                            });
-                        }
+            ControlRequest::Open { generation, path } => {
+                active_generation = generation;
+                let mut after_session = ControlRequest::Shutdown;
+                let opened = engine.with_document(&path, &mut |document| {
+                    let _ = queues.event_tx.send(PdfEvent::DocumentOpened {
+                        generation,
+                        page_count: document.page_count(),
+                        first_page_size: document.first_page_size(),
+                    });
+                    after_session = queues.serve(Some(document), generation, engine.kind());
+                });
+                next = match opened {
+                    Ok(()) => after_session,
+                    Err(message) => {
+                        let _ = queues.event_tx.send(PdfEvent::DocumentOpenFailed {
+                            generation,
+                            message,
+                        });
+                        queues.serve(None, active_generation, engine.kind())
                     }
-                }
+                };
             }
         }
+    }
+}
 
-        let request = match receive_worker_request(&request_rx, &background_rx) {
-            WorkerRequestPoll::Request(request) => request,
-            // An empty queue is the normal idle state between page renders.
-            // Keep the worker alive so a later Open/Render request can reuse
-            // the same PDFium binding and thread.
-            WorkerRequestPoll::Idle => {
-                // Sleep until the UI queues something. A ring that arrived while
-                // the queues were being checked is still pending, so no work is
-                // missed; drain the extra rings so one batch wakes us once.
-                if wake_rx.recv().is_err() {
-                    return;
+struct WorkerQueues {
+    control_rx: Receiver<ControlRequest>,
+    request_rx: Receiver<Request>,
+    background_rx: Receiver<Request>,
+    wake_rx: Receiver<()>,
+    event_tx: EventSender,
+}
+
+impl WorkerQueues {
+    /// Serves requests for `document` (or discards them when no document is
+    /// open) until a control message arrives, and returns that message.
+    fn serve(
+        &self,
+        document: Option<&dyn PdfDocumentBackend>,
+        active_generation: u64,
+        engine: BackendKind,
+    ) -> ControlRequest {
+        // A page the engine cannot tile is remembered for the life of this
+        // document so one unsupported page does not repeatedly inspect
+        // annotations for every tile.
+        let mut tile_unsupported_pages: std::collections::HashSet<usize> =
+            std::collections::HashSet::new();
+
+        loop {
+            // Always apply pending control messages before taking another render job.
+            // This makes tab switches responsive even if the old document had several
+            // queued prefetch renders waiting behind the current engine operation.
+            // Multi-select/open-session flows can enqueue several Open commands in
+            // one UI frame. Only the newest document is active; skip opening files
+            // that are already superseded before the engine even starts loading them.
+            let mut latest_control = None;
+            while let Ok(control) = self.control_rx.try_recv() {
+                match control {
+                    ControlRequest::Shutdown => return ControlRequest::Shutdown,
+                    other => latest_control = Some(other),
                 }
-                while wake_rx.try_recv().is_ok() {}
+            }
+            if let Some(control) = latest_control {
+                return control;
+            }
+
+            let request = match receive_worker_request(&self.request_rx, &self.background_rx) {
+                WorkerRequestPoll::Request(request) => request,
+                // An empty queue is the normal idle state between page renders.
+                // Keep the worker alive so a later Open/Render request can reuse
+                // the same engine and thread.
+                WorkerRequestPoll::Idle => {
+                    // Sleep until the UI queues something. A ring that arrived while
+                    // the queues were being checked is still pending, so no work is
+                    // missed; drain the extra rings so one batch wakes us once.
+                    if self.wake_rx.recv().is_err() {
+                        return ControlRequest::Shutdown;
+                    }
+                    while self.wake_rx.try_recv().is_ok() {}
+                    continue;
+                }
+                // Exit only after both request senders have been dropped. Normal
+                // application shutdown is handled by ControlRequest::Shutdown.
+                WorkerRequestPoll::Disconnected => return ControlRequest::Shutdown,
+            };
+            if request.generation() != active_generation {
                 continue;
             }
-            // Exit only after both request senders have been dropped. Normal
-            // application shutdown is handled by ControlRequest::Shutdown.
-            WorkerRequestPoll::Disconnected => break,
-        };
+            let Some(document) = document else {
+                continue;
+            };
+            self.handle(document, request, engine, &mut tile_unsupported_pages);
+        }
+    }
+
+    fn handle(
+        &self,
+        document: &dyn PdfDocumentBackend,
+        request: Request,
+        engine: BackendKind,
+        tile_unsupported_pages: &mut std::collections::HashSet<usize>,
+    ) {
+        let event_tx = &self.event_tx;
         match request {
             Request::LoadOutline { generation } => {
-                if generation != active_generation {
-                    continue;
-                }
-                let Some(document) = document.as_ref() else {
-                    continue;
-                };
-                let outline = collect_outline(document);
+                let outline = document.outline();
                 let _ = event_tx.send(PdfEvent::OutlineLoaded {
                     generation,
                     outline,
                 });
             }
             Request::LoadMetadata { generation } => {
-                if generation != active_generation {
-                    continue;
-                }
-                let Some(document) = document.as_ref() else {
-                    continue;
-                };
-                let metadata = collect_metadata(document);
+                let mut metadata = document.metadata();
+                metadata.push(("PDF engine".to_owned(), engine.name().to_owned()));
                 let _ = event_tx.send(PdfEvent::MetadataLoaded {
                     generation,
                     metadata,
                 });
             }
             Request::LoadAttachments { generation } => {
-                if generation != active_generation {
-                    continue;
-                }
-                let Some(document) = document.as_ref() else {
-                    continue;
-                };
-                let attachments = collect_attachments(document);
+                let attachments = document.attachments();
                 let _ = event_tx.send(PdfEvent::AttachmentsLoaded {
                     generation,
                     attachments,
                 });
             }
             Request::LoadSignatures { generation } => {
-                if generation != active_generation {
-                    continue;
-                }
-                let Some(document) = document.as_ref() else {
-                    continue;
-                };
-                let signatures = collect_signatures(document);
+                let signatures = document.signatures();
                 let _ = event_tx.send(PdfEvent::SignaturesLoaded {
                     generation,
                     signatures,
                 });
             }
             Request::Render(request) => {
-                if request.generation != active_generation {
-                    continue;
+                if request.tile.is_some() && tile_unsupported_pages.contains(&request.page_index) {
+                    return;
                 }
-                if request.tile.is_some()
-                    && tile_unsupported_pages.contains(&(request.generation, request.page_index))
-                {
-                    continue;
-                }
-                let Some(document) = document.as_ref() else {
-                    continue;
-                };
-                match render_page(document, request) {
-                    Ok((image, page_size, links)) => {
+                match document.render(request) {
+                    Ok(rendered) => {
                         let _ = event_tx.send(PdfEvent::PageRendered {
                             request,
-                            image,
-                            page_size,
-                            links,
+                            image: rendered.image,
+                            page_size: rendered.page_size,
+                            links: rendered.links,
                         });
                     }
-                    Err(message)
-                        if request.tile.is_some()
-                            && message == TILE_RENDER_UNSUPPORTED_FORM_WIDGETS =>
-                    {
-                        tile_unsupported_pages.insert((request.generation, request.page_index));
+                    Err(RenderError::TileUnsupported) if request.tile.is_some() => {
+                        tile_unsupported_pages.insert(request.page_index);
                         let _ = event_tx.send(PdfEvent::TileRenderingUnsupported {
                             generation: request.generation,
                             page_index: request.page_index,
                         });
                     }
-                    Err(message) => {
+                    Err(RenderError::TileUnsupported) => {
+                        let _ = event_tx.send(PdfEvent::PageRenderFailed {
+                            request,
+                            message: "The PDF engine could not render this page".to_owned(),
+                        });
+                    }
+                    Err(RenderError::Failed(message)) => {
                         let _ = event_tx.send(PdfEvent::PageRenderFailed { request, message });
                     }
                 }
@@ -481,13 +498,7 @@ pub(super) fn worker_main(
                 match_case,
                 whole_word,
             } => {
-                if generation != active_generation {
-                    continue;
-                }
-                let Some(document) = document.as_ref() else {
-                    continue;
-                };
-                let hits = search_document(document, &query, match_case, whole_word);
+                let hits = document.search(&query, match_case, whole_word);
                 let _ = event_tx.send(PdfEvent::SearchCompleted {
                     generation,
                     search_id,
@@ -499,31 +510,8 @@ pub(super) fn worker_main(
                 page_index,
                 normalized_rect,
             } => {
-                if generation != active_generation {
-                    continue;
-                }
-                let Some(document) = document.as_ref() else {
-                    continue;
-                };
-                let text = u16::try_from(page_index)
-                    .ok()
-                    .and_then(|page_number| document.pages().get(page_number).ok())
-                    .and_then(|page| {
-                        let page_text = page.text().ok()?;
-                        let Some([x0, y0, x1, y1]) = normalized_rect else {
-                            return Some(page_text.all());
-                        };
-                        let page_width = page.width().value.max(1.0);
-                        let page_height = page.height().value.max(1.0);
-                        let left = x0.min(x1).clamp(0.0, 1.0) * page_width;
-                        let right = x0.max(x1).clamp(0.0, 1.0) * page_width;
-                        let bottom = (1.0 - y0.max(y1).clamp(0.0, 1.0)) * page_height;
-                        let top = (1.0 - y0.min(y1).clamp(0.0, 1.0)) * page_height;
-                        Some(
-                            page_text
-                                .inside_rect(PdfRect::new_from_values(bottom, left, top, right)),
-                        )
-                    })
+                let text = document
+                    .page_text(page_index, normalized_rect)
                     .unwrap_or_default();
                 let _ = event_tx.send(PdfEvent::TextExtracted {
                     generation,
@@ -535,27 +523,13 @@ pub(super) fn worker_main(
                 generation,
                 destination,
             } => {
-                if generation != active_generation {
-                    continue;
-                }
-                let Some(document) = document.as_ref() else {
-                    continue;
-                };
                 let export_result = (|| -> Result<usize, String> {
                     let file = std::fs::File::create(&destination)
                         .map_err(|error| format!("Could not create text export: {error}"))?;
                     let mut writer = std::io::BufWriter::new(file);
-                    let page_count = usize::from(document.pages().len());
+                    let page_count = document.page_count();
                     for page_index in 0..page_count {
-                        let page_number = u16::try_from(page_index)
-                            .map_err(|_| "Document exceeds PDFium page index range".to_owned())?;
-                        let page = document.pages().get(page_number).map_err(|error| {
-                            format!("Could not read page {}: {error:?}", page_index + 1)
-                        })?;
-                        let text = page
-                            .text()
-                            .map(|page_text| page_text.all())
-                            .unwrap_or_default();
+                        let text = document.page_text(page_index, None).unwrap_or_default();
                         writeln!(writer, "===== Page {} =====", page_index + 1)
                             .and_then(|_| writer.write_all(text.as_bytes()))
                             .and_then(|_| writer.write_all(b"\n\n"))
@@ -586,55 +560,36 @@ pub(super) fn worker_main(
                 generation,
                 index,
                 destination,
-            } => {
-                if generation != active_generation {
-                    continue;
+            } => match document.save_attachment(index, &destination) {
+                Ok(name) => {
+                    let _ = event_tx.send(PdfEvent::AttachmentSaved {
+                        generation,
+                        name,
+                        path: destination,
+                    });
                 }
-                let Some(document) = document.as_ref() else {
-                    continue;
-                };
-                let result = document.attachments().get(index).and_then(|attachment| {
-                    let name = attachment.name();
-                    attachment.save_to_file(&destination).map(|()| name)
-                });
-                match result {
-                    Ok(name) => {
-                        let _ = event_tx.send(PdfEvent::AttachmentSaved {
-                            generation,
-                            name,
-                            path: destination,
-                        });
-                    }
-                    Err(error) => {
-                        let _ = event_tx.send(PdfEvent::AttachmentSaveFailed {
-                            generation,
-                            message: format!("Could not save embedded attachment: {error:?}"),
-                        });
-                    }
+                Err(error) => {
+                    let _ = event_tx.send(PdfEvent::AttachmentSaveFailed {
+                        generation,
+                        message: format!("Could not save embedded attachment: {error}"),
+                    });
                 }
-            }
+            },
             Request::SaveAllAttachments {
                 generation,
                 directory,
             } => {
-                if generation != active_generation {
-                    continue;
-                }
-                let Some(document) = document.as_ref() else {
-                    continue;
-                };
                 let mut saved_count = 0_usize;
                 let mut failures = Vec::new();
                 if let Err(error) = std::fs::create_dir_all(&directory) {
                     failures.push(format!("Could not create output folder: {error}"));
                 } else {
-                    for attachment in document.attachments().iter() {
-                        let original_name = attachment.name();
-                        let safe_name = safe_attachment_filename(&original_name);
+                    for attachment in document.attachments() {
+                        let safe_name = safe_attachment_filename(&attachment.name);
                         let destination = unique_attachment_path(&directory, &safe_name);
-                        match attachment.save_to_file(&destination) {
-                            Ok(()) => saved_count += 1,
-                            Err(error) => failures.push(format!("{}: {error:?}", original_name)),
+                        match document.save_attachment(attachment.index, &destination) {
+                            Ok(_) => saved_count += 1,
+                            Err(error) => failures.push(format!("{}: {error}", attachment.name)),
                         }
                         // Keep the report bounded for unusual PDFs with huge attachment lists.
                         if failures.len() >= 100 {
@@ -650,6 +605,23 @@ pub(super) fn worker_main(
                     directory,
                 });
             }
+        }
+    }
+}
+
+impl Request {
+    fn generation(&self) -> u64 {
+        match self {
+            Request::LoadOutline { generation }
+            | Request::LoadMetadata { generation }
+            | Request::LoadAttachments { generation }
+            | Request::LoadSignatures { generation }
+            | Request::Search { generation, .. }
+            | Request::ExtractText { generation, .. }
+            | Request::ExportText { generation, .. }
+            | Request::SaveAttachment { generation, .. }
+            | Request::SaveAllAttachments { generation, .. } => *generation,
+            Request::Render(request) => request.generation,
         }
     }
 }
@@ -684,38 +656,6 @@ pub(super) fn receive_worker_request(
     match background_rx.try_recv() {
         Ok(request) => WorkerRequestPoll::Request(request),
         Err(TryRecvError::Empty | TryRecvError::Disconnected) => WorkerRequestPoll::Idle,
-    }
-}
-
-pub(super) fn bind_pdfium() -> Result<Box<dyn PdfiumLibraryBindings>, String> {
-    let mut candidates = Vec::new();
-    if let Ok(executable) = std::env::current_exe() {
-        if let Some(directory) = executable.parent() {
-            candidates.push(Pdfium::pdfium_platform_library_name_at_path(directory));
-        }
-    }
-    candidates.push(Pdfium::pdfium_platform_library_name_at_path("."));
-
-    let mut errors = Vec::new();
-    for candidate in candidates {
-        if !candidate.exists() {
-            continue;
-        }
-        match Pdfium::bind_to_library(&candidate) {
-            Ok(bindings) => return Ok(bindings),
-            Err(error) => errors.push(format!("{}: {error:?}", candidate.display())),
-        }
-    }
-
-    match Pdfium::bind_to_system_library() {
-        Ok(bindings) => Ok(bindings),
-        Err(error) => {
-            errors.push(format!("system lookup: {error:?}"));
-            Err(format!(
-                "Could not load PDFium. Put the matching 64-bit pdfium.dll beside DDpdf.exe. Tried: {}",
-                errors.join("; ")
-            ))
-        }
     }
 }
 

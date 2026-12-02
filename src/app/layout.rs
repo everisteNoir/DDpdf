@@ -102,7 +102,7 @@ impl DdPdfApp {
             .filter_map(|(size, known)| known.then_some(size))
             .map(|[width, height]| {
                 let rotation = self.effective_rotation_for_size(*width, *height);
-                if rotation % 2 == 0 {
+                if rotation.is_multiple_of(2) {
                     height.max(1.0) / width.max(1.0)
                 } else {
                     width.max(1.0) / height.max(1.0)

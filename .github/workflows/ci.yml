@@ -46,6 +46,11 @@ jobs:
       - name: Run tests
         run: cargo test --locked --all-targets
 
+      - name: Lint and test with both PDF engines (Hayro + PDFium comparison build)
+        run: |
+          cargo clippy --locked --all-targets --features pdfium -- -D warnings
+          cargo test --locked --all-targets --features pdfium
+
       - name: Build Windows release executable
         run: cargo build --release --locked --target x86_64-pc-windows-msvc
 
@@ -54,5 +59,59 @@ jobs:
         with:
           name: ddpdf-windows-x64-${{ github.sha }}
           path: target/x86_64-pc-windows-msvc/release/ddpdf.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  # The default build uses the pure-Rust Hayro engine and needs no pdfium.dll
+  # or libpdfium, so it is checked on every primary platform.
+  cross-platform:
+    name: ${{ matrix.name }} — lint, test, build
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+          - name: Linux x64
+            os: ubuntu-latest
+          - name: macOS Apple Silicon
+            os: macos-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Install Linux GUI build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libxkbcommon-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev
+
+      - name: Cache Cargo dependencies and build outputs
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: cross-platform
+
+      - name: Run Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Run tests
+        run: cargo test --locked --all-targets
+
+      - name: Build release executable
+        run: cargo build --release --locked
+
+      - name: Upload release executable for inspection
+        uses: actions/upload-artifact@v7
+        with:
+          name: ddpdf-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          path: |
+            target/release/ddpdf
+            target/release/ddpdf.exe
           if-no-files-found: error
           retention-days: 7

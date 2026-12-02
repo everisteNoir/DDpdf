@@ -1,0 +1,490 @@
+//! Document-level data read from the PDF object graph with `hayro-syntax`:
+//! outline, link annotations, metadata, embedded files and signature fields.
+//! Every walk is bounded in depth and size and guards against reference
+//! cycles, because these structures come straight from untrusted files.
+
+use super::HayroDocument;
+use crate::pdf::{AttachmentInfo, OutlineEntry, PdfLinkArea, PdfLinkTarget, SignatureInfo};
+use hayro::hayro_interpret::hayro_syntax::object::{
+    Array, DateTime, Dict, MaybeRef, Name, Object, ObjectIdentifier, Rect as PdfRect, Stream,
+    String as PdfString,
+};
+use hayro::hayro_interpret::hayro_syntax::page::Page;
+use hayro::hayro_interpret::util::TransformExt;
+use hayro::kurbo::Rect;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+const MAX_OUTLINE_ENTRIES: usize = 20_000;
+const MAX_TREE_DEPTH: usize = 64;
+const MAX_NAME_TREE_ENTRIES: usize = 100_000;
+const MAX_FORM_FIELDS: usize = 20_000;
+const MAX_CACHED_LINK_PAGES: usize = 2_000;
+
+impl<'p> HayroDocument<'p> {
+    fn catalog(&self) -> Option<Dict<'p>> {
+        let xref = self.pdf.xref();
+        xref.get::<Dict<'p>>(xref.root_id())
+    }
+
+    // ----- destinations -------------------------------------------------
+
+    /// The document's `/Names /Dests` name tree, read once. Looking a name up
+    /// by walking the tree for every link made reading a page's links slower
+    /// than rasterizing it.
+    fn named_destinations(&self) -> &HashMap<Vec<u8>, Object<'p>> {
+        self.named_dests.get_or_init(|| {
+            let mut entries = Vec::new();
+            if let Some(tree) = self
+                .catalog()
+                .and_then(|catalog| catalog.get::<Dict<'p>>(b"Names"))
+                .and_then(|names| names.get::<Dict<'p>>(b"Dests"))
+            {
+                collect_name_tree(&tree, 0, &mut entries);
+            }
+            entries.into_iter().collect()
+        })
+    }
+
+    /// Resolves an explicit or named destination to a page index.
+    fn destination_page(&self, destination: Object<'p>, depth: usize) -> Option<usize> {
+        if depth > 4 {
+            return None;
+        }
+        match destination {
+            Object::Array(array) => match array.raw_iter().next()? {
+                MaybeRef::Ref(reference) => {
+                    let id: ObjectIdentifier = reference.into();
+                    self.page_ids().get(&id).copied()
+                }
+                // Remote-style destinations name the page by number.
+                MaybeRef::NotRef(Object::Number(number)) => usize::try_from(number.as_i64())
+                    .ok()
+                    .filter(|index| *index < self.pdf.pages().len()),
+                MaybeRef::NotRef(_) => None,
+            },
+            // A named destination's value may be a dictionary holding /D.
+            Object::Dict(dict) => self.destination_page(dict.get::<Object<'p>>(b"D")?, depth + 1),
+            Object::Name(name) => {
+                let dests = self.catalog()?.get::<Dict<'p>>(b"Dests")?;
+                let target = dests.get::<Object<'p>>(name.as_ref())?;
+                self.destination_page(target, depth + 1)
+            }
+            Object::String(key) => {
+                let target = self.named_destinations().get(key.as_bytes())?.clone();
+                self.destination_page(target, depth + 1)
+            }
+            _ => None,
+        }
+    }
+
+    /// The target of an item that carries either /Dest or a GoTo/URI action.
+    fn link_target(&self, item: &Dict<'p>) -> Option<PdfLinkTarget> {
+        if let Some(destination) = item.get::<Object<'p>>(b"Dest") {
+            return self
+                .destination_page(destination, 0)
+                .map(PdfLinkTarget::InternalPage);
+        }
+        let action = item.get::<Dict<'p>>(b"A")?;
+        match action.get::<Name<'_>>(b"S")?.as_ref() {
+            b"GoTo" => self
+                .destination_page(action.get::<Object<'p>>(b"D")?, 0)
+                .map(PdfLinkTarget::InternalPage),
+            b"URI" => {
+                let uri = decode_text_string(action.get::<PdfString<'_>>(b"URI")?.as_bytes());
+                let uri = uri.trim().to_owned();
+                let safe = uri.starts_with("https://")
+                    || uri.starts_with("http://")
+                    || uri.starts_with("mailto:");
+                safe.then_some(PdfLinkTarget::ExternalUri(uri))
+            }
+            _ => None,
+        }
+    }
+
+    // ----- links ---------------------------------------------------------
+
+    /// Links of a page, read once per page: the viewer re-renders a page at
+    /// every zoom level and each render needs them.
+    pub(super) fn page_links(&self, page_index: usize, page: &Page<'p>) -> Vec<PdfLinkArea> {
+        if let Some(links) = self.link_pages.borrow().get(&page_index) {
+            return links.clone();
+        }
+        let links = self.read_page_links(page);
+        let mut cache = self.link_pages.borrow_mut();
+        // Links are small, but a book can have thousands of pages.
+        if cache.len() >= MAX_CACHED_LINK_PAGES {
+            cache.clear();
+        }
+        cache.insert(page_index, links.clone());
+        links
+    }
+
+    fn read_page_links(&self, page: &Page<'p>) -> Vec<PdfLinkArea> {
+        let Some(annotations) = page.raw().get::<Array<'p>>(b"Annots") else {
+            return Vec::new();
+        };
+        let [width, height] = Self::page_size(page);
+        let to_displayed = page.initial_transform(true).to_kurbo();
+        let mut links = Vec::new();
+        for annotation in annotations.iter::<Dict<'p>>() {
+            let is_link = annotation
+                .get::<Name<'_>>(b"Subtype")
+                .is_some_and(|subtype| subtype.as_ref() == b"Link");
+            if !is_link {
+                continue;
+            }
+            let Some(rect) = annotation.get::<PdfRect>(b"Rect") else {
+                continue;
+            };
+            let Some(target) = self.link_target(&annotation) else {
+                continue;
+            };
+            let displayed =
+                to_displayed.transform_rect_bbox(Rect::new(rect.x0, rect.y0, rect.x1, rect.y1));
+            let bounds = [
+                (displayed.x0 as f32 / width).clamp(0.0, 1.0),
+                (displayed.y0 as f32 / height).clamp(0.0, 1.0),
+                (displayed.x1 as f32 / width).clamp(0.0, 1.0),
+                (displayed.y1 as f32 / height).clamp(0.0, 1.0),
+            ];
+            if bounds[2] > bounds[0] && bounds[3] > bounds[1] {
+                links.push(PdfLinkArea { bounds, target });
+            }
+        }
+        links
+    }
+
+    // ----- outline -------------------------------------------------------
+
+    pub(super) fn collect_outline(&self) -> Vec<OutlineEntry> {
+        let mut output = Vec::new();
+        let first = self
+            .catalog()
+            .and_then(|catalog| catalog.get::<Dict<'p>>(b"Outlines"))
+            .and_then(|outlines| outlines.get::<Dict<'p>>(b"First"));
+        let mut visited = HashSet::new();
+        self.append_outline_level(first, 0, &mut output, &mut visited);
+        output
+    }
+
+    fn append_outline_level(
+        &self,
+        mut current: Option<Dict<'p>>,
+        depth: usize,
+        output: &mut Vec<OutlineEntry>,
+        visited: &mut HashSet<ObjectIdentifier>,
+    ) {
+        while let Some(item) = current {
+            if output.len() >= MAX_OUTLINE_ENTRIES {
+                break;
+            }
+            if let Some(id) = item.obj_id() {
+                if !visited.insert(id) {
+                    break;
+                }
+            }
+            if let Some(title) = item.get::<PdfString<'_>>(b"Title") {
+                let page_index = match self.link_target(&item) {
+                    Some(PdfLinkTarget::InternalPage(index)) => Some(index),
+                    _ => None,
+                };
+                output.push(OutlineEntry {
+                    title: decode_text_string(title.as_bytes()),
+                    page_index,
+                    depth,
+                });
+            }
+            if depth < MAX_TREE_DEPTH {
+                self.append_outline_level(
+                    item.get::<Dict<'p>>(b"First"),
+                    depth + 1,
+                    output,
+                    visited,
+                );
+            }
+            current = item.get::<Dict<'p>>(b"Next");
+        }
+    }
+
+    // ----- metadata ------------------------------------------------------
+
+    pub(super) fn collect_metadata(&self) -> Vec<(String, String)> {
+        let info = self.pdf.metadata();
+        let mut metadata = Vec::new();
+        let text_fields = [
+            ("Title", &info.title),
+            ("Author", &info.author),
+            ("Subject", &info.subject),
+            ("Keywords", &info.keywords),
+            ("Creator", &info.creator),
+            ("Producer", &info.producer),
+        ];
+        for (label, value) in text_fields {
+            if let Some(value) = value {
+                metadata.push((label.to_owned(), decode_text_string(value)));
+            }
+        }
+        for (label, value) in [
+            ("Creation date", info.creation_date),
+            ("Modification date", info.modification_date),
+        ] {
+            if let Some(value) = value {
+                metadata.push((label.to_owned(), format_date(&value)));
+            }
+        }
+        if let Some(page) = self.page(0) {
+            let [width, height] = Self::page_size(page);
+            metadata.push((
+                "First page size".to_owned(),
+                format!("{width:.1} × {height:.1} pt"),
+            ));
+        }
+        metadata
+    }
+
+    // ----- attachments ---------------------------------------------------
+
+    /// Embedded files in name-tree order, as (display name, file specification).
+    fn embedded_files(&self) -> Vec<(String, Dict<'p>)> {
+        let Some(tree) = self
+            .catalog()
+            .and_then(|catalog| catalog.get::<Dict<'p>>(b"Names"))
+            .and_then(|names| names.get::<Dict<'p>>(b"EmbeddedFiles"))
+        else {
+            return Vec::new();
+        };
+        let mut entries = Vec::new();
+        collect_name_tree(&tree, 0, &mut entries);
+        entries
+            .into_iter()
+            .filter_map(|(key, value)| {
+                let Object::Dict(spec) = value else {
+                    return None;
+                };
+                let name = spec
+                    .get::<PdfString<'_>>(b"UF")
+                    .or_else(|| spec.get::<PdfString<'_>>(b"F"))
+                    .map(|name| decode_text_string(name.as_bytes()))
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or_else(|| decode_text_string(&key));
+                Some((name, spec))
+            })
+            .collect()
+    }
+
+    pub(super) fn collect_attachments(&self) -> Vec<AttachmentInfo> {
+        self.embedded_files()
+            .into_iter()
+            .take(usize::from(u16::MAX))
+            .enumerate()
+            .map(|(index, (name, spec))| {
+                let stream = embedded_stream(&spec);
+                let declared = stream
+                    .as_ref()
+                    .and_then(|stream| stream.dict().get::<Dict<'_>>(b"Params"))
+                    .and_then(|params| params.get::<i64>(b"Size"))
+                    .and_then(|size| usize::try_from(size).ok());
+                let size_bytes = declared
+                    .or_else(|| stream.and_then(|stream| stream.decoded().ok().map(|d| d.len())))
+                    .unwrap_or(0);
+                AttachmentInfo {
+                    index: index as u16,
+                    name,
+                    size_bytes,
+                }
+            })
+            .collect()
+    }
+
+    pub(super) fn write_attachment(
+        &self,
+        index: usize,
+        destination: &Path,
+    ) -> Result<String, String> {
+        let (name, spec) = self
+            .embedded_files()
+            .into_iter()
+            .nth(index)
+            .ok_or_else(|| "The attachment no longer exists".to_owned())?;
+        let stream = embedded_stream(&spec)
+            .ok_or_else(|| "The attachment has no embedded file data".to_owned())?;
+        let data = stream
+            .decoded()
+            .map_err(|error| format!("Could not decode the attachment: {error:?}"))?;
+        std::fs::write(destination, data.as_ref())
+            .map_err(|error| format!("Could not write the attachment: {error}"))?;
+        Ok(name)
+    }
+
+    // ----- signatures ----------------------------------------------------
+
+    pub(super) fn collect_signatures(&self) -> Vec<SignatureInfo> {
+        let Some(fields) = self
+            .catalog()
+            .and_then(|catalog| catalog.get::<Dict<'p>>(b"AcroForm"))
+            .and_then(|form| form.get::<Array<'p>>(b"Fields"))
+        else {
+            return Vec::new();
+        };
+        let mut signatures = Vec::new();
+        let mut visited = HashSet::new();
+        for field in fields.iter::<Dict<'p>>() {
+            collect_signature_fields(&field, false, 0, &mut visited, &mut signatures);
+        }
+        signatures
+    }
+}
+
+fn embedded_stream<'a>(spec: &Dict<'a>) -> Option<Stream<'a>> {
+    let files = spec.get::<Dict<'a>>(b"EF")?;
+    files
+        .get::<Stream<'a>>(b"UF")
+        .or_else(|| files.get::<Stream<'a>>(b"F"))
+}
+
+fn collect_signature_fields<'a>(
+    field: &Dict<'a>,
+    inherited_signature: bool,
+    depth: usize,
+    visited: &mut HashSet<ObjectIdentifier>,
+    output: &mut Vec<SignatureInfo>,
+) {
+    if depth > MAX_TREE_DEPTH || visited.len() >= MAX_FORM_FIELDS {
+        return;
+    }
+    if let Some(id) = field.obj_id() {
+        if !visited.insert(id) {
+            return;
+        }
+    }
+    let is_signature = field
+        .get::<Name<'_>>(b"FT")
+        .map(|kind| kind.as_ref() == b"Sig")
+        .unwrap_or(inherited_signature);
+    if is_signature {
+        if let Some(value) = field.get::<Dict<'a>>(b"V") {
+            output.push(SignatureInfo {
+                index: u16::try_from(output.len()).unwrap_or(u16::MAX),
+                reason: value
+                    .get::<PdfString<'_>>(b"Reason")
+                    .map(|reason| decode_text_string(reason.as_bytes())),
+                signing_date: value
+                    .get::<PdfString<'_>>(b"M")
+                    .map(|date| decode_text_string(date.as_bytes())),
+                contents_size: value
+                    .get::<PdfString<'_>>(b"Contents")
+                    .map(|contents| contents.as_bytes().len())
+                    .unwrap_or(0),
+            });
+        }
+    }
+    if let Some(kids) = field.get::<Array<'a>>(b"Kids") {
+        for kid in kids.iter::<Dict<'a>>() {
+            collect_signature_fields(&kid, is_signature, depth + 1, visited, output);
+        }
+    }
+}
+
+/// Appends every (key, value) pair of a name tree in key order.
+fn collect_name_tree<'a>(node: &Dict<'a>, depth: usize, output: &mut Vec<(Vec<u8>, Object<'a>)>) {
+    if depth > MAX_TREE_DEPTH || output.len() >= MAX_NAME_TREE_ENTRIES {
+        return;
+    }
+    if let Some(names) = node.get::<Array<'a>>(b"Names") {
+        let mut items = names.flex_iter();
+        while let (Some(key), Some(value)) =
+            (items.next::<PdfString<'a>>(), items.next::<Object<'a>>())
+        {
+            output.push((key.as_bytes().to_vec(), value));
+            if output.len() >= MAX_NAME_TREE_ENTRIES {
+                return;
+            }
+        }
+    }
+    if let Some(kids) = node.get::<Array<'a>>(b"Kids") {
+        for kid in kids.iter::<Dict<'a>>() {
+            collect_name_tree(&kid, depth + 1, output);
+        }
+    }
+}
+
+/// Decodes a PDF text string: UTF-16 with a byte-order mark, UTF-8 with a
+/// BOM, or PDFDocEncoding.
+pub(super) fn decode_text_string(bytes: &[u8]) -> String {
+    let decoded = if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        decode_utf16(rest, u16::from_be_bytes)
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        decode_utf16(rest, u16::from_le_bytes)
+    } else if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        String::from_utf8_lossy(rest).into_owned()
+    } else {
+        bytes.iter().map(|byte| pdf_doc_encoding(*byte)).collect()
+    };
+    decoded.trim_end_matches('\0').to_owned()
+}
+
+fn decode_utf16(bytes: &[u8], read: fn([u8; 2]) -> u16) -> String {
+    let units = bytes.as_chunks::<2>().0.iter().map(|pair| read(*pair));
+    char::decode_utf16(units)
+        .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect()
+}
+
+fn pdf_doc_encoding(byte: u8) -> char {
+    const HIGH: [char; 33] = [
+        '•', '†', '‡', '…', '—', '–', 'ƒ', '⁄', '‹', '›', '−', '‰', '„', '“', '”', '‘', '’', '‚',
+        '™', 'ﬁ', 'ﬂ', 'Ł', 'Œ', 'Š', 'Ÿ', 'Ž', 'ı', 'ł', 'œ', 'š', 'ž', '\u{FFFD}', '€',
+    ];
+    match byte {
+        0x80..=0xA0 => HIGH[usize::from(byte - 0x80)],
+        _ => char::from(byte),
+    }
+}
+
+fn format_date(date: &DateTime) -> String {
+    let sign = if date.utc_offset_hour < 0 { '-' } else { '+' };
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02} {sign}{:02}:{:02}",
+        date.year,
+        date.month,
+        date.day,
+        date.hour,
+        date.minute,
+        date.second,
+        date.utc_offset_hour.unsigned_abs(),
+        date.utc_offset_minute,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_strings_decode_every_pdf_encoding() {
+        assert_eq!(decode_text_string(b"Plain"), "Plain");
+        assert_eq!(
+            decode_text_string(&[0xFE, 0xFF, 0x00, 0x44, 0x1E, 0xA1]),
+            "D\u{1EA1}"
+        );
+        assert_eq!(decode_text_string(&[0xEF, 0xBB, 0xBF, 0xC3, 0xA9]), "é");
+        assert_eq!(decode_text_string(&[0x93, 0xA0]), "ﬁ€");
+        assert_eq!(decode_text_string(&[0xE9]), "é");
+    }
+
+    #[test]
+    fn dates_are_formatted_with_their_offset() {
+        let date = DateTime {
+            year: 2026,
+            month: 12,
+            day: 2,
+            hour: 9,
+            minute: 5,
+            second: 7,
+            utc_offset_hour: -3,
+            utc_offset_minute: 30,
+        };
+        assert_eq!(format_date(&date), "2026-12-02 09:05:07 -03:30");
+    }
+}

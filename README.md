@@ -36,7 +36,7 @@ The project is inspired by the everyday reading workflow of [SumatraPDF](https:/
 ### Search, extraction, and document tools
 
 - Document-wide text search with Match Case and Whole Word, per-occurrence results, navigation, and page highlights.
-- Rectangular text-area selection and text extraction through PDFium.
+- Rectangular text-area selection and text extraction.
 - Full-document UTF-8 text export to `.txt`.
 - List and export document-level embedded attachments, individually or in bulk.
 - Save As (copies the source PDF unchanged), Reload, New Window, and print dispatch to the operating system's PDF print handler.
@@ -56,7 +56,7 @@ The project is inspired by the everyday reading workflow of [SumatraPDF](https:/
 
 DDpdf changes rendered pixels for on-screen viewing. It does **not** rewrite or modify the source PDF when applying colors.
 
-- **Original** — preserve PDFium's rendered colors.
+- **Original** — preserve the rendered colors.
 - **Smart Dark** — luminance/chroma-based dark rendering, with optional saturated-color preservation.
 - **Warm Paper** — map neutral pixels to a warm palette.
 - **Full Invert** — invert the rendered bitmap.
@@ -76,7 +76,7 @@ The following behavior is intentional or not yet implemented. Menu entries shoul
 - PDF layers, interactive form filling, annotation editing/saving, page-level attachment annotations/open-in-tab, and cryptographic signature validation are not complete.
 - Text export currently exports the entire document; there is no page-range selector.
 - Signature information is metadata-only and explicitly unverified.
-- Pages containing interactive form widgets use a full-page preview at high zoom because the pinned PDFium matrix/clip path cannot draw form data in partial tiles.
+- Form widgets and annotations are drawn read-only from their appearance streams; DDpdf does not edit forms.
 
 ## Application appearance
 
@@ -86,21 +86,22 @@ Long document names are kept manageable in the tab strip: tabs remain on one hor
 
 ## Technology
 
-- Rust 2021; `rust-version = "1.80.1"` in `Cargo.toml`.
+- Rust 2021; `rust-version = "1.92"` in `Cargo.toml` (required by Hayro).
 - [`eframe` / `egui`](https://github.com/emilk/egui) 0.29.1 with the Glow renderer. WGPU is not enabled by the current dependency features.
-- [`pdfium-render`](https://github.com/ajrcarey/pdfium-render) 0.8.37 with the `pdfium_7543` feature.
+- [`hayro`](https://github.com/LaurenzV/hayro) 0.9 — the pure-Rust PDF parser, interpreter and rasterizer (CPU, multi-threaded rasterization capped at three worker threads; `DDPDF_RENDER_THREADS` overrides it). `vello_cpu` carries the rasterizer's `multithreading` feature.
 - [`rfd`](https://github.com/PolyMeilex/rfd) for native file dialogs.
 - `serde`, `serde_json`, and `directories` for settings and persistent application state.
 - `winres` (Windows build only) embeds the application icon and version resources into the Windows executable.
-- One PDFium worker thread owns the PDFium bindings and active document. Owned pixel buffers and metadata are passed to the UI rather than sharing PDFium handles across threads.
+- One PDF worker thread owns the engine and the active document. Owned pixel buffers and metadata are passed to the UI rather than sharing engine handles across threads. A small DDpdf-owned backend interface (`src/pdf/backend.rs`) keeps engine types out of the rest of the application.
+- Optional PDFium engine for comparison: `cargo build --release --features pdfium` (needs a PDFium API build 7543 `pdfium.dll`); `DDPDF_PDF_BACKEND=pdfium` selects it at run time. `ddpdf --bench <file.pdf> [--compare] [--tiles]` measures and compares the engines. See [`docs/hayro-migration.md`](docs/hayro-migration.md).
 
-### PDFium runtime
+### No native PDF runtime
 
-DDpdf uses the PDFium API build **7543** through `pdfium-render`'s `pdfium_7543` feature. The Windows x64 application requires a matching 64-bit `pdfium.dll` alongside `ddpdf.exe`.
+The default build renders with Hayro, a pure-Rust engine, so the application is a single executable and needs no `pdfium.dll` or other PDF library. It still uses the operating system for windowing, OpenGL, native file dialogs and printing.
 
-For local development, provide a compatible DLL yourself. The automated tagged-release workflow downloads the pinned Windows x64 archive from the [`chromium/7543` release of `bblanchon/pdfium-binaries`](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F7543), checks the archive's `VERSION` metadata, and places `pdfium.dll` beside the executable before packaging. It deliberately does not download the latest PDFium build, because the binding feature is pinned to API build 7543.
+The optional PDFium comparison build (`--features pdfium`) loads PDFium API build **7543** at run time; the packaging script includes it only with `scripts\package-release.ps1 -WithPdfium`, pinned to the [`chromium/7543` release of `bblanchon/pdfium-binaries`](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F7543).
 
-The release package includes PDFium's license material and records the source URL and SHA-256 values for the downloaded archive and DLL. See `THIRD_PARTY_NOTICES.md`, `licenses/`, and `THIRD_PARTY_LICENSES.html`.
+Third-party license information is in `THIRD_PARTY_NOTICES.md`, `licenses/`, and `THIRD_PARTY_LICENSES.html`.
 
 ## Download and install
 
@@ -108,7 +109,7 @@ Go to **[GitHub Releases](https://github.com/everisteNoir/DDpdf/releases)** and 
 
 | Asset | Description |
 |---|---|
-| `DDpdf-<version>-windows-x64-portable.zip` | Extract the ZIP and run `ddpdf.exe`. Keep `pdfium.dll` beside the executable. |
+| `DDpdf-<version>-windows-x64-portable.zip` | Extract the ZIP and run `ddpdf.exe`. |
 | `DDpdf-Setup-<version>-x64.exe` | Windows installer. Installs the application under Program Files, creates a Start Menu shortcut, and optionally creates a Desktop shortcut. |
 | `SHA256SUMS.txt` | SHA-256 checksums for the release archives. |
 
@@ -121,7 +122,7 @@ The installer targets Windows x64-compatible systems and installs the applicatio
 1. Windows 10/11 x64 (or a compatible Windows x64 environment).
 2. Rust stable toolchain with `rustup`, `cargo`, and `rustc`.
 3. Visual Studio Build Tools with the MSVC C++ build tools and a Windows SDK.
-4. A 64-bit `pdfium.dll` compatible with PDFium API build 7543 to run the application.
+4. Nothing else: the default Hayro build needs no PDF runtime library. (The optional `--features pdfium` build additionally needs a 64-bit `pdfium.dll` for API build 7543.)
 5. Inno Setup 6.3+ or 7.x only when creating the Windows installer.
 
 ### Compile and test
@@ -148,7 +149,7 @@ Set-ExecutionPolicy -Scope Process Bypass -Force
 .\scripts\build-windows.ps1
 ```
 
-The process-scoped execution-policy change applies only to the current PowerShell session. The build script checks formatting, Clippy, tests, builds the release executable, and looks for a compatible `pdfium.dll`. A successful Rust build alone does not mean the PDFium runtime has been packaged.
+The process-scoped execution-policy change applies only to the current PowerShell session. The build script checks formatting, Clippy, tests, and builds the release executable.
 
 ### Create local distribution packages
 
@@ -159,7 +160,7 @@ Set-ExecutionPolicy -Scope Process Bypass -Force
 .\scripts\package-release.ps1
 ```
 
-The packaging script expects Inno Setup and a compatible PDFium 7543 runtime source. It creates a Portable ZIP, an Inno Setup installer, and `dist/SHA256SUMS.txt`. The script pins the PDFium binary archive to `chromium/7543` and validates its `VERSION` file before packaging.
+The packaging script expects Inno Setup. It creates a Portable ZIP, an Inno Setup installer, and `dist/SHA256SUMS.txt`. Pass `-WithPdfium` to bundle the pinned PDFium 7543 runtime for a `--features pdfium` comparison build.
 
 To generate the Rust dependency license report manually:
 
@@ -173,7 +174,7 @@ cargo about generate about.hbs --config about.toml -o THIRD_PARTY_LICENSES.html
 Two GitHub Actions workflows are included:
 
 - **CI** (`.github/workflows/ci.yml`) runs on pushes to `main`, pull requests targeting `main`, and manual dispatch. It checks formatting, runs Clippy with warnings denied, runs tests, and compiles a Windows x64 release executable.
-- **Release Windows** (`.github/workflows/release-windows.yml`) runs when a version tag matching `vMAJOR.MINOR.PATCH` is pushed. It verifies that the tag matches the `version` in `Cargo.toml`, repeats the quality checks, generates the dependency license report, builds Windows x64, downloads the pinned PDFium runtime, creates both distribution packages, and publishes them to GitHub Releases with checksums.
+- **Release Windows** (`.github/workflows/release-windows.yml`) runs when a version tag matching `vMAJOR.MINOR.PATCH` is pushed. It verifies that the tag matches the `version` in `Cargo.toml`, repeats the quality checks, generates the dependency license report, builds Windows x64, creates both distribution packages, and publishes them to GitHub Releases with checksums.
 
 To publish a new version:
 
@@ -242,10 +243,10 @@ The following table lists the default shortcuts. Supported actions can be reassi
 
 ## Performance and rendering notes
 
-- The UI page-texture cache is bounded to eight entries and an estimated 96 MiB RGBA footprint, with least-recently-used eviction across document tabs. This is a texture-cache estimate, not a hard cap on total process memory; PDFium internals, render buffers, metadata, and driver allocations are outside that budget.
+- The UI page-texture cache is bounded to eight entries and an estimated 96 MiB RGBA footprint, with least-recently-used eviction across document tabs. This is a texture-cache estimate, not a hard cap on total process memory; Hayro's glyph and font caches, render buffers, the per-document text cache (bounded to 250,000 glyphs), metadata, and driver allocations are outside that budget.
 - At high zoom, DDpdf uses a 960 px-wide full-page preview and requests high-resolution 512×512 tiles for visible regions. Full raster geometry is capped at 16,000 px per dimension and target width at 9,600 px.
-- The zoom preview cache reuses the closest already-rendered bitmap for the same document/page/color/rotation/mirror variant. PDFium renders the final resolution asynchronously after a short settle window.
-- The PDFium worker owns the active PDFium document. Switching tabs releases the previous PDFium document; retained page geometry and cached textures can be reused while a document is reopened.
+- The zoom preview cache reuses the closest already-rendered bitmap for the same document/page/color/rotation/mirror variant. The final resolution is rendered asynchronously after a short settle window.
+- The PDF worker owns the active document. Switching tabs releases the previous document; retained page geometry and cached textures can be reused while a document is reopened.
 - The Release profile uses `opt-level = 3`, thin LTO, one codegen unit, no debug information, and stripped symbols. Actual runtime memory and package size should be measured on the target machine.
 
 ## Project documents
@@ -261,4 +262,4 @@ The following table lists the default shortcuts. Supported actions can be reassi
 
 ## License
 
-DDpdf is distributed under the [MIT License](LICENSE). Third-party dependencies and the separately distributed PDFium runtime retain their respective licenses; see the notices and license files included in the repository and release packages.
+DDpdf is distributed under the [MIT License](LICENSE). Third-party dependencies and the optional, separately distributed PDFium runtime retain their respective licenses; see the notices and license files included in the repository and release packages.
