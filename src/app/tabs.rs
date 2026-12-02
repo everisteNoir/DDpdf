@@ -92,6 +92,7 @@ impl DdPdfApp {
             )
         };
         self.active_tab = Some(index);
+        self.apply_document_profile(&tab_path);
         self.document_path = Some(tab_path.clone());
         self.document_name = tab_name;
         self.page_index = tab_last_page;
@@ -333,7 +334,20 @@ impl DdPdfApp {
         }
     }
 
+    /// The newly shown document brings its own appearance choices, if it has any.
+    fn apply_document_profile(&mut self, path: &std::path::Path) {
+        if let Some(previous) = self.document_path.clone() {
+            self.settings
+                .sync_document_profile(&previous.to_string_lossy());
+        }
+        self.settings
+            .switch_document_profile(&path.to_string_lossy());
+    }
+
     pub(in crate::app) fn save_active_page(&mut self) {
+        if let Some(path) = self.document_path.clone() {
+            self.settings.sync_document_profile(&path.to_string_lossy());
+        }
         self.record_active_position();
         let Some((path, page_index, scroll_offset, row_fraction)) = self
             .active_tab

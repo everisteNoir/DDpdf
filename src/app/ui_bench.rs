@@ -193,19 +193,6 @@ fn percentile(sorted: &[f32], fraction: f64) -> f32 {
     sorted[index.min(sorted.len() - 1)]
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn percentile_picks_the_nearest_rank_and_handles_empty_input() {
-        let values = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0];
-        assert_eq!(percentile(&values, 0.5), 6.0);
-        assert_eq!(percentile(&values, 1.0), 10.0);
-        assert_eq!(percentile(&[], 0.5), 0.0);
-    }
-}
-
 /// Saves a picture of the window's contents and exits, for checking how a
 /// page looks without involving the operating system's screen capture.
 ///
@@ -264,5 +251,18 @@ impl UiShot {
             }
         }
         ctx.request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percentile_picks_the_nearest_rank_and_handles_empty_input() {
+        let values = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0];
+        assert_eq!(percentile(&values, 0.5), 6.0);
+        assert_eq!(percentile(&values, 1.0), 10.0);
+        assert_eq!(percentile(&[], 0.5), 0.0);
     }
 }

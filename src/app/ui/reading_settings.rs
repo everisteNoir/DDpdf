@@ -31,6 +31,18 @@ impl DdPdfApp {
     pub(in crate::app) fn reading_settings_ui(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         ui.separator();
+        if let Some(path) = self.document_path.clone() {
+            let path = path.to_string_lossy().into_owned();
+            let mut own = self.settings.has_document_profile(&path);
+            if ui
+                .checkbox(&mut own, "Keep appearance and margins for this document")
+                .on_hover_text("This document remembers its colour profile and Smart Margin")
+                .changed()
+            {
+                self.settings.set_document_profile(&path, own);
+                changed = true;
+            }
+        }
         ui.heading("Page layout");
         ui.label("Margins are trimmed for display only; the PDF itself is never changed.");
         ui.horizontal(|ui| {

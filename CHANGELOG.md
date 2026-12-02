@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — Reading mathematics
+
+- **Smart Margin** (Settings → Reading, View → Margins): trims the blank margins of every page for display only, inside the existing Single, Continuous, Facing and Book views. Modes: Off, Auto, Tight and Manual. Header and page numbers can be kept, Facing/Book views keep the gutter, and a document-wide box keeps pages from jumping in size. A preview shows what will be cropped; the PDF is never modified.
+- Search highlights, links and text selection stay aligned on cropped pages at every rotation and mirror setting; the reading position is kept when margins change.
+- **Math Dark**, **Math Paper** and **Adaptive Inversion** colour profiles: dark saturated graph lines are lifted so they stay readable on dark backgrounds, bright fills are dimmed, and Adaptive Inversion flips lightness while keeping hue. Custom colours still use the Custom mode.
+- A document can keep its own colour profile and Smart Margin ("Keep appearance and margins for this document").
+- Rendering quality: small pages are rendered finer, zooming shows a draft first (switchable), and prefetch follows the scrolling direction.
+- LaTeX test sources for calculus, linear algebra, geometry, graphs, two-column and book layouts in `examples/math-corpus` (`scripts/build-math-corpus.ps1`).
+- Not included: OCR, formula recognition, LaTeX copy, a separate "Math View" mode. Two-column zoom and per-document zoom memory are not done yet.
+
 ## Unreleased — Pure-Rust PDF engine
 
 - DDpdf now renders with **Hayro**, a pure-Rust PDF engine. PDFium and `pdfium.dll` are gone: the application is one executable, the installer and portable ZIP no longer carry a PDF library, and Linux and macOS builds no longer depend on a bundled binary.
