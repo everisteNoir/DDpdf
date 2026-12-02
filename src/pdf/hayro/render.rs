@@ -9,13 +9,15 @@
 use super::{HayroDocument, RenderError, RenderedPage};
 use crate::color::transform_rgba;
 use crate::pdf::raster::rgba_into_color_image_hinted;
-use crate::pdf::PdfRenderRequest;
+use crate::pdf::{PdfRenderRequest, PdfTileSpec};
 use hayro::hayro_interpret::util::TransformExt;
+use hayro::hayro_syntax::page::Page;
 use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::peniko::ImageAlphaType;
 use hayro::vello_cpu::{Pixmap, RasterizerSettings, TargetInit};
 use hayro::RenderSettings;
+use std::time::{Duration, Instant};
 
 /// Largest tile edge the UI requests; matches the PDFium backend's limit.
 const MAX_TILE_EDGE: i32 = 1024;
@@ -128,7 +130,32 @@ pub(super) fn page_to_window(
     shift * mirror * scale * rotate
 }
 
-impl HayroDocument<'_> {
+/// A tile that takes this long marks its page as expensive to interpret
+/// (large images, heavy vector art): Hayro re-decodes and re-draws the whole
+/// page for every tile.
+const SLOW_TILE: Duration = Duration::from_millis(20);
+/// Largest full-page raster kept so that later tiles of an expensive page are
+/// cut from it instead of re-interpreting the page (16 M pixels = 64 MiB).
+const RASTER_CACHE_MAX_PIXELS: i64 = 16_000_000;
+
+/// Identifies a full-page raster: everything that changes its pixels before recoloring.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct RasterKey {
+    page_index: usize,
+    full_width: i32,
+    full_height: i32,
+    rotation_quarters: u8,
+    mirror: bool,
+}
+
+pub(super) struct CachedRaster {
+    key: RasterKey,
+    width: usize,
+    /// Opaque RGBA before recoloring.
+    rgba: Vec<u8>,
+}
+
+impl<'p> HayroDocument<'p> {
     pub(super) fn render_page(
         &self,
         request: PdfRenderRequest,
@@ -138,41 +165,29 @@ impl HayroDocument<'_> {
             .ok_or_else(|| format!("Could not access page {}", request.page_index + 1))?;
         let page_size = Self::page_size(page);
         let window = raster_window(&request, page_size)?;
-        let transform = page_to_window(
-            page_size,
-            request.rotation_quarters,
-            request.mirror_pages,
-            window,
-        ) * page.initial_transform(true).to_kurbo();
 
-        let rgba = {
-            let mut context = self.context.borrow_mut();
-            context.reset_and_resize(window.width as u16, window.height as u16);
-            hayro::render_into(
-                page,
-                &self.render_cache,
-                &self.settings,
-                &RenderSettings::default(),
-                &mut context,
-                transform,
-            );
-            context.flush();
-            let mut pixmap = Pixmap::new(context.width(), context.height());
-            context.render_with(
-                &mut pixmap,
-                &mut self.resources.borrow_mut(),
-                RasterizerSettings {
-                    target_init: TargetInit::Clear(WHITE),
-                    ..Default::default()
-                },
-            );
-            // The raster starts as opaque white and everything is drawn over it,
-            // so every pixel is opaque and premultiplied equals straight alpha:
-            // no conversion pass is needed.
-            pixmap.take_rgba8(ImageAlphaType::AlphaPremultiplied)
+        let started = Instant::now();
+        let from_cache = match request.tile {
+            Some(tile) => self.tile_from_page_raster(page, &request, tile, page_size),
+            None => None,
+        };
+        let mut rgba = match from_cache {
+            Some(rgba) => rgba,
+            None => {
+                let transform = page_to_window(
+                    page_size,
+                    request.rotation_quarters,
+                    request.mirror_pages,
+                    window,
+                ) * page.initial_transform(true).to_kurbo();
+                let rgba = self.rasterize(page, transform, window.width, window.height);
+                if request.tile.is_some() && started.elapsed() >= SLOW_TILE {
+                    self.heavy_pages.borrow_mut().insert(request.page_index);
+                }
+                rgba
+            }
         };
 
-        let mut rgba = rgba;
         transform_rgba(&mut rgba, request.color_mode, request.color_options.into());
         let image = rgba_into_color_image_hinted(
             window.width as usize,
@@ -190,6 +205,93 @@ impl HayroDocument<'_> {
             page_size,
             links,
         })
+    }
+
+    /// Rasterizes `transform` into an opaque `width × height` RGBA buffer.
+    fn rasterize(&self, page: &'p Page<'p>, transform: Affine, width: i32, height: i32) -> Vec<u8> {
+        let mut context = self.context.borrow_mut();
+        context.reset_and_resize(width as u16, height as u16);
+        hayro::render_into(
+            page,
+            &self.render_cache,
+            &self.settings,
+            &RenderSettings::default(),
+            &mut context,
+            transform,
+        );
+        context.flush();
+        let mut pixmap = Pixmap::new(context.width(), context.height());
+        context.render_with(
+            &mut pixmap,
+            &mut self.resources.borrow_mut(),
+            RasterizerSettings {
+                target_init: TargetInit::Clear(WHITE),
+                ..Default::default()
+            },
+        );
+        // The raster starts as opaque white and everything is drawn over it,
+        // so every pixel is opaque and premultiplied equals straight alpha:
+        // no conversion pass is needed.
+        pixmap.take_rgba8(ImageAlphaType::AlphaPremultiplied)
+    }
+
+    /// For a page known to be expensive, renders the whole page raster once
+    /// and cuts tiles out of it. Returns `None` for ordinary pages and for
+    /// rasters too large to keep, which are rendered tile by tile.
+    fn tile_from_page_raster(
+        &self,
+        page: &'p Page<'p>,
+        request: &PdfRenderRequest,
+        tile: PdfTileSpec,
+        page_size: [f32; 2],
+    ) -> Option<Vec<u8>> {
+        if !self.heavy_pages.borrow().contains(&request.page_index) {
+            return None;
+        }
+        let pixels = i64::from(tile.full_width) * i64::from(tile.full_height);
+        if pixels > RASTER_CACHE_MAX_PIXELS
+            || tile.full_width > i32::from(u16::MAX)
+            || tile.full_height > i32::from(u16::MAX)
+        {
+            return None;
+        }
+        let key = RasterKey {
+            page_index: request.page_index,
+            full_width: tile.full_width,
+            full_height: tile.full_height,
+            rotation_quarters: request.rotation_quarters % 4,
+            mirror: request.mirror_pages,
+        };
+        let mut cache = self.page_raster.borrow_mut();
+        if cache.as_ref().is_none_or(|cached| cached.key != key) {
+            // Drop the previous raster before allocating the next.
+            *cache = None;
+            let full = RasterWindow {
+                full_width: tile.full_width,
+                full_height: tile.full_height,
+                x: 0,
+                y: 0,
+                width: tile.full_width,
+                height: tile.full_height,
+            };
+            let transform = page_to_window(page_size, key.rotation_quarters, key.mirror, full)
+                * page.initial_transform(true).to_kurbo();
+            let rgba = self.rasterize(page, transform, full.width, full.height);
+            *cache = Some(CachedRaster {
+                key,
+                width: full.width as usize,
+                rgba,
+            });
+        }
+        let cached = cache.as_ref()?;
+        let (x, y) = (tile.x as usize, tile.y as usize);
+        let (width, height) = (tile.width as usize, tile.height as usize);
+        let mut out = Vec::with_capacity(width * height * 4);
+        for row in y..y + height {
+            let start = (row * cached.width + x) * 4;
+            out.extend_from_slice(cached.rgba.get(start..start + width * 4)?);
+        }
+        Some(out)
     }
 }
 

@@ -293,3 +293,58 @@ fn named_destinations_resolve_for_links_and_outline() {
     let _ = std::fs::remove_file(&path);
     result.expect("named destination PDF opens");
 }
+
+#[test]
+fn tiles_of_an_expensive_page_match_tile_by_tile_rendering() {
+    let pdf = Pdf::new(Arc::new(sample_pdf())).expect("sample PDF parses");
+    let document = HayroDocument::new(&pdf);
+    let tile = |x: i32, y: i32, mirror: bool, rotation: u8| {
+        let mut tile_request = request(0, 400);
+        tile_request.mirror_pages = mirror;
+        tile_request.rotation_quarters = rotation;
+        let (full_width, full_height) = if rotation % 2 == 1 {
+            (200, 400)
+        } else {
+            (400, 200)
+        };
+        tile_request.tile = Some(PdfTileSpec {
+            full_width,
+            full_height,
+            x,
+            y,
+            width: 128,
+            height: 64,
+        });
+        tile_request
+    };
+    for (mirror, rotation) in [(false, 0), (true, 0), (false, 1), (true, 2)] {
+        document.heavy_pages.borrow_mut().clear();
+        *document.page_raster.borrow_mut() = None;
+        let direct = rendered(&document, tile(32, 64, mirror, rotation));
+        assert!(
+            document.page_raster.borrow().is_none(),
+            "an ordinary page renders tile by tile"
+        );
+
+        document.heavy_pages.borrow_mut().insert(0);
+        let cached = rendered(&document, tile(32, 64, mirror, rotation));
+        assert!(
+            document.page_raster.borrow().is_some(),
+            "an expensive page keeps its full raster"
+        );
+        assert_eq!(cached.image.size, direct.image.size);
+        let largest = cached
+            .image
+            .pixels
+            .iter()
+            .zip(&direct.image.pixels)
+            .flat_map(|(a, b)| a.to_array().into_iter().zip(b.to_array()))
+            .map(|(a, b)| a.abs_diff(b))
+            .max()
+            .unwrap();
+        assert!(
+            largest <= 8,
+            "mirror={mirror} rotation={rotation}: cached tile differs by {largest}"
+        );
+    }
+}

@@ -187,6 +187,7 @@ fn bench_document(
     );
 
     let mut render_times = Vec::with_capacity(pages);
+    let mut slowest_pages: Vec<(Duration, usize)> = Vec::new();
     let mut images = Vec::with_capacity(pages);
     let mut failures = 0_usize;
     for page_index in 0..pages {
@@ -197,6 +198,7 @@ fn bench_document(
             options.color_mode,
         ));
         render_times.push(started.elapsed());
+        slowest_pages.push((started.elapsed(), page_index + 1));
         match result {
             Ok(page) => {
                 if let Some(directory) = &options.out_dir {
@@ -216,6 +218,13 @@ fn bench_document(
         }
     }
     // Sum of render calls only; writing PNGs is not engine time.
+    slowest_pages.sort_by(|a, b| b.cmp(a));
+    let slowest_pages: Vec<String> = slowest_pages
+        .iter()
+        .take(5)
+        .map(|(time, page)| format!("p{page}:{:.0}ms", millis(*time)))
+        .collect();
+    println!("slowest_pages={}", slowest_pages.join(","));
     let render_total: Duration = render_times.iter().sum();
     let first = render_times.first().copied().unwrap_or_default();
     render_times.sort();
@@ -266,6 +275,7 @@ fn bench_tiles(document: &dyn PdfDocumentBackend, options: &BenchOptions, pages:
     const TILE: i32 = 512;
     let full_width = options.width * 2;
     let mut times = Vec::new();
+    let mut slowest: Vec<(Duration, usize)> = Vec::new();
     for page_index in 0..pages {
         let base = render_request(page_index, full_width, options.color_mode);
         let Ok(page) = document.render(base) else {
@@ -285,11 +295,20 @@ fn bench_tiles(document: &dyn PdfDocumentBackend, options: &BenchOptions, pages:
                 });
                 let started = Instant::now();
                 if document.render(request).is_ok() {
-                    times.push(started.elapsed());
+                    let elapsed = started.elapsed();
+                    times.push(elapsed);
+                    slowest.push((elapsed, page_index + 1));
                 }
             }
         }
     }
+    slowest.sort_by(|a, b| b.cmp(a));
+    let slowest: Vec<String> = slowest
+        .iter()
+        .take(5)
+        .map(|(time, page)| format!("p{page}:{:.0}ms", millis(*time)))
+        .collect();
+    println!("slowest_tiles={}", slowest.join(","));
     let total: Duration = times.iter().sum();
     times.sort();
     println!(

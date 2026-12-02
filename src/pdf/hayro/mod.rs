@@ -19,7 +19,7 @@ use hayro::hayro_syntax::{LoadPdfError, Pdf};
 use hayro::vello_cpu::{RenderContext, RenderSettings as RasterSettings, Resources};
 use hayro::RenderCache;
 use std::cell::{OnceCell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::rc::Rc;
@@ -138,6 +138,9 @@ pub(super) struct HayroDocument<'p> {
     text_pages: RefCell<TextCache>,
     named_dests: OnceCell<HashMap<Vec<u8>, hayro::hayro_syntax::object::Object<'p>>>,
     link_pages: RefCell<HashMap<usize, Vec<PdfLinkArea>>>,
+    /// Pages whose tiles were slow to render; see `render::SLOW_TILE`.
+    heavy_pages: RefCell<HashSet<usize>>,
+    page_raster: RefCell<Option<render::CachedRaster>>,
 }
 
 impl<'p> HayroDocument<'p> {
@@ -153,6 +156,8 @@ impl<'p> HayroDocument<'p> {
             text_pages: RefCell::new(TextCache::default()),
             named_dests: OnceCell::new(),
             link_pages: RefCell::new(HashMap::new()),
+            heavy_pages: RefCell::new(HashSet::new()),
+            page_raster: RefCell::new(None),
         }
     }
 
