@@ -44,7 +44,7 @@ fn main() -> eframe::Result<()> {
 
     let (startup_files, requested_session_id) =
         parse_startup_arguments(std::env::args_os().skip(1));
-    let icon = image::load_from_memory(include_bytes!("../assets/ddpdf-icon.png"))
+    let icon = image::load_from_memory(include_bytes!("../assets/ddpdf-icon-256.png"))
         .expect("embedded DDpdf application icon must be a valid PNG")
         .into_rgba8();
     let icon_width = icon.width();

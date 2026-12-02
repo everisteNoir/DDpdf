@@ -285,10 +285,24 @@ fn bench_margins(document: &dyn PdfDocumentBackend, options: &BenchOptions, page
     );
 }
 
-/// Counts dark pixels outside `rect` (fractions of the image), allowing one
-/// pixel of slack for anti-aliasing at the edge.
+/// Counts ink pixels outside `rect` (fractions of the image), allowing one
+/// pixel of slack for anti-aliasing at the edge. Ink is whatever differs
+/// clearly from the page background, the most common colour on the image's
+/// border, so dark pages are judged by their own background.
 fn ink_outside(image: &ColorImage, rect: [f32; 4]) -> usize {
+    use std::collections::HashMap;
     let [width, height] = image.size;
+    let mut border: HashMap<[u8; 3], usize> = HashMap::new();
+    for (index, pixel) in image.pixels.iter().enumerate() {
+        let (x, y) = (index % width, index / width);
+        if x == 0 || y == 0 || x + 1 == width || y + 1 == height {
+            *border.entry([pixel.r(), pixel.g(), pixel.b()]).or_default() += 1;
+        }
+    }
+    let background = border
+        .into_iter()
+        .max_by_key(|(_, count)| *count)
+        .map_or([255; 3], |(color, _)| color);
     let (x0, y0) = (
         (rect[0] * width as f32) as isize - 1,
         (rect[1] * height as f32) as isize - 1,
@@ -304,7 +318,11 @@ fn ink_outside(image: &ColorImage, rect: [f32; 4]) -> usize {
         .filter(|(index, pixel)| {
             let (x, y) = ((index % width) as isize, (index / width) as isize);
             let outside = x < x0 || x >= x1 || y < y0 || y >= y1;
-            outside && u32::from(pixel.r()) + u32::from(pixel.g()) + u32::from(pixel.b()) < 3 * 200
+            let differs = [pixel.r(), pixel.g(), pixel.b()]
+                .iter()
+                .zip(background)
+                .any(|(channel, base)| channel.abs_diff(base) > 40);
+            outside && differs
         })
         .count()
 }

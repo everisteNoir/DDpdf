@@ -42,18 +42,23 @@ pub(super) fn analyze(
         return None;
     }
     let background = background_color(rgba, width, height);
+    // One byte per pixel, 1 where it differs from the background: every later
+    // step reads this instead of recomputing colour differences.
+    let mask: Vec<u8> = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| u8::from(is_ink(pixel, background)))
+        .collect();
     let mut rows = vec![0_u32; height];
     let mut columns = vec![0_u32; width];
-    let mut ink = 0_usize;
-    for (y, line) in rgba.chunks_exact(width * 4).enumerate() {
-        for (x, pixel) in line.as_chunks::<4>().0.iter().enumerate() {
-            if is_ink(pixel, background) {
-                rows[y] += 1;
-                columns[x] += 1;
-                ink += 1;
-            }
+    for (count, line) in rows.iter_mut().zip(mask.chunks_exact(width)) {
+        for (column, &inked) in columns.iter_mut().zip(line) {
+            *column += u32::from(inked);
         }
+        *count = line.iter().map(|&inked| u32::from(inked)).sum();
     }
+    let ink = rows.iter().map(|&count| count as usize).sum::<usize>();
     let text_union = union_all(text_boxes.iter().copied());
     if ink < (width * height / 5_000).max(6) && text_union.is_none() {
         return None;
@@ -75,7 +80,7 @@ pub(super) fn analyze(
     let rect = clamp_box(union_all(raster_box.into_iter().chain(text_union))?);
 
     let body_rows = split_header_footer(&rows, height, ink as u32);
-    let body_columns = column_counts(rgba, width, body_rows.0, body_rows.1, background);
+    let body_columns = column_counts(&mask, width, body_rows.0, body_rows.1);
     let mut body_box = body_rect(&body_columns, body_rows, width, height).unwrap_or(rect);
     // Text inside the body band belongs to the body even if it is fainter than the threshold.
     let body_text = text_boxes.iter().copied().filter(|text| {
@@ -90,7 +95,7 @@ pub(super) fn analyze(
     // so the lower part of the body is looked at too.
     let gap = column_gap(&body_columns, width).or_else(|| {
         let lower_start = body_rows.0 + (body_rows.1 - body_rows.0) * 35 / 100;
-        let lower = column_counts(rgba, width, lower_start, body_rows.1, background);
+        let lower = column_counts(&mask, width, lower_start, body_rows.1);
         column_gap(&lower, width)
     });
     let two_columns = gap.is_some();
@@ -99,10 +104,10 @@ pub(super) fn analyze(
     // without cutting it.
     let columns = gap.map(|(start, length)| {
         let gap = start..start + length;
-        let top = column_top(rgba, width, body_rows, &gap, background);
+        let top = column_top(&mask, width, body_rows, &gap);
         let rows = body_rows.1.saturating_sub(top) + 1;
         let spanning = (top..=body_rows.1)
-            .filter(|y| row_spans_gap(rgba, width, *y, &gap, background))
+            .filter(|y| row_spans_gap(&mask, width, *y, &gap))
             .count();
         (top, spanning * 50 <= rows)
     });
@@ -129,19 +134,30 @@ fn is_ink(pixel: &[u8; 4], background: [u8; 3]) -> bool {
 /// full-bleed image, a scanner shadow) the dominant colour of the whole page.
 fn background_color(rgba: &[u8], width: usize, height: usize) -> [u8; 3] {
     let ring = (width.min(height) / 50).max(1);
-    let mut whole = Histogram::new();
     let mut edge = Histogram::new();
     for (y, line) in rgba.chunks_exact(width * 4).enumerate() {
-        for (x, pixel) in line.as_chunks::<4>().0.iter().enumerate() {
-            whole.add(pixel);
-            if x < ring || y < ring || x + ring >= width || y + ring >= height {
-                edge.add(pixel);
-            }
+        let pixels = line.as_chunks::<4>().0;
+        if y < ring || y + ring >= height {
+            pixels.iter().for_each(|pixel| edge.add(pixel));
+        } else {
+            let (left, right) = (
+                &pixels[..ring.min(width)],
+                &pixels[width.saturating_sub(ring)..],
+            );
+            left.iter().chain(right).for_each(|pixel| edge.add(pixel));
         }
     }
     match edge.dominant() {
         Some((color, share)) if share >= 0.5 => color,
-        _ => whole.dominant().map_or([255; 3], |(color, _)| color),
+        _ => {
+            // The ring is not uniform: take the dominant colour of the page.
+            let mut whole = Histogram::new();
+            rgba.as_chunks::<4>()
+                .0
+                .iter()
+                .for_each(|pixel| whole.add(pixel));
+            whole.dominant().map_or([255; 3], |(color, _)| color)
+        }
     }
 }
 
@@ -261,23 +277,15 @@ fn split_header_footer(rows: &[u32], height: usize, total: u32) -> (usize, usize
     (start, end.max(start))
 }
 
-fn column_counts(
-    rgba: &[u8],
-    width: usize,
-    first_row: usize,
-    last_row: usize,
-    background: [u8; 3],
-) -> Vec<u32> {
+fn column_counts(mask: &[u8], width: usize, first_row: usize, last_row: usize) -> Vec<u32> {
     let mut columns = vec![0_u32; width];
-    for line in rgba
-        .chunks_exact(width * 4)
+    for line in mask
+        .chunks_exact(width)
         .skip(first_row)
         .take(last_row + 1 - first_row)
     {
-        for (x, pixel) in line.as_chunks::<4>().0.iter().enumerate() {
-            if is_ink(pixel, background) {
-                columns[x] += 1;
-            }
+        for (column, &inked) in columns.iter_mut().zip(line) {
+            *column += u32::from(inked);
         }
     }
     columns
@@ -304,33 +312,22 @@ fn body_rect(
 /// row in the upper part of the body that has ink inside the gap between the
 /// columns, which only something spanning both columns has.
 fn column_top(
-    rgba: &[u8],
+    mask: &[u8],
     width: usize,
     body_rows: (usize, usize),
     gap: &std::ops::Range<usize>,
-    background: [u8; 3],
 ) -> usize {
     let upper_end = body_rows.0 + (body_rows.1 - body_rows.0) * 35 / 100;
     (body_rows.0..=upper_end)
         .rev()
-        .find(|y| row_spans_gap(rgba, width, *y, gap, background))
+        .find(|y| row_spans_gap(mask, width, *y, gap))
         .map_or(body_rows.0, |y| y + 2)
 }
 
 /// Whether row `y` has ink between the columns.
-fn row_spans_gap(
-    rgba: &[u8],
-    width: usize,
-    y: usize,
-    gap: &std::ops::Range<usize>,
-    background: [u8; 3],
-) -> bool {
-    gap.clone().any(|x| {
-        let at = (y * width + x) * 4;
-        rgba.get(at..at + 4)
-            .and_then(|pixel| <&[u8; 4]>::try_from(pixel).ok())
-            .is_some_and(|pixel| is_ink(pixel, background))
-    })
+fn row_spans_gap(mask: &[u8], width: usize, y: usize, gap: &std::ops::Range<usize>) -> bool {
+    mask.get(y * width + gap.start..y * width + gap.end)
+        .is_some_and(|row| row.iter().any(|&inked| inked != 0))
 }
 
 /// Two text columns leave an empty strip near the middle of the body, with

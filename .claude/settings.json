@@ -1,0 +1,45 @@
+{
+  "permissions": {
+    "blockReadsOutsideWorkingDirectories": true,
+    "blockWritesOutsideWorkingDirectories": true,
+    "deny": [
+      "Read(~/Downloads/**)",
+      "Read(~/Documents/**)",
+      "Read(~/Pictures/**)",
+      "Read(~/Videos/**)",
+      "Read(~/Music/**)",
+      "Read(~/OneDrive/**)",
+      "Read(~/AppData/**)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.gnupg/**)",
+      "Edit(~/Downloads/**)",
+      "Edit(~/Documents/**)",
+      "Edit(~/Pictures/**)",
+      "Edit(~/Videos/**)",
+      "Edit(~/Music/**)",
+      "Edit(~/OneDrive/**)",
+      "Edit(~/AppData/**)",
+      "Edit(~/.ssh/**)",
+      "Edit(~/.aws/**)",
+      "Edit(~/.gnupg/**)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "filesystem": {
+      "denyRead": [
+        "~/Downloads",
+        "~/Documents",
+        "~/Pictures",
+        "~/Videos",
+        "~/Music",
+        "~/OneDrive",
+        "~/AppData",
+        "~/.ssh",
+        "~/.aws",
+        "~/.gnupg"
+      ]
+    }
+  }
+}
