@@ -27,6 +27,7 @@ impl DdPdfApp {
                         // Requests sent to an earlier open of this document are gone.
                         self.margins.forget_outstanding(&path);
                     }
+                    self.restore_margin_analysis();
                     if let Some(index) = self.active_tab {
                         if let Some(tab) = self.tabs.get_mut(index) {
                             tab.page_count = page_count;

@@ -2,6 +2,7 @@
 //! documents, the crop each page currently uses, and the scheduling of the
 //! analysis. The rules themselves are in `smart_margin`.
 
+use crate::app::margin_store::{self, StoredPage};
 use crate::app::smart_margin::{document_boxes, page_crop, DocumentBoxes, Gutter, MarginOptions};
 use crate::app::*;
 use crate::pdf::ContentBounds;
@@ -20,6 +21,8 @@ const SETTLE_LIMIT: Duration = Duration::from_millis(1500);
 /// Pages on each side of the reading position that must be analysed before
 /// anything is rendered, so the first bitmaps already have their final crop.
 const SETTLE_PAGES: usize = 6;
+/// Analysis results are written at most this often while pages are analysed.
+const SAVE_EVERY: Duration = Duration::from_secs(3);
 /// A refinement that changes an edge by less than this keeps the crop in use.
 const STABLE_WITHIN: f32 = 0.02;
 
@@ -38,6 +41,24 @@ struct ContentIndex {
     pages: Vec<PageAnalysis>,
     /// Grows with every result, so caches know to look again.
     version: u64,
+    /// The stored analysis of the document was looked for.
+    restored: bool,
+    /// Results that are not stored yet.
+    unsaved: bool,
+    saved_at: Option<Instant>,
+}
+
+impl ContentIndex {
+    fn stored(&self) -> Vec<StoredPage> {
+        self.pages
+            .iter()
+            .map(|page| match page {
+                PageAnalysis::Known(bounds) => StoredPage::Known(*bounds),
+                PageAnalysis::Blank => StoredPage::Blank,
+                PageAnalysis::Unknown | PageAnalysis::Requested => StoredPage::Unknown,
+            })
+            .collect()
+    }
 }
 
 /// The crops computed so far for the active document.
@@ -78,7 +99,26 @@ impl MarginState {
         }
     }
 
+    /// Stores the results of `path` that are not stored yet.
+    fn flush(index: &mut ContentIndex, path: &Path) {
+        if index.unsaved {
+            margin_store::save(path, &index.stored());
+            index.unsaved = false;
+            index.saved_at = Some(Instant::now());
+        }
+    }
+
+    /// Stores every document's unsaved results (the application is closing).
+    pub(in crate::app) fn flush_all(&mut self) {
+        for (path, index) in &mut self.index {
+            Self::flush(index, path);
+        }
+    }
+
     pub(in crate::app) fn forget_document(&mut self, path: &Path) {
+        if let Some(index) = self.index.get_mut(path) {
+            Self::flush(index, path);
+        }
         self.settle_started.set(None);
         self.index.remove(path);
         self.epoch.set(self.epoch.get().wrapping_add(1));
@@ -306,6 +346,43 @@ impl DdPdfApp {
         if let Some(slot) = index.pages.get_mut(page_index) {
             *slot = bounds.map_or(PageAnalysis::Blank, PageAnalysis::Known);
             index.version += 1;
+            index.unsaved = true;
+        }
+    }
+
+    /// Takes the stored analysis of the document, if there is one, so that its
+    /// pages are cropped without being analysed again.
+    pub(in crate::app) fn restore_margin_analysis(&mut self) {
+        let analysing = matches!(
+            self.settings.smart_margin,
+            SmartMarginMode::Auto | SmartMarginMode::Tight
+        ) || self.settings.column_focus != ColumnFocus::Off;
+        let Some(path) = self.document_path.clone() else {
+            return;
+        };
+        if !analysing || self.page_count == 0 {
+            return;
+        }
+        let page_count = self.page_count;
+        let index = self.margins.index.entry(path.clone()).or_default();
+        if std::mem::replace(&mut index.restored, true) {
+            return;
+        }
+        if let Some(stored) = margin_store::load(&path, page_count) {
+            let known =
+                |page: &PageAnalysis| matches!(page, PageAnalysis::Known(_) | PageAnalysis::Blank);
+            // Results already in memory (a reopened tab) are newer than the file.
+            if index.pages.len() != page_count || !index.pages.iter().any(known) {
+                index.pages = stored
+                    .into_iter()
+                    .map(|page| match page {
+                        StoredPage::Known(bounds) => PageAnalysis::Known(bounds),
+                        StoredPage::Blank => PageAnalysis::Blank,
+                        StoredPage::Unknown => PageAnalysis::Unknown,
+                    })
+                    .collect();
+                index.version += 1;
+            }
         }
     }
 
@@ -324,7 +401,7 @@ impl DdPdfApp {
         let page_count = self.page_count;
         let current = self.page_index.min(page_count - 1);
         let generation = self.generation;
-        let index = self.margins.index.entry(path).or_default();
+        let index = self.margins.index.entry(path.clone()).or_default();
         if index.pages.len() != page_count {
             index.pages.resize(page_count, PageAnalysis::Unknown);
         }
@@ -333,6 +410,10 @@ impl DdPdfApp {
             .iter()
             .filter(|page| **page == PageAnalysis::Requested)
             .count();
+        // Remember the results, but not for every single page that arrives.
+        if index.unsaved && index.saved_at.is_none_or(|at| at.elapsed() >= SAVE_EVERY) {
+            MarginState::flush(index, &path);
+        }
         let mut budget =
             ANALYSES_PER_FRAME.min(MAX_OUTSTANDING_ANALYSES.saturating_sub(outstanding));
         // Outwards from the reading position: the page, the next, the previous, ...

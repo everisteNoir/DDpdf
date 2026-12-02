@@ -7,6 +7,7 @@ mod actions;
 mod assets;
 mod input;
 mod layout;
+mod margin_store;
 mod margins;
 mod memory;
 mod navigation;
@@ -574,6 +575,7 @@ impl eframe::App for DdPdfApp {
 
 impl Drop for DdPdfApp {
     fn drop(&mut self) {
+        self.margins.flush_all();
         if self.page_count > 0 {
             self.save_active_page();
         }

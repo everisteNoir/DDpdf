@@ -56,7 +56,7 @@ impl CropKey {
 /// What a page contains and where, found by analysing it for Smart Margin.
 /// Rectangles are `[x0, y0, x1, y1]` fractions of the page as displayed with
 /// its own `/Rotate`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ContentBounds {
     /// Everything drawn on the page.
     pub rect: [f32; 4],
