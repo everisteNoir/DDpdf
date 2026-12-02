@@ -102,7 +102,16 @@ jobs:
             }
           }
 
-          gh release create $tag $portable $installer $checksums `
-            --verify-tag `
-            --title "DDpdf $version" `
-            --generate-notes
+          # The Linux and macOS workflows add their files to the same release,
+          # whichever of the three finishes first creating it.
+          $files = @($portable, $installer, $checksums)
+          gh release view $tag *> $null
+          $exists = $LASTEXITCODE -eq 0
+          if (-not $exists) {
+            gh release create $tag @files --verify-tag --title "DDpdf $version" --generate-notes
+            $exists = $LASTEXITCODE -ne 0
+          }
+          if ($exists) {
+            gh release upload $tag @files --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'Could not upload the release files.' }
+          }

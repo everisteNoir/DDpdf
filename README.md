@@ -169,10 +169,11 @@ cargo about generate about.hbs --config about.toml -o THIRD_PARTY_LICENSES.html
 
 ## Automated CI and releases
 
-Two GitHub Actions workflows are included:
+Three GitHub Actions workflows are included:
 
 - **CI** (`.github/workflows/ci.yml`) runs on pushes to `main`, pull requests targeting `main`, and manual dispatch. It checks formatting, runs Clippy with warnings denied, runs tests, and compiles a Windows x64 release executable.
 - **Release Windows** (`.github/workflows/release-windows.yml`) runs when a version tag matching `vMAJOR.MINOR.PATCH` is pushed. It verifies that the tag matches the `version` in `Cargo.toml`, repeats the quality checks, generates the dependency license report, builds Windows x64, creates both distribution packages, and publishes them to GitHub Releases with checksums.
+- **Release Linux and macOS** (`.github/workflows/release-unix.yml`) runs on the same tags, checks the version the same way, runs the tests and publishes a Linux x86-64 tarball and a macOS universal (Apple Silicon and Intel) `DDpdf.app` in a ZIP, each with a checksum file, to the same GitHub Release. `scripts/package-unix.sh` does the packaging and can be run locally on the matching system.
 
 To publish a new version:
 
@@ -184,8 +185,9 @@ To publish a new version:
    ```powershell
    git tag -a v1.0.0 -m "DDpdf 1.0.0"
    git push origin v1.0.0
-   
-5. Open the **Actions** tab and monitor **Release Windows**. When it succeeds, the Portable ZIP, Windows installer, and checksum file appear under [GitHub Releases](https://github.com/everisteNoir/DDpdf/releases).
+   ```
+
+5. Open the **Actions** tab and monitor **Release Windows** and **Release Linux and macOS**. When they succeed, the Portable ZIP, Windows installer, Linux tarball, macOS ZIP and checksum files appear under [GitHub Releases](https://github.com/everisteNoir/DDpdf/releases).
 
 Do not push a release tag until the matching source version has passed CI and has been tested locally. Re-publishing an existing version tag is not the intended update path; increment the package version for a new release.
 

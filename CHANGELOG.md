@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — Linux and macOS releases
+
+- Version tags now also publish a Linux x86-64 tarball and a macOS universal `DDpdf.app` (Apple Silicon and Intel, ad-hoc signed) beside the Windows files, with checksum files; see `.github/workflows/release-unix.yml` and `scripts/package-unix.sh`.
+
 ## Unreleased — Reading mathematics
 
 - **Smart Margin** (Settings → Reading, View → Margins): trims the blank margins of every page for display only, inside the existing Single, Continuous, Facing and Book views. Modes: Off, Auto, Tight and Manual. Header and page numbers can be kept, Facing/Book views keep the gutter, and a document-wide box keeps pages from jumping in size. A preview shows what will be cropped; the PDF is never modified.
