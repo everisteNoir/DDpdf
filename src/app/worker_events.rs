@@ -23,6 +23,10 @@ impl DdPdfApp {
                     self.page_count = page_count;
                     self.thumbnail_followed = None;
                     self.document_ready = true;
+                    if let Some(path) = self.document_path.clone() {
+                        // Requests sent to an earlier open of this document are gone.
+                        self.margins.forget_outstanding(&path);
+                    }
                     if let Some(index) = self.active_tab {
                         if let Some(tab) = self.tabs.get_mut(index) {
                             tab.page_count = page_count;
@@ -126,6 +130,7 @@ impl DdPdfApp {
                             color_options: request.color_options,
                             rotation_quarters: request.rotation_quarters,
                             mirror_pages: request.mirror_pages,
+                            crop: request.crop,
                         };
                         self.tile_pending.remove(&key);
                     } else {
@@ -137,6 +142,7 @@ impl DdPdfApp {
                             color_options: request.color_options,
                             rotation_quarters: request.rotation_quarters,
                             mirror_pages: request.mirror_pages,
+                            crop: request.crop,
                         };
                         self.pending.remove(&key);
                         self.background_pending.remove(&key);
@@ -179,6 +185,7 @@ impl DdPdfApp {
                             color_options: request.color_options,
                             rotation_quarters: request.rotation_quarters,
                             mirror_pages: request.mirror_pages,
+                            crop: request.crop,
                         };
                         self.tile_pending.remove(&key);
                         if !self.tile_texture_cache.contains_key(&key) {
@@ -193,6 +200,7 @@ impl DdPdfApp {
                             color_options: request.color_options,
                             rotation_quarters: request.rotation_quarters,
                             mirror_pages: request.mirror_pages,
+                            crop: request.crop,
                         };
                         self.pending.remove(&key);
                         self.background_pending.remove(&key);
@@ -216,6 +224,14 @@ impl DdPdfApp {
                     }
                     ctx.request_repaint();
                 }
+                PdfEvent::ContentAnalyzed {
+                    generation,
+                    page_index,
+                    bounds,
+                } if generation == self.generation => {
+                    self.record_content_analysis(page_index, bounds);
+                    ctx.request_repaint();
+                }
                 PdfEvent::PageRenderFailed { request, message }
                     if request.generation == self.generation =>
                 {
@@ -228,6 +244,7 @@ impl DdPdfApp {
                             color_options: request.color_options,
                             rotation_quarters: request.rotation_quarters,
                             mirror_pages: request.mirror_pages,
+                            crop: request.crop,
                         };
                         self.tile_pending.remove(&key);
                     } else {
@@ -239,6 +256,7 @@ impl DdPdfApp {
                             color_options: request.color_options,
                             rotation_quarters: request.rotation_quarters,
                             mirror_pages: request.mirror_pages,
+                            crop: request.crop,
                         };
                         self.pending.remove(&key);
                         self.background_pending.remove(&key);

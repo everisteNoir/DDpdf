@@ -217,6 +217,22 @@ impl DdPdfApp {
             {
                 self.invalidate_render_cache();
             }
+            ui.menu_button("Margins", |ui| {
+                for mode in SmartMarginMode::ALL {
+                    if ui
+                        .selectable_label(self.settings.smart_margin == mode, mode.label())
+                        .clicked()
+                    {
+                        self.settings.smart_margin = mode;
+                    }
+                }
+                ui.separator();
+                ui.checkbox(&mut self.margins.preview, "Preview the crop");
+                if ui.button("Reset to original page bounds").clicked() {
+                    ui.close_menu();
+                    self.reset_page_bounds();
+                }
+            });
             ui.checkbox(
                 &mut self.settings.show_sidebar,
                 format!("Show sidebar     {}", hint(ShortcutAction::ToggleSidebar)),

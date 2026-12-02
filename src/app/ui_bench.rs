@@ -205,3 +205,64 @@ mod tests {
         assert_eq!(percentile(&[], 0.5), 0.0);
     }
 }
+
+/// Saves a picture of the window's contents and exits, for checking how a
+/// page looks without involving the operating system's screen capture.
+///
+/// `DDPDF_UI_SHOT=<file.png>` starts it; `DDPDF_UI_SHOT_FRAMES` (default 60)
+/// is how many frames to wait after everything has been drawn.
+pub(in crate::app) struct UiShot {
+    path: PathBuf,
+    settle_frames: u32,
+    quiet_frames: u32,
+    requested: bool,
+}
+
+impl UiShot {
+    pub(in crate::app) fn from_environment() -> Option<Self> {
+        Some(Self {
+            path: PathBuf::from(std::env::var_os("DDPDF_UI_SHOT")?),
+            settle_frames: std::env::var("DDPDF_UI_SHOT_FRAMES")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(60),
+            quiet_frames: 0,
+            requested: false,
+        })
+    }
+
+    /// Called every frame. `drawn` is true once the document is open and no
+    /// rendering or analysis is outstanding.
+    pub(in crate::app) fn frame(&mut self, ctx: &Context, drawn: bool) {
+        let picture = ctx.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                eframe::egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                _ => None,
+            })
+        });
+        if let Some(image) = picture {
+            let bytes: Vec<u8> = image
+                .pixels
+                .iter()
+                .flat_map(|pixel| pixel.to_array())
+                .collect();
+            if let Some(buffer) =
+                image::RgbaImage::from_raw(image.size[0] as u32, image.size[1] as u32, bytes)
+            {
+                let _ = buffer.save(&self.path);
+            }
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
+        if !drawn {
+            self.quiet_frames = 0;
+        } else if !self.requested {
+            self.quiet_frames += 1;
+            if self.quiet_frames >= self.settle_frames {
+                self.requested = true;
+                ctx.send_viewport_cmd(ViewportCommand::Screenshot);
+            }
+        }
+        ctx.request_repaint();
+    }
+}

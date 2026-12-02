@@ -7,12 +7,14 @@ mod actions;
 mod assets;
 mod input;
 mod layout;
+mod margins;
 mod memory;
 mod navigation;
 mod render_cache;
 mod search;
 mod session;
 mod shortcuts;
+mod smart_margin;
 mod tabs;
 #[cfg(test)]
 mod tests;
@@ -29,7 +31,7 @@ use self::layout::{
     restored_continuous_scroll_offset, scroll_offset_after_hand_drag,
     zoom_anchor_scroll_offset_at_pointer,
 };
-use self::render_cache::{tile_raster_dimensions, visible_tile_specs, OnScreen};
+use self::render_cache::{render_oversample, tile_raster_dimensions, visible_tile_specs, OnScreen};
 use self::shortcuts::{find_shortcut_conflict, shortcut_hint, shortcut_pressed};
 use self::ui::icons::{icon_button, paint_icon, Icon};
 use self::ui::theme::{
@@ -37,14 +39,14 @@ use self::ui::theme::{
 };
 use crate::color::{ColorMode, ColorOptions};
 use crate::pdf::{
-    safe_attachment_filename, AttachmentInfo, ColorOptionsKey, OutlineEntry, PdfEvent, PdfLinkArea,
-    PdfLinkTarget, PdfRenderRequest, PdfTileSpec, PdfWorker, SearchHit, SignatureInfo,
+    safe_attachment_filename, AttachmentInfo, ColorOptionsKey, CropKey, OutlineEntry, PdfEvent,
+    PdfLinkArea, PdfLinkTarget, PdfRenderRequest, PdfTileSpec, PdfWorker, SearchHit, SignatureInfo,
 };
 use crate::settings::{
     any_session_window_in_use, claim_session_window, load_session_window, load_session_windows,
     new_session_window_id, remove_session_window, save_session_window, AppIconVariant, AppSettings,
     DocumentPageState, FavoritePage, PageLayout, SessionClaim, SessionTabState, SessionWindowState,
-    ShortcutAction, ShortcutBinding, ShortcutKey, SidebarMode, UiStyle, UiTheme,
+    ShortcutAction, ShortcutBinding, ShortcutKey, SidebarMode, SmartMarginMode, UiStyle, UiTheme,
     SESSION_WINDOW_ARGUMENT,
 };
 use eframe::egui::{self, Color32, ColorImage, Rect, TextureHandle, TextureOptions, Vec2};
@@ -87,6 +89,8 @@ struct TextureKey {
     color_options: ColorOptionsKey,
     rotation_quarters: u8,
     mirror_pages: bool,
+    /// Smart Margin crop: the raster shows only this part of the page.
+    crop: Option<CropKey>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -98,6 +102,7 @@ struct TileTextureKey {
     color_options: ColorOptionsKey,
     rotation_quarters: u8,
     mirror_pages: bool,
+    crop: Option<CropKey>,
 }
 
 #[derive(Debug, Clone)]
@@ -221,6 +226,14 @@ pub struct DdPdfApp {
     pending_hand_pan_delta: Vec2,
     // Present only when DDPDF_UI_BENCH is set; see `ui_bench`.
     ui_bench: Option<ui_bench::UiBench>,
+    // Present only when DDPDF_UI_SHOT is set.
+    ui_shot: Option<ui_bench::UiShot>,
+    // Smart Margin: analysis results, crops and the margin preview.
+    margins: margins::MarginState,
+    applied_margin_epoch: u64,
+    // Smart prefetch follows the direction of reading.
+    prefetch_row: usize,
+    prefetch_direction: i8,
     pending_favorite_page: Option<usize>,
     show_command_palette: bool,
     command_query: String,
@@ -371,6 +384,11 @@ impl DdPdfApp {
             system_filename_font_available,
             pending_hand_pan_delta: Vec2::ZERO,
             ui_bench: ui_bench::UiBench::from_environment(),
+            ui_shot: ui_bench::UiShot::from_environment(),
+            margins: margins::MarginState::default(),
+            applied_margin_epoch: 0,
+            prefetch_row: 0,
+            prefetch_direction: 1,
             pending_favorite_page: None,
             show_command_palette: false,
             command_query: String::new(),
@@ -468,6 +486,15 @@ impl DdPdfApp {
 impl eframe::App for DdPdfApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let frame_started = Instant::now();
+        if self.ui_shot.is_some() {
+            let drawn = self.page_count > 0
+                && self.pending.is_empty()
+                && self.tile_pending.is_empty()
+                && !self.content_analysis_in_progress();
+            if let Some(shot) = self.ui_shot.as_mut() {
+                shot.frame(ctx, drawn);
+            }
+        }
         if let Some(bench) = self.ui_bench.as_mut() {
             if let Some(zoom) = bench.zoom.take() {
                 self.settings.zoom = zoom;
@@ -494,7 +521,9 @@ impl eframe::App for DdPdfApp {
             }
             self.status_bar(ctx);
         }
+        self.keep_reading_position_after_crop_change();
         self.document_area(ctx);
+        self.drive_content_analysis();
         self.prefetch_next_row();
         self.request_document_details_if_needed();
         self.command_palette(ctx);
@@ -532,6 +561,7 @@ impl eframe::App for DdPdfApp {
             || self.search_pending
             || self.pending_attachment_saves > 0
             || self.pending_text_export
+            || self.content_analysis_in_progress()
         {
             ctx.request_repaint_after(Duration::from_millis(35));
         }

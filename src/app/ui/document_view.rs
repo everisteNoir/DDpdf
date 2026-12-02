@@ -35,7 +35,7 @@ impl DdPdfApp {
             let pages_now = self.pages_for_row(self.row_for_page(self.page_index));
             let columns = pages_now.len().max(1) as f32;
             let fit_width =
-                ((available.x - 48.0 - PAGE_GAP * (columns - 1.0)) / columns).max(260.0);
+                ((available.x - 48.0 - self.page_gap() * (columns - 1.0)) / columns).max(260.0);
             let page_aspect = pages_now
                 .iter()
                 .map(|page| self.page_aspect_ratio(*page))
@@ -55,8 +55,10 @@ impl DdPdfApp {
             // 1.15× display resolution preserves clean text on high-DPI displays
             // while cutting roughly 15% of raster pixels versus the previous 1.25× path.
             // This reduces rendering work, temporary RGBA memory and GPU upload bandwidth.
-            let target_width = ((slot_width * ctx.pixels_per_point().max(1.0) * 1.15).round()
-                as i32)
+            let display_pixels = slot_width * ctx.pixels_per_point().max(1.0);
+            let target_width = ((display_pixels
+                * render_oversample(self.settings.fine_stroke_preservation, display_pixels))
+            .round() as i32)
                 .clamp(420, 9600);
             if target_width != self.last_target_width {
                 let has_cached_preview = pages_now.iter().copied().any(|page| {
@@ -79,10 +81,10 @@ impl DdPdfApp {
 
             if self.settings.continuous {
                 let row_count = self.page_row_count();
-                let row_height = slot_width * self.max_page_height_ratio() + ROW_GAP;
+                let row_height = slot_width * self.max_page_height_ratio() + self.row_gap();
                 // show_rows adds egui's item spacing to the supplied row height.
                 let row_stride = row_height + ui.spacing().item_spacing.y;
-                let row_content_width = slot_width * columns + PAGE_GAP * (columns - 1.0);
+                let row_content_width = slot_width * columns + self.page_gap() * (columns - 1.0);
                 let mut first_visible_page = None;
                 let scroll_target = self
                     .pending_scroll_to_page
@@ -193,10 +195,10 @@ impl DdPdfApp {
             } else {
                 let row = self.row_for_page(self.page_index);
                 let pages = self.pages_for_row(row);
-                let row_height = slot_width * self.max_page_height_ratio() + ROW_GAP;
+                let row_height = slot_width * self.max_page_height_ratio() + self.row_gap();
                 let row_stride = row_height + ui.spacing().item_spacing.y;
                 let row_content_width = slot_width * pages.len() as f32
-                    + PAGE_GAP * pages.len().saturating_sub(1) as f32;
+                    + self.page_gap() * pages.len().saturating_sub(1) as f32;
                 let suppress_scroll = self.zoom_scroll_lock_active;
                 let alt_scroll = ui.input(|input| input.modifiers.alt);
                 let scroll_multiplier = if alt_scroll {
@@ -344,10 +346,11 @@ impl DdPdfApp {
                 estimated_page_height.max(slot_width / self.page_aspect_ratio(page_index).max(0.1));
         }
         let columns = page_indices.len();
-        let row_width = slot_width * columns as f32 + PAGE_GAP * columns.saturating_sub(1) as f32;
+        let row_width =
+            slot_width * columns as f32 + self.page_gap() * columns.saturating_sub(1) as f32;
         let available_width = ui.available_width();
         let row_height =
-            estimated_page_height.max(slot_width * self.max_page_height_ratio()) + ROW_GAP;
+            estimated_page_height.max(slot_width * self.max_page_height_ratio()) + self.row_gap();
         let (row_rect, _) = ui.allocate_exact_size(
             Vec2::new(row_width.max(available_width), row_height),
             egui::Sense::hover(),
@@ -356,7 +359,7 @@ impl DdPdfApp {
             + ((available_width - row_width).max(0.0) * 0.5)
             + self.page_pan_offset.x;
         let start_x = if center_cover_right && self.settings.continuous && page_indices.len() == 1 {
-            centered_left + slot_width + PAGE_GAP
+            centered_left + slot_width + self.page_gap()
         } else {
             centered_left
         };
@@ -369,7 +372,7 @@ impl DdPdfApp {
             let display_size = Vec2::new(slot_width, display_height);
             let image_rect = Rect::from_min_size(
                 egui::pos2(
-                    start_x + column as f32 * (slot_width + PAGE_GAP),
+                    start_x + column as f32 * (slot_width + self.page_gap()),
                     row_rect.top() + self.page_pan_offset.y,
                 ),
                 display_size,
@@ -409,6 +412,56 @@ impl DdPdfApp {
                 );
             }
 
+            if let Some(crop) = self.preview_crop_rect(page_index) {
+                // Smart Margin preview: dim what would be trimmed, outline what is kept.
+                let [x0, y0, x1, y1] = self.transform_pdf_bounds(page_index, crop);
+                let kept = Rect::from_min_max(
+                    egui::pos2(
+                        image_rect.left() + x0 * image_rect.width(),
+                        image_rect.top() + y0 * image_rect.height(),
+                    ),
+                    egui::pos2(
+                        image_rect.left() + x1 * image_rect.width(),
+                        image_rect.top() + y1 * image_rect.height(),
+                    ),
+                );
+                let shade = Color32::from_black_alpha(110);
+                let painter = ui.painter();
+                painter.rect_filled(
+                    Rect::from_min_max(image_rect.min, egui::pos2(image_rect.right(), kept.top())),
+                    0.0,
+                    shade,
+                );
+                painter.rect_filled(
+                    Rect::from_min_max(
+                        egui::pos2(image_rect.left(), kept.bottom()),
+                        image_rect.max,
+                    ),
+                    0.0,
+                    shade,
+                );
+                painter.rect_filled(
+                    Rect::from_min_max(
+                        egui::pos2(image_rect.left(), kept.top()),
+                        egui::pos2(kept.left(), kept.bottom()),
+                    ),
+                    0.0,
+                    shade,
+                );
+                painter.rect_filled(
+                    Rect::from_min_max(
+                        egui::pos2(kept.right(), kept.top()),
+                        egui::pos2(image_rect.right(), kept.bottom()),
+                    ),
+                    0.0,
+                    shade,
+                );
+                painter.rect_stroke(
+                    kept,
+                    0.0,
+                    egui::Stroke::new(1.5_f32, Color32::from_rgb(255, 190, 40)),
+                );
+            }
             if tile_mode {
                 let (full_width, full_height) = tile_raster_dimensions(target_width, aspect);
                 self.draw_visible_tiles(ui, page_index, image_rect, full_width, full_height);

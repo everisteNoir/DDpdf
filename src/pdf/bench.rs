@@ -295,6 +295,7 @@ fn render_request(page_index: usize, width: i32, color_mode: ColorMode) -> PdfRe
         rotation_quarters: 0,
         mirror_pages: false,
         tile: None,
+        crop: None,
     }
 }
 

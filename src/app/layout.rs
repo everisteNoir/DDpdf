@@ -69,7 +69,14 @@ impl DdPdfApp {
         };
         let mut width = width.max(1.0);
         let mut height = height.max(1.0);
-        if self.effective_rotation_for_size(width, height) % 2 == 1 {
+        let rotation = self.effective_rotation_for_size(width, height);
+        // Only the cropped part of the page is shown.
+        let [x0, y0, x1, y1] = self
+            .crop_for_page(page_index)
+            .map_or([0.0, 0.0, 1.0, 1.0], CropKey::rect);
+        width *= x1 - x0;
+        height *= y1 - y0;
+        if rotation % 2 == 1 {
             std::mem::swap(&mut width, &mut height);
         }
         (width / height).clamp(0.1, 5.0)
@@ -99,88 +106,53 @@ impl DdPdfApp {
         self.page_sizes
             .iter()
             .zip(self.page_sizes_known.iter())
-            .filter_map(|(size, known)| known.then_some(size))
-            .map(|[width, height]| {
+            .enumerate()
+            .filter_map(|(index, (size, known))| known.then_some((index, size)))
+            .map(|(index, [width, height])| {
                 let rotation = self.effective_rotation_for_size(*width, *height);
+                let [x0, y0, x1, y1] = self
+                    .crop_for_page(index)
+                    .map_or([0.0, 0.0, 1.0, 1.0], CropKey::rect);
+                let (width, height) = (width.max(1.0) * (x1 - x0), height.max(1.0) * (y1 - y0));
                 if rotation.is_multiple_of(2) {
-                    height.max(1.0) / width.max(1.0)
+                    height / width
                 } else {
-                    width.max(1.0) / height.max(1.0)
+                    width / height
                 }
             })
             .fold(1.42_f32, f32::max)
             .clamp(0.2, 8.0)
     }
 
+    /// Maps a box in page coordinates (fractions of the page, as links, text and
+    /// search hits use) to coordinates in the shown image: rotated, mirrored and
+    /// relative to the Smart Margin crop, so highlights and links line up.
     pub(in crate::app) fn transform_pdf_bounds(
         &self,
         page_index: usize,
         bounds: [f32; 4],
     ) -> [f32; 4] {
-        let rotation = self.effective_rotation_for_page(page_index);
-        let [x0, y0, x1, y1] = bounds;
-        let mut points = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)];
-        for point in &mut points {
-            let (x, y) = *point;
-            let (mut x, y) = match rotation % 4 {
-                1 => (1.0 - y, x),
-                2 => (1.0 - x, 1.0 - y),
-                3 => (y, 1.0 - x),
-                _ => (x, y),
-            };
-            // The renderer applies rotation first and the horizontal flip second.
-            if self.settings.mirror_pages {
-                x = 1.0 - x;
-            }
-            *point = (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0));
-        }
-        let min_x = points.iter().map(|point| point.0).fold(1.0_f32, f32::min);
-        let max_x = points.iter().map(|point| point.0).fold(0.0_f32, f32::max);
-        let min_y = points.iter().map(|point| point.1).fold(1.0_f32, f32::min);
-        let max_y = points.iter().map(|point| point.1).fold(0.0_f32, f32::max);
-        [min_x, min_y, max_x, max_y]
+        crate::pdf::geometry::to_view(
+            self.effective_rotation_for_page(page_index),
+            self.settings.mirror_pages,
+            self.crop_for_page(page_index).map(CropKey::rect),
+            bounds,
+        )
     }
 
+    /// Inverse of [`Self::transform_pdf_bounds`]: a box in the shown image
+    /// (for example a text selection) back to page coordinates.
     pub(in crate::app) fn display_rect_to_pdf_rect(
         &self,
         page_index: usize,
         bounds: [f32; 4],
     ) -> [f32; 4] {
-        let rotation = self.effective_rotation_for_page(page_index);
-        let [x0, y0, x1, y1] = bounds;
-        let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)];
-        let mut transformed = Vec::with_capacity(4);
-        for (mut x, mut y) in corners {
-            // Inverse of the render transform: undo the final horizontal mirror,
-            // then undo the page rotation.
-            if self.settings.mirror_pages {
-                x = 1.0 - x;
-            }
-            match rotation % 4 {
-                1 => (x, y) = (y, 1.0 - x),
-                2 => (x, y) = (1.0 - x, 1.0 - y),
-                3 => (x, y) = (1.0 - y, x),
-                _ => {}
-            }
-            transformed.push((x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)));
-        }
-        let min_x = transformed
-            .iter()
-            .map(|point| point.0)
-            .fold(1.0_f32, f32::min);
-        let max_x = transformed
-            .iter()
-            .map(|point| point.0)
-            .fold(0.0_f32, f32::max);
-        let min_y = transformed
-            .iter()
-            .map(|point| point.1)
-            .fold(1.0_f32, f32::min);
-        let max_y = transformed
-            .iter()
-            .map(|point| point.1)
-            .fold(0.0_f32, f32::max);
-        [min_x, min_y, max_x, max_y]
+        crate::pdf::geometry::from_view(
+            self.effective_rotation_for_page(page_index),
+            self.settings.mirror_pages,
+            self.crop_for_page(page_index).map(CropKey::rect),
+            bounds,
+        )
     }
 }
 

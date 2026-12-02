@@ -13,7 +13,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use self::options::{AppIconVariant, PageLayout, SidebarMode, UiStyle, UiTheme};
+pub use self::options::{
+    AppIconVariant, PageLayout, SidebarMode, SmartMarginMode, UiStyle, UiTheme,
+};
 pub use self::session::{
     any_session_window_in_use, claim_session_window, load_session_window, load_session_windows,
     new_session_window_id, remove_session_window, save_session_window, SessionClaim,
@@ -64,6 +66,28 @@ pub struct AppSettings {
     pub sidebar_collapsed: bool,
     /// The collapsed dock was moved into the sidebar rail.
     pub dock_in_sidebar: bool,
+    /// Smart Margin: how each page's margins are trimmed (display only).
+    pub smart_margin: SmartMarginMode,
+    /// Space kept around trimmed content, as a share of the content's width.
+    pub content_padding: f32,
+    /// Fit-to-width uses the trimmed content; off trims only top and bottom.
+    pub fit_content_width: bool,
+    /// One margin box for the whole document, with per-page growth.
+    pub document_wide_margin: bool,
+    /// Keep headers, footers and page numbers inside the trimmed page.
+    pub preserve_header_footer: bool,
+    /// Manual margins to remove as shares of the page: left, top, right, bottom.
+    pub manual_margins: [f32; 4],
+    /// Extra raster resolution at low zoom so hairlines survive being scaled down.
+    pub fine_stroke_preservation: bool,
+    /// Render again at full quality once zooming stops.
+    pub high_quality_zoom: bool,
+    /// Render the rows next to the reading position ahead of time.
+    pub smart_prefetch: bool,
+    /// Vertical space between page rows, in points; `None` uses the default.
+    pub page_spacing: Option<f32>,
+    /// Horizontal space between the pages of a spread, in points; `None` uses the default.
+    pub gutter_spacing: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -125,6 +149,17 @@ impl Default for AppSettings {
             dock_collapsed: false,
             sidebar_collapsed: false,
             dock_in_sidebar: false,
+            smart_margin: SmartMarginMode::Auto,
+            content_padding: 0.02,
+            fit_content_width: true,
+            document_wide_margin: true,
+            preserve_header_footer: true,
+            manual_margins: [0.0; 4],
+            fine_stroke_preservation: true,
+            high_quality_zoom: true,
+            smart_prefetch: true,
+            page_spacing: None,
+            gutter_spacing: None,
         }
     }
 }

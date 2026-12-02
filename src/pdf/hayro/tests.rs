@@ -86,6 +86,7 @@ fn request(page_index: usize, target_width: i32) -> PdfRenderRequest {
         rotation_quarters: 0,
         mirror_pages: false,
         tile: None,
+        crop: None,
     }
 }
 
@@ -447,4 +448,121 @@ fn remote_links_and_empty_outline_titles_are_not_listed() {
     assert_eq!(outline[0].title, "Child entry");
     // The skipped empty parent still counts as a level.
     assert_eq!(outline[0].depth, 1);
+}
+
+/// A PDF of math-like pages, each exercising a way content can hide near an edge.
+fn math_pages_pdf() -> Vec<u8> {
+    let font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>".to_vec();
+    let pages: Vec<String> = vec![
+        // 0: ordinary body with margins.
+        "BT /F1 12 Tf 90 700 Td (Let f be a continuous function on [a, b].) Tj ET \
+         BT /F1 12 Tf 90 680 Td (Then the integral exists and is finite.) Tj ET"
+            .to_owned(),
+        // 1: a fraction bar, a radical and a tiny superscript far out in the corner.
+        "0.6 w 140 500 m 260 500 l S 140 600 m 150 590 l 160 620 l 300 620 l S \
+         BT /F1 7 Tf 585 740 Td (2) Tj ET BT /F1 12 Tf 150 520 Td (x + 1) Tj ET"
+            .to_owned(),
+        // 2: a thin coloured graph with a faint grid, reaching close to the edge.
+        "0.2 G 0.25 w 20 100 m 592 100 l S 20 100 m 20 700 l S 0.9 0.2 0.1 RG 0.4 w \
+         20 100 m 200 300 l 400 250 l 590 690 l S 0.1 0.3 0.9 RG 30 690 m 300 120 l S"
+            .to_owned(),
+        // 3: running header, a paragraph of body text and a page number.
+        {
+            let mut content = String::from("BT /F1 9 Tf 200 770 Td (Chapter 3. Integrals) Tj ET ");
+            for line in 0..16 {
+                content.push_str(&format!(
+                    "BT /F1 12 Tf 80 {} Td (The integral of a continuous function over a closed interval exists.) Tj ET ",
+                    650 - line * 16
+                ));
+            }
+            content.push_str("BT /F1 12 Tf 300 30 Td (47) Tj ET");
+            content
+        },
+        // 4: blank.
+        String::new(),
+    ];
+    let mut bodies: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        Vec::new(),
+        font,
+    ];
+    let mut kids = String::new();
+    for (index, content) in pages.iter().enumerate() {
+        let page_object = 4 + index * 2;
+        kids.push_str(&format!("{page_object} 0 R "));
+        bodies.push(
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {} 0 R /Resources << /Font << /F1 3 0 R >> >> >>",
+                page_object + 1
+            )
+            .into_bytes(),
+        );
+        bodies.push(
+            [
+                format!("<< /Length {} >>\nstream\n", content.len()).into_bytes(),
+                content.clone().into_bytes(),
+                b"\nendstream".to_vec(),
+            ]
+            .concat(),
+        );
+    }
+    bodies[1] = format!("<< /Type /Pages /Kids [{kids}] /Count {} >>", pages.len()).into_bytes();
+    let objects: Vec<&[u8]> = bodies.iter().map(Vec::as_slice).collect();
+    build_pdf(&objects, "")
+}
+
+#[test]
+fn analysis_never_leaves_ink_outside_the_content_box() {
+    let pdf = Pdf::new(Arc::new(math_pages_pdf())).expect("math pages parse");
+    let document = HayroDocument::new(&pdf);
+    for page_index in 0..4 {
+        let bounds = document
+            .analyze_content(page_index)
+            .unwrap_or_else(|| panic!("page {page_index} has content"));
+        let [x0, y0, x1, y1] = bounds.rect;
+        assert!(x1 > x0 && y1 > y0, "page {page_index}: {:?}", bounds.rect);
+        // Render the whole page at twice the analysis resolution and look for
+        // any pixel that differs from white outside the box.
+        let page = rendered(&document, request(page_index, 1224));
+        let [width, height] = page.image.size;
+        let mut stray = 0;
+        for (index, pixel) in page.image.pixels.iter().enumerate() {
+            let (x, y) = (
+                (index % width) as f32 / width as f32,
+                (index / width) as f32 / height as f32,
+            );
+            let outside = x < x0 || x > x1 || y < y0 || y > y1;
+            if outside && pixel.to_array()[..3].iter().any(|channel| *channel < 235) {
+                stray += 1;
+            }
+        }
+        assert_eq!(
+            stray, 0,
+            "page {page_index}: {stray} inked pixels outside {:?}",
+            bounds.rect
+        );
+    }
+    assert!(
+        document.analyze_content(4).is_none(),
+        "a blank page has no content"
+    );
+}
+
+#[test]
+fn analysis_separates_the_header_and_page_number_of_a_page() {
+    let pdf = Pdf::new(Arc::new(math_pages_pdf())).expect("math pages parse");
+    let document = HayroDocument::new(&pdf);
+    let bounds = document.analyze_content(3).expect("content");
+    // Header near the top and page number at the bottom are inside `rect` but
+    // not inside the body.
+    assert!(
+        bounds.rect[1] < 0.06 && bounds.rect[3] > 0.94,
+        "{:?}",
+        bounds.rect
+    );
+    assert!(
+        bounds.body[1] > 0.15 && bounds.body[3] < 0.85,
+        "{:?}",
+        bounds.body
+    );
 }

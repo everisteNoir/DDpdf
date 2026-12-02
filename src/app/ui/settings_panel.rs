@@ -240,6 +240,11 @@ impl DdPdfApp {
                             self.pending_scroll_to_page = Some(self.page_index);
                             self.invalidate_render_cache();
                         }
+                        // Margins, spacing and quality change what is shown but not
+                        // what has to be rendered again: cache keys carry the crop.
+                        if self.reading_settings_ui(ui) {
+                            ctx.request_repaint();
+                        }
                     }
                     SettingsSection::Shortcuts => {
                         ui.heading("Keyboard shortcuts");

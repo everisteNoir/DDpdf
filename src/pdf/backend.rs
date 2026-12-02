@@ -7,7 +7,8 @@
 //! parsed file and its caches) need no self-referential storage.
 
 use super::{
-    AttachmentInfo, OutlineEntry, PdfLinkArea, PdfRenderRequest, SearchHit, SignatureInfo,
+    AttachmentInfo, ContentBounds, OutlineEntry, PdfLinkArea, PdfRenderRequest, SearchHit,
+    SignatureInfo,
 };
 use eframe::egui::ColorImage;
 use std::path::Path;
@@ -30,6 +31,8 @@ pub(super) trait PdfDocumentBackend {
     fn signatures(&self) -> Vec<SignatureInfo>;
     /// Renders a page or one tile of it; the error is a message for the user.
     fn render(&self, request: PdfRenderRequest) -> Result<RenderedPage, String>;
+    /// Where a page's content is (for Smart Margin); `None` for a blank or unreadable page.
+    fn analyze_content(&self, page_index: usize) -> Option<ContentBounds>;
     fn search(&self, query: &str, match_case: bool, whole_word: bool) -> Vec<SearchHit>;
     /// Text of one page, or only of the part inside a normalized top-left rectangle.
     /// `None` when the page cannot be read.

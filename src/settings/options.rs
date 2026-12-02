@@ -23,6 +23,34 @@ impl PageLayout {
     }
 }
 
+/// How the margins of each page are trimmed for reading.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SmartMarginMode {
+    /// Show the whole page.
+    Off,
+    /// Trim blank margins, keeping some padding around the content.
+    #[default]
+    Auto,
+    /// Like Auto with less padding.
+    Tight,
+    /// Trim the margins the reader sets.
+    Manual,
+}
+
+impl SmartMarginMode {
+    pub const ALL: [Self; 4] = [Self::Off, Self::Auto, Self::Tight, Self::Manual];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Auto => "Auto",
+            Self::Tight => "Tight",
+            Self::Manual => "Manual",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SidebarMode {
