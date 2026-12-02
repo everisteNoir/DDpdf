@@ -15,6 +15,11 @@ const MAX_OUTSTANDING_ANALYSES: usize = 4;
 /// Pages analysed on each side of the reading position; a long book is not
 /// analysed from cover to cover, only where it is being read.
 const ANALYSIS_WINDOW: usize = 40;
+/// Rendering waits for the first analyses at most this long.
+const SETTLE_LIMIT: Duration = Duration::from_millis(1500);
+/// Pages on each side of the reading position that must be analysed before
+/// anything is rendered, so the first bitmaps already have their final crop.
+const SETTLE_PAGES: usize = 6;
 /// A refinement that changes an edge by less than this keeps the crop in use.
 const STABLE_WITHIN: f32 = 0.02;
 
@@ -52,6 +57,8 @@ pub(in crate::app) struct MarginState {
     epoch: Cell<u64>,
     /// Shows the whole page with the crop outlined instead of applying it.
     pub preview: bool,
+    /// When rendering began waiting for the first analyses of the document.
+    settle_started: Cell<Option<Instant>>,
 }
 
 impl MarginState {
@@ -61,6 +68,7 @@ impl MarginState {
 
     /// Forgets requests that were never answered (the document was reopened).
     pub(in crate::app) fn forget_outstanding(&mut self, path: &Path) {
+        self.settle_started.set(None);
         if let Some(index) = self.index.get_mut(path) {
             for page in &mut index.pages {
                 if *page == PageAnalysis::Requested {
@@ -71,9 +79,23 @@ impl MarginState {
     }
 
     pub(in crate::app) fn forget_document(&mut self, path: &Path) {
+        self.settle_started.set(None);
         self.index.remove(path);
         self.epoch.set(self.epoch.get().wrapping_add(1));
     }
+}
+
+/// Whether the pages around `current` still wait for their analysis.
+fn first_pages_pending(pages: Option<&[PageAnalysis]>, page_count: usize, current: usize) -> bool {
+    let Some(pages) = pages.filter(|pages| pages.len() == page_count) else {
+        return true;
+    };
+    let current = current.min(page_count - 1);
+    let first = current.saturating_sub(SETTLE_PAGES);
+    let last = (current + SETTLE_PAGES).min(page_count - 1);
+    pages[first..=last]
+        .iter()
+        .any(|page| matches!(page, PageAnalysis::Unknown | PageAnalysis::Requested))
 }
 
 /// Keeps the previous crop when the new one is only a slight refinement of it
@@ -335,6 +357,37 @@ impl DdPdfApp {
         }
     }
 
+    /// True while the pages around the reading position are still being
+    /// analysed. Bitmaps rendered now would be drawn for a crop that is about
+    /// to change, then drawn again, and every upload costs memory until the
+    /// graphics driver lets go of it. The wait is short and bounded.
+    pub(in crate::app) fn margins_settling(&self) -> bool {
+        let analysing = matches!(
+            self.settings.smart_margin,
+            SmartMarginMode::Auto | SmartMarginMode::Tight
+        ) || self.settings.column_focus != ColumnFocus::Off;
+        if !analysing || self.margins.preview || self.page_count == 0 {
+            return false;
+        }
+        let Some(path) = self.document_path.as_ref() else {
+            return false;
+        };
+        let pages = self
+            .margins
+            .index
+            .get(path)
+            .map(|index| index.pages.as_slice());
+        if !first_pages_pending(pages, self.page_count, self.page_index) {
+            return false;
+        }
+        let started = self.margins.settle_started.get().unwrap_or_else(|| {
+            let now = Instant::now();
+            self.margins.settle_started.set(Some(now));
+            now
+        });
+        started.elapsed() < SETTLE_LIMIT
+    }
+
     /// True while pages remain to be analysed (keeps the UI repainting).
     pub(in crate::app) fn content_analysis_in_progress(&self) -> bool {
         let analysing = matches!(
@@ -385,6 +438,28 @@ impl DdPdfApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rendering_waits_only_for_the_pages_around_the_reading_position() {
+        let mut pages = vec![PageAnalysis::Unknown; 100];
+        assert!(first_pages_pending(None, 100, 50), "nothing is known yet");
+        assert!(
+            first_pages_pending(Some(&pages[..10]), 100, 50),
+            "stale index"
+        );
+        assert!(first_pages_pending(Some(&pages), 100, 50));
+        for page in &mut pages[44..=56] {
+            *page = PageAnalysis::Blank;
+        }
+        assert!(!first_pages_pending(Some(&pages), 100, 50));
+        // Reading near the start only needs the pages that exist.
+        for page in &mut pages[..=SETTLE_PAGES] {
+            *page = PageAnalysis::Blank;
+        }
+        assert!(!first_pages_pending(Some(&pages), 100, 0));
+        pages[3] = PageAnalysis::Requested;
+        assert!(first_pages_pending(Some(&pages), 100, 0));
+    }
 
     fn key(rect: [f32; 4]) -> Option<CropKey> {
         CropKey::from_rect(rect)

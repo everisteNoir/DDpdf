@@ -219,6 +219,7 @@ impl DdPdfApp {
             return;
         }
         if !self.document_ready
+            || self.margins_settling()
             || self.tile_pending.contains(key)
             || self.tile_pending.len() >= MAX_PENDING_TILES
             || self
@@ -418,7 +419,7 @@ impl DdPdfApp {
         }
         // During tab reactivation, paint any retained texture immediately but do not
         // send a cache-miss render until the worker confirms the matching document open.
-        if !self.document_ready {
+        if !self.document_ready || self.margins_settling() {
             return;
         }
         // Without high-quality zoom a raster within about a third of the wanted

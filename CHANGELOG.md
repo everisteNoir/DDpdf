@@ -8,6 +8,7 @@
 - A document can keep its own colour profile, Smart Margin and zoom ("Keep appearance and margins for this document").
 - **Two-column pages**: Settings → Reading → Two-column pages shows the left or right column filling the width (columns are detected even under a full-width title). The `V` key (and the command palette) cycles whole page, left column, right column. A title or abstract spanning both columns is left out of a single column's view. Pages with a wide figure or equation across both columns keep showing the whole page, so nothing is cut. `ddpdf --bench file.pdf --margins` checks the margin analysis against the rendered pages.
 - Rendering quality: small pages are rendered finer, zooming shows a draft first (switchable), and prefetch follows the scrolling direction.
+- Smart Margin Auto no longer inflates memory: pages are rendered once the pages around the reading position are analysed (at most a short wait), so bitmaps are not drawn for crops that are about to change. On a 33-page chapter the peak memory while scrolling dropped from about 370 to 200 MiB, against 160 MiB with Smart Margin off.
 - LaTeX test sources for calculus, linear algebra, geometry, graphs, two-column and book layouts in `examples/math-corpus` (`scripts/build-math-corpus.ps1`).
 - Not included: OCR, formula recognition, LaTeX copy, a separate "Math View" mode.
 
