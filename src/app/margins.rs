@@ -131,6 +131,16 @@ impl DdPdfApp {
         self.focus_column(page_index, crop)
     }
 
+    /// Whole page, then the left column, then the right one.
+    pub(in crate::app) fn cycle_column_focus(&mut self) {
+        let current = ColumnFocus::ALL
+            .iter()
+            .position(|focus| *focus == self.settings.column_focus)
+            .unwrap_or(0);
+        self.settings.column_focus = ColumnFocus::ALL[(current + 1) % ColumnFocus::ALL.len()];
+        self.status = format!("Two-column pages: {}", self.settings.column_focus.label());
+    }
+
     /// With a column in focus, a two-column page is cropped to that column.
     fn focus_column(&self, page_index: usize, crop: Option<CropKey>) -> Option<CropKey> {
         if self.settings.column_focus == ColumnFocus::Off {

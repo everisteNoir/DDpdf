@@ -42,6 +42,7 @@ pub enum ShortcutAction {
     BookView,
     ToggleContinuous,
     CycleZoom,
+    CycleColumn,
     CommandPalette,
     ToggleHandTool,
     QuickFullscreen,
@@ -52,7 +53,7 @@ pub enum ShortcutAction {
 }
 
 impl ShortcutAction {
-    pub const ALL: [Self; 42] = [
+    pub const ALL: [Self; 43] = [
         Self::Open,
         Self::NewTab,
         Self::NewWindow,
@@ -88,6 +89,7 @@ impl ShortcutAction {
         Self::BookView,
         Self::ToggleContinuous,
         Self::CycleZoom,
+        Self::CycleColumn,
         Self::CommandPalette,
         Self::ToggleHandTool,
         Self::QuickFullscreen,
@@ -134,6 +136,7 @@ impl ShortcutAction {
             Self::BookView => "Book view",
             Self::ToggleContinuous => "Toggle continuous scrolling",
             Self::CycleZoom => "Cycle zoom preset",
+            Self::CycleColumn => "Cycle column focus (two-column pages)",
             Self::CommandPalette => "Command palette",
             Self::ToggleHandTool => "Toggle hand tool",
             Self::QuickFullscreen => "Quick fullscreen",
@@ -373,6 +376,7 @@ impl ShortcutBinding {
             Self::new(A::BookView, K::Num8, true, false, false),
             Self::new(A::ToggleContinuous, K::C, false, false, false),
             Self::new(A::CycleZoom, K::Z, false, false, false),
+            Self::new(A::CycleColumn, K::V, false, false, false),
             Self::new(A::CommandPalette, K::K, true, false, false),
             Self::new(A::ToggleHandTool, K::H, false, false, false),
             Self::new(A::QuickFullscreen, K::F, false, false, false),
