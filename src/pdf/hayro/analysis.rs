@@ -99,6 +99,9 @@ pub(super) fn analyze(
         body: body_box,
         ink: ink as f32 / (width * height) as f32,
         columns: if two_columns { 2 } else { 1 },
+        column_top: gap.map_or(0.0, |(start, length)| {
+            column_top(rgba, width, body_rows, start..start + length, background) / h
+        }),
         split: gap.map(|(start, length)| (start as f32 + length as f32 / 2.0) / width as f32),
     })
 }
@@ -284,6 +287,30 @@ fn body_rect(
     ])
 }
 
+/// The row (in raster rows) where two-column text starts: just below the last
+/// row in the upper part of the body that has ink inside the gap between the
+/// columns, which only something spanning both columns has.
+fn column_top(
+    rgba: &[u8],
+    width: usize,
+    body_rows: (usize, usize),
+    gap: std::ops::Range<usize>,
+    background: [u8; 3],
+) -> f32 {
+    let upper_end = body_rows.0 + (body_rows.1 - body_rows.0) * 35 / 100;
+    let spans_gap = |y: usize| {
+        gap.clone().any(|x| {
+            rgba.get((y * width + x) * 4..(y * width + x) * 4 + 4)
+                .and_then(|pixel| <&[u8; 4]>::try_from(pixel).ok())
+                .is_some_and(|pixel| is_ink(pixel, background))
+        })
+    };
+    (body_rows.0..=upper_end)
+        .rev()
+        .find(|y| spans_gap(*y))
+        .map_or(body_rows.0 as f32, |y| (y + 2) as f32)
+}
+
 /// Two text columns leave an empty strip near the middle of the body, with
 /// a good share of the ink on each side of it. Returns that strip as
 /// `(start, length)` in columns of the raster.
@@ -461,6 +488,20 @@ mod tests {
         // The gap is between x = 92 and x = 108 of 200.
         let split = found.split.expect("a split between the columns");
         assert!((split - 0.5).abs() < 0.03, "{split}");
+        assert!(found.column_top < 0.2, "{}", found.column_top);
+        // A title across both columns: the columns start below it.
+        let titled = page(
+            [255; 3],
+            &[
+                ([20, 40, 180, 60], BLACK),
+                ([20, 90, 92, 240], BLACK),
+                ([108, 90, 180, 240], BLACK),
+            ],
+        );
+        let found = analyze(&titled, W, H, &[]).expect("content");
+        assert_eq!(found.columns, 2);
+        assert!(found.column_top > 60.0 / H as f32, "{}", found.column_top);
+        assert!(found.column_top < 90.0 / H as f32, "{}", found.column_top);
         let one = page([255; 3], &[([20, 40, 180, 240], BLACK)]);
         assert_eq!(analyze(&one, W, H, &[]).expect("content").columns, 1);
         // A narrow body with a lopsided gap is not two columns.

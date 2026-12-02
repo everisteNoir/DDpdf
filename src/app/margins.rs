@@ -154,13 +154,15 @@ impl DdPdfApp {
             .as_ref()
             .and_then(|path| self.margins.index.get(path))
             .and_then(|index| match index.pages.get(page_index) {
-                Some(PageAnalysis::Known(bounds)) => bounds.split,
+                Some(PageAnalysis::Known(bounds)) => bounds.split.map(|s| (s, bounds.column_top)),
                 _ => None,
             });
-        let Some(split) = split else {
+        let Some((split, top)) = split else {
             return crop;
         };
         let [x0, y0, x1, y1] = crop.map_or([0.0, 0.0, 1.0, 1.0], CropKey::rect);
+        // What spans both columns (a title) stays out of a single column's view.
+        let y0 = y0.max(top);
         // A little of the gap stays, so text at the column edge is not touched.
         let rect = match self.settings.column_focus {
             ColumnFocus::Left => [x0, y0, split.min(x1), y1],

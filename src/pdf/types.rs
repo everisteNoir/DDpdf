@@ -68,6 +68,9 @@ pub struct ContentBounds {
     pub columns: u8,
     /// Where the gap between two columns is (a fraction of the page width).
     pub split: Option<f32>,
+    /// Where the columns begin (a fraction of the page height): a title or
+    /// abstract spanning the page lies above it.
+    pub column_top: f32,
 }
 
 /// A rectangle in the complete, rotated page raster coordinate space.

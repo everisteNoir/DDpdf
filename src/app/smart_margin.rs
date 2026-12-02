@@ -257,6 +257,7 @@ mod tests {
             ink: 0.05,
             columns: 1,
             split: None,
+            column_top: 0.0,
         }
     }
 
@@ -371,6 +372,7 @@ mod tests {
             ink: 0.0005,
             columns: 1,
             split: None,
+            column_top: 0.0,
         };
         let auto = options(SmartMarginMode::Auto);
         let boxes = boxes_of(&pages, &auto);
@@ -387,6 +389,7 @@ mod tests {
             ink: 0.05,
             columns: 1,
             split: None,
+            column_top: 0.0,
         };
         let pages: Vec<ContentBounds> = (0..8)
             .map(|_| page([0.1, 0.03, 0.9, 0.97], [0.1, 0.12, 0.9, 0.88]))
