@@ -52,7 +52,7 @@ jobs:
       - name: Smart Margin must not cut any ink on the mathematics pages
         shell: bash
         run: |
-          target/release/ddpdf --bench target/corpus/math-pages.pdf --margins --width 800 | tee margins.txt
+          target/x86_64-pc-windows-msvc/release/ddpdf.exe --bench target/corpus/math-pages.pdf --margins --width 800 | tee margins.txt
           grep -q "margins_leaking_pages=0" margins.txt
 
       - name: Upload release executable for inspection
