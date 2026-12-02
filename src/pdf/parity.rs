@@ -349,10 +349,20 @@ fn compare_page(
         (Some(a), Some(b)) => {
             let similarity = text_similarity(&a, &b);
             if similarity < TEXT_SIMILARITY_FLAG {
+                let sample = |text: &str| -> String {
+                    text.split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(160)
+                        .collect()
+                };
                 flag(format!(
-                    "text page={page} similarity={similarity:.3} chars_hayro={} chars_pdfium={}",
+                    "text page={page} similarity={similarity:.3} chars_hayro={} chars_pdfium={} hayro_sample={:?} pdfium_sample={:?}",
                     a.chars().filter(|c| !c.is_whitespace()).count(),
-                    b.chars().filter(|c| !c.is_whitespace()).count()
+                    b.chars().filter(|c| !c.is_whitespace()).count(),
+                    sample(&a),
+                    sample(&b)
                 ));
             }
         }
