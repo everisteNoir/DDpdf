@@ -7,6 +7,7 @@ mod actions;
 mod assets;
 mod input;
 mod layout;
+mod margin_store;
 mod margins;
 mod memory;
 mod navigation;
@@ -293,9 +294,10 @@ impl DdPdfApp {
             cc.egui_ctx
                 .send_viewport_cmd(egui::ViewportCommand::Icon(Some(Arc::new(icon))));
         }
-        let logo_image = image::load_from_memory(include_bytes!("../../assets/dragon-head.png"))
-            .expect("embedded DDpdf dragon logo must be a valid PNG")
-            .into_rgba8();
+        let logo_image =
+            image::load_from_memory(include_bytes!("../../assets/dragon-head-256.png"))
+                .expect("embedded DDpdf dragon logo must be a valid PNG")
+                .into_rgba8();
         let logo_width = logo_image.width();
         let logo_height = logo_image.height();
         let dragon_logo = cc.egui_ctx.load_texture(
@@ -573,6 +575,7 @@ impl eframe::App for DdPdfApp {
 
 impl Drop for DdPdfApp {
     fn drop(&mut self) {
+        self.margins.flush_all();
         if self.page_count > 0 {
             self.save_active_page();
         }

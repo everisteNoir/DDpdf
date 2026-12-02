@@ -93,12 +93,12 @@ pub(in crate::app) fn load_icon_data_from_path(path: &str) -> Option<egui::IconD
 
 pub(in crate::app) fn load_embedded_icon(variant: AppIconVariant) -> Option<egui::IconData> {
     let bytes: &[u8] = match variant {
-        AppIconVariant::Crimson => include_bytes!("../../assets/icons/ddpdf-primary.png"),
-        AppIconVariant::Obsidian => include_bytes!("../../assets/icons/ddpdf-obsidian.png"),
-        AppIconVariant::Ivory => include_bytes!("../../assets/icons/ddpdf-ivory.png"),
-        AppIconVariant::Frost => include_bytes!("../../assets/icons/ddpdf-frost.png"),
-        AppIconVariant::Ember => include_bytes!("../../assets/icons/ddpdf-ember.png"),
-        AppIconVariant::Christmas => include_bytes!("../../assets/icons/ddpdf-christmas.png"),
+        AppIconVariant::Crimson => include_bytes!("../../assets/icons/ddpdf-primary-256.png"),
+        AppIconVariant::Obsidian => include_bytes!("../../assets/icons/ddpdf-obsidian-256.png"),
+        AppIconVariant::Ivory => include_bytes!("../../assets/icons/ddpdf-ivory-256.png"),
+        AppIconVariant::Frost => include_bytes!("../../assets/icons/ddpdf-frost-256.png"),
+        AppIconVariant::Ember => include_bytes!("../../assets/icons/ddpdf-ember-256.png"),
+        AppIconVariant::Christmas => include_bytes!("../../assets/icons/ddpdf-christmas-256.png"),
     };
     let decoded = image::load_from_memory(bytes).ok()?.into_rgba8();
     let (width, height) = decoded.dimensions();

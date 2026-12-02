@@ -56,7 +56,7 @@ impl CropKey {
 /// What a page contains and where, found by analysing it for Smart Margin.
 /// Rectangles are `[x0, y0, x1, y1]` fractions of the page as displayed with
 /// its own `/Rotate`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ContentBounds {
     /// Everything drawn on the page.
     pub rect: [f32; 4],
@@ -68,6 +68,9 @@ pub struct ContentBounds {
     pub columns: u8,
     /// Where the gap between two columns is (a fraction of the page width).
     pub split: Option<f32>,
+    /// Where the columns begin (a fraction of the page height): a title or
+    /// abstract spanning the page lies above it.
+    pub column_top: f32,
 }
 
 /// A rectangle in the complete, rotated page raster coordinate space.

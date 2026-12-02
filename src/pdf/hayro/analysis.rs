@@ -42,18 +42,23 @@ pub(super) fn analyze(
         return None;
     }
     let background = background_color(rgba, width, height);
+    // One byte per pixel, 1 where it differs from the background: every later
+    // step reads this instead of recomputing colour differences.
+    let mask: Vec<u8> = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| u8::from(is_ink(pixel, background)))
+        .collect();
     let mut rows = vec![0_u32; height];
     let mut columns = vec![0_u32; width];
-    let mut ink = 0_usize;
-    for (y, line) in rgba.chunks_exact(width * 4).enumerate() {
-        for (x, pixel) in line.as_chunks::<4>().0.iter().enumerate() {
-            if is_ink(pixel, background) {
-                rows[y] += 1;
-                columns[x] += 1;
-                ink += 1;
-            }
+    for (count, line) in rows.iter_mut().zip(mask.chunks_exact(width)) {
+        for (column, &inked) in columns.iter_mut().zip(line) {
+            *column += u32::from(inked);
         }
+        *count = line.iter().map(|&inked| u32::from(inked)).sum();
     }
+    let ink = rows.iter().map(|&count| count as usize).sum::<usize>();
     let text_union = union_all(text_boxes.iter().copied());
     if ink < (width * height / 5_000).max(6) && text_union.is_none() {
         return None;
@@ -75,7 +80,7 @@ pub(super) fn analyze(
     let rect = clamp_box(union_all(raster_box.into_iter().chain(text_union))?);
 
     let body_rows = split_header_footer(&rows, height, ink as u32);
-    let body_columns = column_counts(rgba, width, body_rows.0, body_rows.1, background);
+    let body_columns = column_counts(&mask, width, body_rows.0, body_rows.1);
     let mut body_box = body_rect(&body_columns, body_rows, width, height).unwrap_or(rect);
     // Text inside the body band belongs to the body even if it is fainter than the threshold.
     let body_text = text_boxes.iter().copied().filter(|text| {
@@ -90,16 +95,32 @@ pub(super) fn analyze(
     // so the lower part of the body is looked at too.
     let gap = column_gap(&body_columns, width).or_else(|| {
         let lower_start = body_rows.0 + (body_rows.1 - body_rows.0) * 35 / 100;
-        let lower = column_counts(rgba, width, lower_start, body_rows.1, background);
+        let lower = column_counts(&mask, width, lower_start, body_rows.1);
         column_gap(&lower, width)
     });
     let two_columns = gap.is_some();
+    // Where the columns start, and whether anything below that spans both of
+    // them (a wide figure or equation): then a single column cannot be shown
+    // without cutting it.
+    let columns = gap.map(|(start, length)| {
+        let gap = start..start + length;
+        let top = column_top(&mask, width, body_rows, &gap);
+        let rows = body_rows.1.saturating_sub(top) + 1;
+        let spanning = (top..=body_rows.1)
+            .filter(|y| row_spans_gap(&mask, width, *y, &gap))
+            .count();
+        (top, spanning * 50 <= rows)
+    });
     Some(ContentBounds {
         rect,
         body: body_box,
         ink: ink as f32 / (width * height) as f32,
         columns: if two_columns { 2 } else { 1 },
-        split: gap.map(|(start, length)| (start as f32 + length as f32 / 2.0) / width as f32),
+        column_top: columns.map_or(0.0, |(top, _)| top as f32 / h),
+        split: columns
+            .and_then(|(_, clean)| clean.then_some(gap))
+            .flatten()
+            .map(|(start, length)| (start as f32 + length as f32 / 2.0) / width as f32),
     })
 }
 
@@ -113,19 +134,30 @@ fn is_ink(pixel: &[u8; 4], background: [u8; 3]) -> bool {
 /// full-bleed image, a scanner shadow) the dominant colour of the whole page.
 fn background_color(rgba: &[u8], width: usize, height: usize) -> [u8; 3] {
     let ring = (width.min(height) / 50).max(1);
-    let mut whole = Histogram::new();
     let mut edge = Histogram::new();
     for (y, line) in rgba.chunks_exact(width * 4).enumerate() {
-        for (x, pixel) in line.as_chunks::<4>().0.iter().enumerate() {
-            whole.add(pixel);
-            if x < ring || y < ring || x + ring >= width || y + ring >= height {
-                edge.add(pixel);
-            }
+        let pixels = line.as_chunks::<4>().0;
+        if y < ring || y + ring >= height {
+            pixels.iter().for_each(|pixel| edge.add(pixel));
+        } else {
+            let (left, right) = (
+                &pixels[..ring.min(width)],
+                &pixels[width.saturating_sub(ring)..],
+            );
+            left.iter().chain(right).for_each(|pixel| edge.add(pixel));
         }
     }
     match edge.dominant() {
         Some((color, share)) if share >= 0.5 => color,
-        _ => whole.dominant().map_or([255; 3], |(color, _)| color),
+        _ => {
+            // The ring is not uniform: take the dominant colour of the page.
+            let mut whole = Histogram::new();
+            rgba.as_chunks::<4>()
+                .0
+                .iter()
+                .for_each(|pixel| whole.add(pixel));
+            whole.dominant().map_or([255; 3], |(color, _)| color)
+        }
     }
 }
 
@@ -245,23 +277,15 @@ fn split_header_footer(rows: &[u32], height: usize, total: u32) -> (usize, usize
     (start, end.max(start))
 }
 
-fn column_counts(
-    rgba: &[u8],
-    width: usize,
-    first_row: usize,
-    last_row: usize,
-    background: [u8; 3],
-) -> Vec<u32> {
+fn column_counts(mask: &[u8], width: usize, first_row: usize, last_row: usize) -> Vec<u32> {
     let mut columns = vec![0_u32; width];
-    for line in rgba
-        .chunks_exact(width * 4)
+    for line in mask
+        .chunks_exact(width)
         .skip(first_row)
         .take(last_row + 1 - first_row)
     {
-        for (x, pixel) in line.as_chunks::<4>().0.iter().enumerate() {
-            if is_ink(pixel, background) {
-                columns[x] += 1;
-            }
+        for (column, &inked) in columns.iter_mut().zip(line) {
+            *column += u32::from(inked);
         }
     }
     columns
@@ -282,6 +306,28 @@ fn body_rect(
         (last as f32 + 2.0) / w,
         (rows.1 as f32 + 2.0) / h,
     ])
+}
+
+/// The row (in raster rows) where two-column text starts: just below the last
+/// row in the upper part of the body that has ink inside the gap between the
+/// columns, which only something spanning both columns has.
+fn column_top(
+    mask: &[u8],
+    width: usize,
+    body_rows: (usize, usize),
+    gap: &std::ops::Range<usize>,
+) -> usize {
+    let upper_end = body_rows.0 + (body_rows.1 - body_rows.0) * 35 / 100;
+    (body_rows.0..=upper_end)
+        .rev()
+        .find(|y| row_spans_gap(mask, width, *y, gap))
+        .map_or(body_rows.0, |y| y + 2)
+}
+
+/// Whether row `y` has ink between the columns.
+fn row_spans_gap(mask: &[u8], width: usize, y: usize, gap: &std::ops::Range<usize>) -> bool {
+    mask.get(y * width + gap.start..y * width + gap.end)
+        .is_some_and(|row| row.iter().any(|&inked| inked != 0))
 }
 
 /// Two text columns leave an empty strip near the middle of the body, with
@@ -461,6 +507,34 @@ mod tests {
         // The gap is between x = 92 and x = 108 of 200.
         let split = found.split.expect("a split between the columns");
         assert!((split - 0.5).abs() < 0.03, "{split}");
+        assert!(found.column_top < 0.2, "{}", found.column_top);
+        // A title across both columns: the columns start below it.
+        let titled = page(
+            [255; 3],
+            &[
+                ([20, 40, 180, 60], BLACK),
+                ([20, 90, 92, 240], BLACK),
+                ([108, 90, 180, 240], BLACK),
+            ],
+        );
+        let found = analyze(&titled, W, H, &[]).expect("content");
+        assert_eq!(found.columns, 2);
+        assert!(found.column_top > 60.0 / H as f32, "{}", found.column_top);
+        assert!(found.column_top < 90.0 / H as f32, "{}", found.column_top);
+        assert!(found.split.is_some());
+        // A figure across both columns in the middle: no single-column view.
+        let figure = page(
+            [255; 3],
+            &[
+                ([20, 90, 92, 130], BLACK),
+                ([108, 90, 180, 130], BLACK),
+                ([20, 140, 180, 190], BLACK),
+                ([20, 200, 92, 240], BLACK),
+                ([108, 200, 180, 240], BLACK),
+            ],
+        );
+        let found = analyze(&figure, W, H, &[]).expect("content");
+        assert!(found.split.is_none(), "{:?}", found.split);
         let one = page([255; 3], &[([20, 40, 180, 240], BLACK)]);
         assert_eq!(analyze(&one, W, H, &[]).expect("content").columns, 1);
         // A narrow body with a lopsided gap is not two columns.

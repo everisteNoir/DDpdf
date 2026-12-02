@@ -154,6 +154,51 @@ fn renders_text_and_tiles_match_the_full_page() {
 }
 
 #[test]
+fn tiles_of_a_cropped_page_stitch_into_the_cropped_page() {
+    use crate::pdf::CropKey;
+    with_sample(|document| {
+        let crop = CropKey::from_rect([0.1, 0.15, 0.85, 0.9]);
+        for (rotation, mirror) in [(0, false), (1, false), (2, true), (3, true)] {
+            let mut whole = request(0, 300);
+            whole.crop = crop;
+            whole.rotation_quarters = rotation;
+            whole.mirror_pages = mirror;
+            let full = rendered(document, whole);
+            let [width, height] = full.image.size;
+            let mut worst = 0_u8;
+            for y in (0..height).step_by(48) {
+                for x in (0..width).step_by(48) {
+                    let mut request = whole;
+                    request.tile = Some(PdfTileSpec {
+                        full_width: width as i32,
+                        full_height: height as i32,
+                        x: x as i32,
+                        y: y as i32,
+                        width: 48.min(width - x) as i32,
+                        height: 48.min(height - y) as i32,
+                    });
+                    let tile = rendered(document, request);
+                    let [tile_width, tile_height] = tile.image.size;
+                    for ty in 0..tile_height {
+                        for tx in 0..tile_width {
+                            let a = tile.image.pixels[ty * tile_width + tx].to_array();
+                            let b = full.image.pixels[(y + ty) * width + x + tx].to_array();
+                            for (ca, cb) in a.iter().zip(b) {
+                                worst = worst.max(ca.abs_diff(cb));
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(
+                worst <= 8,
+                "rotation {rotation} mirror {mirror}: tiles differ from the page by {worst}"
+            );
+        }
+    });
+}
+
+#[test]
 fn extracts_and_searches_text() {
     with_sample(|document| {
         let text = document.page_text(0, None).expect("page text");

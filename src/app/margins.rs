@@ -2,6 +2,7 @@
 //! documents, the crop each page currently uses, and the scheduling of the
 //! analysis. The rules themselves are in `smart_margin`.
 
+use crate::app::margin_store::{self, StoredPage};
 use crate::app::smart_margin::{document_boxes, page_crop, DocumentBoxes, Gutter, MarginOptions};
 use crate::app::*;
 use crate::pdf::ContentBounds;
@@ -15,6 +16,13 @@ const MAX_OUTSTANDING_ANALYSES: usize = 4;
 /// Pages analysed on each side of the reading position; a long book is not
 /// analysed from cover to cover, only where it is being read.
 const ANALYSIS_WINDOW: usize = 40;
+/// Rendering waits for the first analyses at most this long.
+const SETTLE_LIMIT: Duration = Duration::from_millis(1500);
+/// Pages on each side of the reading position that must be analysed before
+/// anything is rendered, so the first bitmaps already have their final crop.
+const SETTLE_PAGES: usize = 6;
+/// Analysis results are written at most this often while pages are analysed.
+const SAVE_EVERY: Duration = Duration::from_secs(3);
 /// A refinement that changes an edge by less than this keeps the crop in use.
 const STABLE_WITHIN: f32 = 0.02;
 
@@ -33,6 +41,24 @@ struct ContentIndex {
     pages: Vec<PageAnalysis>,
     /// Grows with every result, so caches know to look again.
     version: u64,
+    /// The stored analysis of the document was looked for.
+    restored: bool,
+    /// Results that are not stored yet.
+    unsaved: bool,
+    saved_at: Option<Instant>,
+}
+
+impl ContentIndex {
+    fn stored(&self) -> Vec<StoredPage> {
+        self.pages
+            .iter()
+            .map(|page| match page {
+                PageAnalysis::Known(bounds) => StoredPage::Known(*bounds),
+                PageAnalysis::Blank => StoredPage::Blank,
+                PageAnalysis::Unknown | PageAnalysis::Requested => StoredPage::Unknown,
+            })
+            .collect()
+    }
 }
 
 /// The crops computed so far for the active document.
@@ -52,6 +78,8 @@ pub(in crate::app) struct MarginState {
     epoch: Cell<u64>,
     /// Shows the whole page with the crop outlined instead of applying it.
     pub preview: bool,
+    /// When rendering began waiting for the first analyses of the document.
+    settle_started: Cell<Option<Instant>>,
 }
 
 impl MarginState {
@@ -61,6 +89,7 @@ impl MarginState {
 
     /// Forgets requests that were never answered (the document was reopened).
     pub(in crate::app) fn forget_outstanding(&mut self, path: &Path) {
+        self.settle_started.set(None);
         if let Some(index) = self.index.get_mut(path) {
             for page in &mut index.pages {
                 if *page == PageAnalysis::Requested {
@@ -70,10 +99,43 @@ impl MarginState {
         }
     }
 
+    /// Stores the results of `path` that are not stored yet.
+    fn flush(index: &mut ContentIndex, path: &Path) {
+        if index.unsaved {
+            margin_store::save(path, &index.stored());
+            index.unsaved = false;
+            index.saved_at = Some(Instant::now());
+        }
+    }
+
+    /// Stores every document's unsaved results (the application is closing).
+    pub(in crate::app) fn flush_all(&mut self) {
+        for (path, index) in &mut self.index {
+            Self::flush(index, path);
+        }
+    }
+
     pub(in crate::app) fn forget_document(&mut self, path: &Path) {
+        if let Some(index) = self.index.get_mut(path) {
+            Self::flush(index, path);
+        }
+        self.settle_started.set(None);
         self.index.remove(path);
         self.epoch.set(self.epoch.get().wrapping_add(1));
     }
+}
+
+/// Whether the pages around `current` still wait for their analysis.
+fn first_pages_pending(pages: Option<&[PageAnalysis]>, page_count: usize, current: usize) -> bool {
+    let Some(pages) = pages.filter(|pages| pages.len() == page_count) else {
+        return true;
+    };
+    let current = current.min(page_count - 1);
+    let first = current.saturating_sub(SETTLE_PAGES);
+    let last = (current + SETTLE_PAGES).min(page_count - 1);
+    pages[first..=last]
+        .iter()
+        .any(|page| matches!(page, PageAnalysis::Unknown | PageAnalysis::Requested))
 }
 
 /// Keeps the previous crop when the new one is only a slight refinement of it
@@ -154,13 +216,15 @@ impl DdPdfApp {
             .as_ref()
             .and_then(|path| self.margins.index.get(path))
             .and_then(|index| match index.pages.get(page_index) {
-                Some(PageAnalysis::Known(bounds)) => bounds.split,
+                Some(PageAnalysis::Known(bounds)) => bounds.split.map(|s| (s, bounds.column_top)),
                 _ => None,
             });
-        let Some(split) = split else {
+        let Some((split, top)) = split else {
             return crop;
         };
         let [x0, y0, x1, y1] = crop.map_or([0.0, 0.0, 1.0, 1.0], CropKey::rect);
+        // What spans both columns (a title) stays out of a single column's view.
+        let y0 = y0.max(top);
         // A little of the gap stays, so text at the column edge is not touched.
         let rect = match self.settings.column_focus {
             ColumnFocus::Left => [x0, y0, split.min(x1), y1],
@@ -282,6 +346,43 @@ impl DdPdfApp {
         if let Some(slot) = index.pages.get_mut(page_index) {
             *slot = bounds.map_or(PageAnalysis::Blank, PageAnalysis::Known);
             index.version += 1;
+            index.unsaved = true;
+        }
+    }
+
+    /// Takes the stored analysis of the document, if there is one, so that its
+    /// pages are cropped without being analysed again.
+    pub(in crate::app) fn restore_margin_analysis(&mut self) {
+        let analysing = matches!(
+            self.settings.smart_margin,
+            SmartMarginMode::Auto | SmartMarginMode::Tight
+        ) || self.settings.column_focus != ColumnFocus::Off;
+        let Some(path) = self.document_path.clone() else {
+            return;
+        };
+        if !analysing || self.page_count == 0 {
+            return;
+        }
+        let page_count = self.page_count;
+        let index = self.margins.index.entry(path.clone()).or_default();
+        if std::mem::replace(&mut index.restored, true) {
+            return;
+        }
+        if let Some(stored) = margin_store::load(&path, page_count) {
+            let known =
+                |page: &PageAnalysis| matches!(page, PageAnalysis::Known(_) | PageAnalysis::Blank);
+            // Results already in memory (a reopened tab) are newer than the file.
+            if index.pages.len() != page_count || !index.pages.iter().any(known) {
+                index.pages = stored
+                    .into_iter()
+                    .map(|page| match page {
+                        StoredPage::Known(bounds) => PageAnalysis::Known(bounds),
+                        StoredPage::Blank => PageAnalysis::Blank,
+                        StoredPage::Unknown => PageAnalysis::Unknown,
+                    })
+                    .collect();
+                index.version += 1;
+            }
         }
     }
 
@@ -300,7 +401,7 @@ impl DdPdfApp {
         let page_count = self.page_count;
         let current = self.page_index.min(page_count - 1);
         let generation = self.generation;
-        let index = self.margins.index.entry(path).or_default();
+        let index = self.margins.index.entry(path.clone()).or_default();
         if index.pages.len() != page_count {
             index.pages.resize(page_count, PageAnalysis::Unknown);
         }
@@ -309,6 +410,10 @@ impl DdPdfApp {
             .iter()
             .filter(|page| **page == PageAnalysis::Requested)
             .count();
+        // Remember the results, but not for every single page that arrives.
+        if index.unsaved && index.saved_at.is_none_or(|at| at.elapsed() >= SAVE_EVERY) {
+            MarginState::flush(index, &path);
+        }
         let mut budget =
             ANALYSES_PER_FRAME.min(MAX_OUTSTANDING_ANALYSES.saturating_sub(outstanding));
         // Outwards from the reading position: the page, the next, the previous, ...
@@ -331,6 +436,37 @@ impl DdPdfApp {
                 budget -= 1;
             }
         }
+    }
+
+    /// True while the pages around the reading position are still being
+    /// analysed. Bitmaps rendered now would be drawn for a crop that is about
+    /// to change, then drawn again, and every upload costs memory until the
+    /// graphics driver lets go of it. The wait is short and bounded.
+    pub(in crate::app) fn margins_settling(&self) -> bool {
+        let analysing = matches!(
+            self.settings.smart_margin,
+            SmartMarginMode::Auto | SmartMarginMode::Tight
+        ) || self.settings.column_focus != ColumnFocus::Off;
+        if !analysing || self.margins.preview || self.page_count == 0 {
+            return false;
+        }
+        let Some(path) = self.document_path.as_ref() else {
+            return false;
+        };
+        let pages = self
+            .margins
+            .index
+            .get(path)
+            .map(|index| index.pages.as_slice());
+        if !first_pages_pending(pages, self.page_count, self.page_index) {
+            return false;
+        }
+        let started = self.margins.settle_started.get().unwrap_or_else(|| {
+            let now = Instant::now();
+            self.margins.settle_started.set(Some(now));
+            now
+        });
+        started.elapsed() < SETTLE_LIMIT
     }
 
     /// True while pages remain to be analysed (keeps the UI repainting).
@@ -383,6 +519,28 @@ impl DdPdfApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rendering_waits_only_for_the_pages_around_the_reading_position() {
+        let mut pages = vec![PageAnalysis::Unknown; 100];
+        assert!(first_pages_pending(None, 100, 50), "nothing is known yet");
+        assert!(
+            first_pages_pending(Some(&pages[..10]), 100, 50),
+            "stale index"
+        );
+        assert!(first_pages_pending(Some(&pages), 100, 50));
+        for page in &mut pages[44..=56] {
+            *page = PageAnalysis::Blank;
+        }
+        assert!(!first_pages_pending(Some(&pages), 100, 50));
+        // Reading near the start only needs the pages that exist.
+        for page in &mut pages[..=SETTLE_PAGES] {
+            *page = PageAnalysis::Blank;
+        }
+        assert!(!first_pages_pending(Some(&pages), 100, 0));
+        pages[3] = PageAnalysis::Requested;
+        assert!(first_pages_pending(Some(&pages), 100, 0));
+    }
 
     fn key(rect: [f32; 4]) -> Option<CropKey> {
         CropKey::from_rect(rect)
