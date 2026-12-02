@@ -4,21 +4,35 @@ use eframe::egui::{Color32, ColorImage};
 
 /// Turns an unmultiplied RGBA buffer into an egui image, reusing the buffer's
 /// allocation instead of building a second full-size pixel vector.
+#[cfg_attr(not(feature = "pdfium"), allow(dead_code))]
 pub(super) fn rgba_into_color_image(
     width: usize,
     height: usize,
+    rgba: Vec<u8>,
+) -> Result<ColorImage, String> {
+    rgba_into_color_image_hinted(width, height, rgba, false)
+}
+
+/// Like [`rgba_into_color_image`], but a caller that knows every pixel is
+/// opaque (`known_opaque`) skips the premultiplication pass over the buffer.
+pub(super) fn rgba_into_color_image_hinted(
+    width: usize,
+    height: usize,
     mut rgba: Vec<u8>,
+    known_opaque: bool,
 ) -> Result<ColorImage, String> {
     if width == 0 || height == 0 || rgba.len() != width.saturating_mul(height).saturating_mul(4) {
         return Err("Renderer returned an invalid bitmap".to_owned());
     }
     // egui stores premultiplied alpha. Rendered pages are normally opaque, where
     // both forms are identical, so only translucent pixels need rewriting.
-    for pixel in rgba.as_chunks_mut::<4>().0 {
-        if pixel[3] != u8::MAX {
-            let premultiplied =
-                Color32::from_rgba_unmultiplied(pixel[0], pixel[1], pixel[2], pixel[3]);
-            pixel.copy_from_slice(&premultiplied.to_array());
+    if !known_opaque {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
+            if pixel[3] != u8::MAX {
+                let premultiplied =
+                    Color32::from_rgba_unmultiplied(pixel[0], pixel[1], pixel[2], pixel[3]);
+                pixel.copy_from_slice(&premultiplied.to_array());
+            }
         }
     }
     Ok(ColorImage {

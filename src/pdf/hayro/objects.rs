@@ -12,13 +12,14 @@ use hayro::hayro_interpret::hayro_syntax::object::{
 use hayro::hayro_interpret::hayro_syntax::page::Page;
 use hayro::hayro_interpret::util::TransformExt;
 use hayro::kurbo::Rect;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 const MAX_OUTLINE_ENTRIES: usize = 20_000;
 const MAX_TREE_DEPTH: usize = 64;
 const MAX_NAME_TREE_ENTRIES: usize = 100_000;
 const MAX_FORM_FIELDS: usize = 20_000;
+const MAX_CACHED_LINK_PAGES: usize = 2_000;
 
 impl<'p> HayroDocument<'p> {
     fn catalog(&self) -> Option<Dict<'p>> {
@@ -27,6 +28,23 @@ impl<'p> HayroDocument<'p> {
     }
 
     // ----- destinations -------------------------------------------------
+
+    /// The document's `/Names /Dests` name tree, read once. Looking a name up
+    /// by walking the tree for every link made reading a page's links slower
+    /// than rasterizing it.
+    fn named_destinations(&self) -> &HashMap<Vec<u8>, Object<'p>> {
+        self.named_dests.get_or_init(|| {
+            let mut entries = Vec::new();
+            if let Some(tree) = self
+                .catalog()
+                .and_then(|catalog| catalog.get::<Dict<'p>>(b"Names"))
+                .and_then(|names| names.get::<Dict<'p>>(b"Dests"))
+            {
+                collect_name_tree(&tree, 0, &mut entries);
+            }
+            entries.into_iter().collect()
+        })
+    }
 
     /// Resolves an explicit or named destination to a page index.
     fn destination_page(&self, destination: Object<'p>, depth: usize) -> Option<usize> {
@@ -53,11 +71,7 @@ impl<'p> HayroDocument<'p> {
                 self.destination_page(target, depth + 1)
             }
             Object::String(key) => {
-                let tree = self
-                    .catalog()?
-                    .get::<Dict<'p>>(b"Names")?
-                    .get::<Dict<'p>>(b"Dests")?;
-                let target = name_tree_lookup(&tree, key.as_bytes())?;
+                let target = self.named_destinations().get(key.as_bytes())?.clone();
                 self.destination_page(target, depth + 1)
             }
             _ => None,
@@ -90,7 +104,23 @@ impl<'p> HayroDocument<'p> {
 
     // ----- links ---------------------------------------------------------
 
-    pub(super) fn page_links(&self, page: &Page<'p>) -> Vec<PdfLinkArea> {
+    /// Links of a page, read once per page: the viewer re-renders a page at
+    /// every zoom level and each render needs them.
+    pub(super) fn page_links(&self, page_index: usize, page: &Page<'p>) -> Vec<PdfLinkArea> {
+        if let Some(links) = self.link_pages.borrow().get(&page_index) {
+            return links.clone();
+        }
+        let links = self.read_page_links(page);
+        let mut cache = self.link_pages.borrow_mut();
+        // Links are small, but a book can have thousands of pages.
+        if cache.len() >= MAX_CACHED_LINK_PAGES {
+            cache.clear();
+        }
+        cache.insert(page_index, links.clone());
+        links
+    }
+
+    fn read_page_links(&self, page: &Page<'p>) -> Vec<PdfLinkArea> {
         let Some(annotations) = page.raw().get::<Array<'p>>(b"Annots") else {
             return Vec::new();
         };
@@ -377,15 +407,6 @@ fn collect_name_tree<'a>(node: &Dict<'a>, depth: usize, output: &mut Vec<(Vec<u8
             collect_name_tree(&kid, depth + 1, output);
         }
     }
-}
-
-fn name_tree_lookup<'a>(root: &Dict<'a>, key: &[u8]) -> Option<Object<'a>> {
-    let mut entries = Vec::new();
-    collect_name_tree(root, 0, &mut entries);
-    entries
-        .into_iter()
-        .find(|(entry_key, _)| entry_key == key)
-        .map(|(_, value)| value)
 }
 
 /// Decodes a PDF text string: UTF-16 with a byte-order mark, UTF-8 with a

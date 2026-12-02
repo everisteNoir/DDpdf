@@ -114,6 +114,10 @@ fn renders_text_and_tiles_match_the_full_page() {
     with_sample(|document| {
         let full = rendered(document, request(0, 400));
         assert_eq!(full.image.size, [400, 200]);
+        assert!(
+            full.image.pixels.iter().all(|pixel| pixel.a() == 255),
+            "a page raster must be fully opaque"
+        );
         let dark = full.image.pixels.iter().filter(|p| p.r() < 128).count();
         assert!(
             dark > 50,
@@ -259,4 +263,33 @@ fn repeated_searches_reuse_cached_text() {
             "cached text stays identical"
         );
     });
+}
+
+#[test]
+fn named_destinations_resolve_for_links_and_outline() {
+    // Page 2 is reached through the name tree entry "chap", both from a link
+    // on page 1 and from an outline item.
+    let objects: Vec<&[u8]> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R /Names << /Dests << /Names [(other) [3 0 R /Fit] (chap) [4 0 R /Fit]] >> >> >>",
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [6 0 R] >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>",
+        b"<< /Type /Outlines /First 7 0 R /Last 7 0 R /Count 1 >>",
+        b"<< /Type /Annot /Subtype /Link /Rect [10 10 50 50] /Dest (chap) >>",
+        b"<< /Title (Go) /Parent 5 0 R /Dest (chap) >>",
+    ];
+    let path = std::env::temp_dir().join(format!("ddpdf-hayro-named-{}.pdf", std::process::id()));
+    std::fs::write(&path, build_pdf(&objects, "")).unwrap();
+    let result = HayroEngine::new().with_document(&path, &mut |document| {
+        let links = rendered(document, request(0, 100)).links;
+        assert_eq!(links.len(), 1);
+        assert!(matches!(links[0].target, PdfLinkTarget::InternalPage(1)));
+        // A second render is served from the link cache and is identical.
+        let again = rendered(document, request(0, 200)).links;
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].bounds, links[0].bounds);
+        assert_eq!(document.outline()[0].page_index, Some(1));
+    });
+    let _ = std::fs::remove_file(&path);
+    result.expect("named destination PDF opens");
 }

@@ -137,13 +137,12 @@ these numbers do not pass the Phase 3 gate on their own.**
 
 | Document | Metric | PDFium | Hayro |
 |---|---|---|---|
-| 42-page Vietnamese maths notes (fonts, formulas) | Page render, all pages | 601 ms | **382 ms** |
-| | Page p50 / p95 | 13.3 / 21.7 ms | **8.2 / 12.8 ms** |
-| | 350 tiles | 1367 ms | **668 ms** |
+| 42-page Vietnamese maths notes (fonts, formulas) | Page render, all pages | 601 ms | **240–300 ms** |
+| | 350 tiles | 1367 ms | **~700 ms** |
 | | Text of all pages | 241 ms | **43 ms** |
 | | Search "the" (text already read) | 233 ms | **3 ms** (cached) |
-| 261-page number-theory textbook, 60 pages rendered | Page render, 60 pages | 820 ms | **778 ms** |
-| | 400 tiles | 1215 ms | **704 ms** |
+| 261-page number-theory textbook, 60 pages rendered | Page render, 60 pages | 820 ms | **~330 ms** |
+| | 400 tiles | 1215 ms | **~700 ms** |
 | | Text of 60 pages | 217 ms | **72 ms** |
 | | Search "the", first run, 2000-hit cap | 283 ms | **61 ms** |
 
@@ -156,6 +155,21 @@ Pixel difference against PDFium on the 42-page document: worst page mean
 2.4/255 per channel, 3.7 % of pixels differ by more than 32 (anti-aliasing and
 hinting).
 
+Hayro page render times in the two tables above were taken after the
+second optimization round below (links cache, colour tables); PDFium figures
+are from the same machine earlier the same day. Run-to-run noise is about
+±20 %.
+
+Display modes (Smart Dark, Warm Paper) recolor every pixel. Cost of the colour
+pass alone on a synthetic 1200×1600 text-like page (release build, same
+machine), and total render time of the 60-page textbook afterwards:
+
+| Colour mode | Colour pass before → after | 60-page render after |
+|---|---|---|
+| Original | — | 330 ms (778 ms before the optimization rounds) |
+| Smart Dark | 17 ms → 5 ms (before the thread split) | 440 ms |
+| Warm Paper | 152 ms → 4 ms (before the thread split) | 468 ms |
+
 What was tried (build without LTO, three documents, back-to-back):
 
 | Change | Result | Decision |
@@ -164,6 +178,10 @@ What was tried (build without LTO, three documents, back-to-back):
 | Worker threads 0 / 1 / 2 / 3 / 4 / 7 | 1620 / 1600 / 1300 / 1090 / 1200 / 1230 ms (60 pages) | 3 is the sweet spot; more threads add no speed |
 | `hayro-syntax` `unsafe` feature (`flate2`, SIMD image decoding) | Within noise (1042 vs 1095 ms; 2057 vs 2069 ms) | **Not enabled**: no gain for added unsafe code |
 | Per-document text cache (250 000 glyphs, oldest page evicted first) | A repeat search or selection no longer re-interprets pages: 61 ms → 3 ms | **Kept** |
+| Per-stage timing of a page render | Reading link annotations took 335 ms of 1130 ms for 60 pages: each named-destination link re-walked the whole name tree | Name tree read once per document and links cached per page: **335 → 4 ms** |
+| Colour transform | Per-pixel floating point; Warm Paper 152 ms per 1200×1600 page, Smart Dark 17 ms | 256-entry tables (gray pixels), previous-result reuse, up to 3 threads for large rasters: 3–5 ms, output proven bit-identical to the old code by tests |
+| Skip the alpha pass | The raster is opaque by construction (opaque white, drawn over) | **Kept**; a test asserts every page pixel is opaque |
+| `lto = "fat"` instead of `"thin"` | Not consistently faster (Smart Dark 537 → 684 ms); executable 5 % smaller | **Not adopted** |
 
 Release executable sizes (stripped, thin LTO, Windows x64):
 

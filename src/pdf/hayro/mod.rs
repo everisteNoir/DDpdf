@@ -9,7 +9,9 @@ mod text;
 
 use super::backend::{BackendKind, PdfDocumentBackend, PdfEngine, RenderError, RenderedPage};
 use super::search::SearchQuery;
-use super::{AttachmentInfo, OutlineEntry, PdfRenderRequest, SearchHit, SignatureInfo};
+use super::{
+    AttachmentInfo, OutlineEntry, PdfLinkArea, PdfRenderRequest, SearchHit, SignatureInfo,
+};
 use hayro::hayro_interpret::{InterpreterCache, InterpreterSettings};
 use hayro::hayro_syntax::object::ObjectIdentifier;
 use hayro::hayro_syntax::page::Page;
@@ -134,6 +136,8 @@ pub(super) struct HayroDocument<'p> {
     resources: RefCell<Resources>,
     page_ids: OnceCell<HashMap<ObjectIdentifier, usize>>,
     text_pages: RefCell<TextCache>,
+    named_dests: OnceCell<HashMap<Vec<u8>, hayro::hayro_syntax::object::Object<'p>>>,
+    link_pages: RefCell<HashMap<usize, Vec<PdfLinkArea>>>,
 }
 
 impl<'p> HayroDocument<'p> {
@@ -147,6 +151,8 @@ impl<'p> HayroDocument<'p> {
             resources: RefCell::new(Resources::default()),
             page_ids: OnceCell::new(),
             text_pages: RefCell::new(TextCache::default()),
+            named_dests: OnceCell::new(),
+            link_pages: RefCell::new(HashMap::new()),
         }
     }
 

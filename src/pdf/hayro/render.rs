@@ -8,7 +8,7 @@
 
 use super::{HayroDocument, RenderError, RenderedPage};
 use crate::color::transform_rgba;
-use crate::pdf::raster::rgba_into_color_image;
+use crate::pdf::raster::rgba_into_color_image_hinted;
 use crate::pdf::PdfRenderRequest;
 use hayro::hayro_interpret::util::TransformExt;
 use hayro::kurbo::Affine;
@@ -166,14 +166,22 @@ impl HayroDocument<'_> {
                     ..Default::default()
                 },
             );
-            pixmap.take_rgba8(ImageAlphaType::Alpha)
+            // The raster starts as opaque white and everything is drawn over it,
+            // so every pixel is opaque and premultiplied equals straight alpha:
+            // no conversion pass is needed.
+            pixmap.take_rgba8(ImageAlphaType::AlphaPremultiplied)
         };
 
         let mut rgba = rgba;
         transform_rgba(&mut rgba, request.color_mode, request.color_options.into());
-        let image = rgba_into_color_image(window.width as usize, window.height as usize, rgba)?;
+        let image = rgba_into_color_image_hinted(
+            window.width as usize,
+            window.height as usize,
+            rgba,
+            true,
+        )?;
         let links = if request.tile.is_none() {
-            self.page_links(page)
+            self.page_links(request.page_index, page)
         } else {
             Vec::new()
         };

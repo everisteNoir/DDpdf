@@ -4,6 +4,7 @@
 //! ```text
 //! ddpdf --bench <file.pdf> [--backend pdfium|hayro|all] [--width PX]
 //!       [--pages N] [--search TEXT] [--out DIR] [--compare] [--tiles]
+//!       [--color original|smart-dark|warm-paper|full-invert]
 //! ```
 //!
 //! Results go to stdout as `key=value` lines so runs can be diffed and
@@ -31,9 +32,10 @@ struct BenchOptions {
     compare: bool,
     /// Also render the first pages as 512×512 tiles, as the viewer does when zoomed in.
     tiles: bool,
+    color_mode: ColorMode,
 }
 
-const USAGE: &str = "usage: ddpdf --bench <file.pdf> [--backend pdfium|hayro|all] [--width PX] [--pages N] [--search TEXT] [--out DIR] [--compare] [--tiles]";
+const USAGE: &str = "usage: ddpdf --bench <file.pdf> [--backend pdfium|hayro|all] [--width PX] [--pages N] [--search TEXT] [--out DIR] [--compare] [--tiles] [--color MODE]";
 
 fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOptions, String> {
     let mut args = args.into_iter();
@@ -45,6 +47,7 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOption
     let mut out_dir = None;
     let mut compare = false;
     let mut tiles = false;
+    let mut color_mode = ColorMode::Original;
     let value = |args: &mut dyn Iterator<Item = OsString>, flag: &str| {
         args.next()
             .and_then(|value| value.into_string().ok())
@@ -80,6 +83,15 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOption
             Some("--out") => out_dir = Some(PathBuf::from(value(&mut args, "--out")?)),
             Some("--compare") => compare = true,
             Some("--tiles") => tiles = true,
+            Some("--color") => {
+                color_mode = match value(&mut args, "--color")?.as_str() {
+                    "original" => ColorMode::Original,
+                    "smart-dark" => ColorMode::SmartDark,
+                    "warm-paper" => ColorMode::WarmPaper,
+                    "full-invert" => ColorMode::FullInvert,
+                    other => return Err(format!("unknown color mode {other:?}")),
+                };
+            }
             Some(flag) if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             _ if file.is_none() => file = Some(PathBuf::from(argument)),
             _ => return Err("only one PDF file can be benchmarked at a time".to_owned()),
@@ -100,6 +112,7 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOption
         out_dir,
         compare,
         tiles,
+        color_mode,
     })
 }
 
@@ -178,7 +191,11 @@ fn bench_document(
     let mut failures = 0_usize;
     for page_index in 0..pages {
         let started = Instant::now();
-        let result = document.render(render_request(page_index, options.width));
+        let result = document.render(render_request(
+            page_index,
+            options.width,
+            options.color_mode,
+        ));
         render_times.push(started.elapsed());
         match result {
             Ok(page) => {
@@ -250,7 +267,7 @@ fn bench_tiles(document: &dyn PdfDocumentBackend, options: &BenchOptions, pages:
     let full_width = options.width * 2;
     let mut times = Vec::new();
     for page_index in 0..pages {
-        let base = render_request(page_index, full_width);
+        let base = render_request(page_index, full_width, options.color_mode);
         let Ok(page) = document.render(base) else {
             continue;
         };
@@ -284,12 +301,12 @@ fn bench_tiles(document: &dyn PdfDocumentBackend, options: &BenchOptions, pages:
     );
 }
 
-fn render_request(page_index: usize, width: i32) -> PdfRenderRequest {
+fn render_request(page_index: usize, width: i32, color_mode: ColorMode) -> PdfRenderRequest {
     PdfRenderRequest {
         generation: 0,
         page_index,
         target_width: width,
-        color_mode: ColorMode::Original,
+        color_mode,
         color_options: ColorOptionsKey {
             preserve_color_pixels: true,
             text_rgb: [0, 0, 0],
