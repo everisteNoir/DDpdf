@@ -1,8 +1,8 @@
 # DDpdf — Project Plan
 
 > **Status snapshot:** 2026-11-28  
-> **Current code baseline discussed in this plan:** `1.0.0` (this plan predates the Hayro engine; see `docs/hayro-migration.md`).
-> **Release:** `1.0.0` — pure-Rust PDF engine.
+> **Current code baseline discussed in this plan:** `1.1.0` (this plan predates the Hayro engine; see `docs/hayro-migration.md`).
+> **Release:** `1.1.0` — reading mathematics (Smart Margin, two-column reading, maths colour profiles); `1.0.0` was the pure-Rust PDF engine.
 
 ## Product definition
 

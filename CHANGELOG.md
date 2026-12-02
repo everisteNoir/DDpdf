@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — Reading mathematics
+## 1.1.0 — Reading mathematics
 
 - **Smart Margin** (Settings → Reading, View → Margins): trims the blank margins of every page for display only, inside the existing Single, Continuous, Facing and Book views. Modes: Off, Auto, Tight and Manual. Header and page numbers can be kept, Facing/Book views keep the gutter, and a document-wide box keeps pages from jumping in size. A preview shows what will be cropped; the PDF is never modified.
 - Search highlights, links and text selection stay aligned on cropped pages at every rotation and mirror setting; the reading position is kept when margins change.
