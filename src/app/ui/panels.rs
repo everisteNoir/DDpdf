@@ -36,62 +36,98 @@ impl DdPdfApp {
                     );
                 }
 
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let dot = || egui::RichText::new("·").size(12.0).color(p.text_muted);
-                    let number = |text: String| {
-                        egui::RichText::new(text)
-                            .font(compact_font(&p, 11.5))
-                            .color(p.text_muted)
-                    };
-                    ui.label(
-                        self.filename_text(self.document_name.clone(), 12.5)
-                            .color(p.text_soft),
+                // The note on the right is dropped in a narrow window, and what is
+                // on the left (a long file name above all) never runs under it.
+                let note = "Display-only recoloring · source PDF is unchanged";
+                let note_font = egui::FontId::proportional(12.0);
+                let note_width = ui
+                    .painter()
+                    .layout_no_wrap(note.to_owned(), note_font.clone(), p.text_muted)
+                    .size()
+                    .x;
+                let show_note = ui.available_width() > note_width + 560.0;
+                let reserved = if show_note { note_width + 24.0 } else { 0.0 };
+                if show_note {
+                    ui.painter().text(
+                        egui::pos2(ui.max_rect().right(), ui.max_rect().center().y),
+                        egui::Align2::RIGHT_CENTER,
+                        note,
+                        note_font,
+                        p.text_muted,
                     );
-                    if self.page_count > 0 {
-                        ui.label(dot());
-                        ui.label(number(format!(
-                            "Page {} of {}",
-                            self.page_index + 1,
-                            self.page_count
-                        )));
-                        ui.label(dot());
-                        let read = (self.page_index + 1) as f32 / self.page_count as f32 * 100.0;
-                        ui.label(number(format!("{read:.0}% read")));
-                        ui.label(dot());
-                        let zoom = if self.settings.fit_width {
-                            "Fit Width".to_owned()
-                        } else if self.settings.fit_height {
-                            "Fit Height".to_owned()
-                        } else if self.settings.fit_page {
-                            "Fit Page".to_owned()
-                        } else {
-                            format!("{:.0}%", self.settings.zoom * 100.0)
+                }
+                let left = Vec2::new(
+                    (ui.available_width() - reserved).max(0.0),
+                    ui.available_height(),
+                );
+                ui.allocate_ui_with_layout(
+                    left,
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let dot = || egui::RichText::new("·").size(12.0).color(p.text_muted);
+                        let number = |text: String| {
+                            egui::RichText::new(text)
+                                .font(compact_font(&p, 11.5))
+                                .color(p.text_muted)
                         };
-                        ui.label(number(zoom));
-                    }
-                    if !self.status.is_empty() {
-                        ui.label(dot());
-                        ui.label(
-                            egui::RichText::new(&self.status)
-                                .size(12.0)
-                                .color(p.text_muted),
-                        );
-                    }
-                    if let Some(error) = &self.last_error {
-                        ui.label(dot());
-                        ui.label(egui::RichText::new(error).size(12.0).color(p.danger));
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(
-                                "Display-only recoloring · source PDF is unchanged",
-                            )
-                            .size(12.0)
-                            .color(p.text_muted),
-                        );
-                    });
-                });
+                        // A long file name is cut with "…" instead of pushing the rest out.
+                        let name_width = (ui.available_width() * 0.45).max(140.0);
+                        ui.scope(|ui| {
+                            ui.set_max_width(name_width);
+                            ui.add(
+                                egui::Label::new(
+                                    self.filename_text(self.document_name.clone(), 12.5)
+                                        .color(p.text_soft),
+                                )
+                                .truncate(),
+                            );
+                        });
+                        if self.page_count > 0 {
+                            ui.label(dot());
+                            ui.label(number(format!(
+                                "Page {} of {}",
+                                self.page_index + 1,
+                                self.page_count
+                            )));
+                            ui.label(dot());
+                            let read =
+                                (self.page_index + 1) as f32 / self.page_count as f32 * 100.0;
+                            ui.label(number(format!("{read:.0}% read")));
+                            ui.label(dot());
+                            let zoom = if self.settings.fit_width {
+                                "Fit Width".to_owned()
+                            } else if self.settings.fit_height {
+                                "Fit Height".to_owned()
+                            } else if self.settings.fit_page {
+                                "Fit Page".to_owned()
+                            } else {
+                                format!("{:.0}%", self.settings.zoom * 100.0)
+                            };
+                            ui.label(number(zoom));
+                        }
+                        if !self.status.is_empty() {
+                            ui.label(dot());
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(&self.status)
+                                        .size(12.0)
+                                        .color(p.text_muted),
+                                )
+                                .truncate(),
+                            );
+                        }
+                        if let Some(error) = &self.last_error {
+                            ui.label(dot());
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(error).size(12.0).color(p.danger),
+                                )
+                                .truncate(),
+                            );
+                        }
+                    },
+                );
             });
     }
 }

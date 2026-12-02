@@ -170,6 +170,25 @@ impl DdPdfApp {
         }
     }
 
+    /// Everything in the settings that decides the crops, as a comparable key.
+    pub(in crate::app) fn margin_options_key(&self) -> [i32; 8] {
+        let options = self.margin_options();
+        [
+            options.mode as i32,
+            (options.padding * 1000.0) as i32,
+            i32::from(options.fit_content_width),
+            i32::from(options.document_wide),
+            i32::from(options.preserve_header_footer),
+            (options.manual[0] * 1000.0) as i32 * 1_000_000
+                + (options.manual[1] * 1000.0) as i32 * 1_000,
+            (options.manual[2] * 1000.0) as i32 * 1_000_000
+                + (options.manual[3] * 1000.0) as i32 * 1_000,
+            self.settings.layout as i32 * 4
+                + i32::from(self.settings.manga_mode) * 2
+                + i32::from(self.settings.facing_step_one),
+        ]
+    }
+
     /// Which edge of a page faces the gutter when it is shown next to another.
     fn gutter_side(&self, page_index: usize) -> Option<Gutter> {
         if !matches!(self.settings.layout, PageLayout::Facing | PageLayout::Book) {
@@ -288,20 +307,7 @@ impl DdPdfApp {
         let options = self.margin_options();
         let index = self.margins.index.get(path);
         let version = index.map_or(0, |index| index.version);
-        let options_key = [
-            options.mode as i32,
-            (options.padding * 1000.0) as i32,
-            i32::from(options.fit_content_width),
-            i32::from(options.document_wide),
-            i32::from(options.preserve_header_footer),
-            (options.manual[0] * 1000.0) as i32 * 1_000_000
-                + (options.manual[1] * 1000.0) as i32 * 1_000,
-            (options.manual[2] * 1000.0) as i32 * 1_000_000
-                + (options.manual[3] * 1000.0) as i32 * 1_000,
-            self.settings.layout as i32 * 4
-                + i32::from(self.settings.manga_mode) * 2
-                + i32::from(self.settings.facing_step_one),
-        ];
+        let options_key = self.margin_options_key();
         let mut cache = self.margins.cache.borrow_mut();
         if cache.key.as_ref() != Some(&(path.clone(), options_key)) {
             *cache = MarginCache {
