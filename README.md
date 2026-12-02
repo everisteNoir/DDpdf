@@ -8,7 +8,7 @@
 
 The project is inspired by the everyday reading workflow of [SumatraPDF](https://www.sumatrapdfreader.org/), while remaining an independent implementation. DDpdf does not embed or redistribute SumatraPDF source code, executables, icons, logos, or artwork. See [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md).
 
-> **Current source version: 0.3.4** — refreshed interface and performance improvements.
+> **Current source version: 1.0.0** — DDpdf now renders with the pure-Rust Hayro engine: one executable, no PDF library to ship.
 
 ## Features
 
@@ -179,11 +179,11 @@ To publish a new version:
 1. Update `version` in `Cargo.toml` and the corresponding release notes/changelog.
 2. Commit and push the changes to `main`.
 3. Wait for the **CI** workflow to pass.
-4. Create and push the matching tag. For the current `0.3.4` release:
+4. Create and push the matching tag. For the current `1.0.0` release:
 
    ```powershell
-   git tag -a v0.3.4 -m "DDpdf 0.3.4"
-   git push origin v0.3.4
+   git tag -a v1.0.0 -m "DDpdf 1.0.0"
+   git push origin v1.0.0
    
 5. Open the **Actions** tab and monitor **Release Windows**. When it succeeds, the Portable ZIP, Windows installer, and checksum file appear under [GitHub Releases](https://github.com/everisteNoir/DDpdf/releases).
 
