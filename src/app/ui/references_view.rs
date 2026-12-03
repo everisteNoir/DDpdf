@@ -1,5 +1,5 @@
-//! References in the text as links: a mention that names one object is
-//! underlined, resting on it shows what it points at (a picture of that
+//! References in the text as links: a mention that names one object has a
+//! box around it, resting on it shows what it points at (a picture of that
 //! place), a click goes there, and a statement can be pinned in a window to
 //! stay in view while reading on.
 
@@ -71,7 +71,7 @@ impl DdPdfApp {
         None
     }
 
-    /// Underlines the mentions on a page and makes them links.
+    /// Draws a box around each mention on a page and makes it a link.
     pub(in crate::app) fn draw_mentions(
         &mut self,
         ui: &mut egui::Ui,
@@ -132,17 +132,22 @@ impl DdPdfApp {
                 egui::Id::new(("reference_link", self.generation, slot, index)),
                 egui::Sense::click(),
             );
-            let underline = [
-                egui::pos2(target.rect.left(), target.rect.bottom() - 0.5),
-                egui::pos2(target.rect.right(), target.rect.bottom() - 0.5),
-            ];
+            // A hollow box around the mention.
+            let frame = target.rect.expand2(Vec2::new(1.5, 1.0));
             let stroke = egui::Stroke::new(1.0_f32, ink.gamma_multiply(0.85));
-            // A link chosen by position, not by the text, is dashed.
+            // A link chosen by position, not by the text, has a dashed box.
             if target.by_context {
+                let outline = [
+                    frame.left_top(),
+                    frame.right_top(),
+                    frame.right_bottom(),
+                    frame.left_bottom(),
+                    frame.left_top(),
+                ];
                 ui.painter()
-                    .extend(egui::Shape::dashed_line(&underline, stroke, 3.0, 2.0));
+                    .extend(egui::Shape::dashed_line(&outline, stroke, 3.0, 2.0));
             } else {
-                ui.painter().line_segment(underline, stroke);
+                ui.painter().rect_stroke(frame, 2.0, stroke);
             }
             if response.hovered() {
                 ui.painter().rect_filled(

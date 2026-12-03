@@ -454,9 +454,20 @@ fn heading(
         let alphabetic: Vec<char> = rest.chars().filter(|c| c.is_alphabetic()).collect();
         alphabetic.len() >= 4 && alphabetic.iter().all(|c| c.is_uppercase())
     };
+    // "1. Introduction" set in the size of the text (only bold): a short line
+    // of its own, a chapter-level number, no closing punctuation.
+    let plain = numbered_arabic
+        && depth == 1
+        && block.lines.len() == 1
+        && size >= 0.95 * body
+        && text.chars().count() <= 60
+        && rest.chars().next().is_some_and(char::is_uppercase)
+        && !text.ends_with(['.', ';', ':', '?', '!', ')'])
+        && !ends_in_page_number(text);
     let confidence = match (big, numbered_arabic || chapter, shouting) {
         (true, true, _) => Confidence::High,
         (true, false, _) | (false, _, true) => Confidence::Medium,
+        (false, true, false) if plain => Confidence::Medium,
         _ => return None,
     };
     Some(MathItem {
@@ -702,6 +713,30 @@ mod tests {
             ("2.3 Subgroups and cosets", 10.0),
         ]);
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn a_short_numbered_line_of_its_own_in_the_size_of_the_text_is_a_medium_section() {
+        let found = items(&[
+            ("some body text that sets the body size", 10.0),
+            ("1. Introduction", 10.0),
+        ]);
+        let section = found.last().expect("section");
+        assert_eq!(
+            (section.kind, section.confidence, section.depth),
+            (Kind::Section, Confidence::Medium, 1)
+        );
+        // A sentence, or a line in a smaller size (a footnote), is not one.
+        assert!(items(&[
+            ("some body text that sets the body size", 10.0),
+            ("2. Prove that every group is finite.", 10.0),
+        ])
+        .is_empty());
+        assert!(items(&[
+            ("some body text that sets the body size", 10.0),
+            ("1 Supported by a grant", 7.0),
+        ])
+        .is_empty());
     }
 
     #[test]

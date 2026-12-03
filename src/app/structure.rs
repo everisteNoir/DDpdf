@@ -279,8 +279,7 @@ impl StructureState {
         };
         let running = document.running_heads();
         let mut started = HashSet::new();
-        let mut chapters = HashSet::new();
-        let mut found = Vec::new();
+        let mut candidates = Vec::new();
         for (page, entry) in document.pages.iter().enumerate() {
             let PageStructure::Items(items) = entry else {
                 continue;
@@ -303,31 +302,56 @@ impl StructureState {
                 {
                     continue;
                 }
+                let chapter = item
+                    .number
+                    .as_deref()
+                    .and_then(|number| number.split('.').next())
+                    .and_then(|first| first.parse::<u32>().ok());
+                candidates.push((
+                    chapter,
+                    OutlineEntry {
+                        title: item.label.clone(),
+                        page_index: Some(page),
+                        depth: usize::from(item.depth),
+                    },
+                ));
+            }
+        }
+        // Chapters count up from the first one found: "17. Prove that ..." in
+        // a list of exercises, or the entries of a table of contents ("13.4"
+        // before chapter 1), do not continue the count and are left out. When
+        // that leaves nothing, everything found is shown.
+        let first = candidates.iter().filter_map(|(chapter, _)| *chapter).min();
+        let mut found = Vec::new();
+        let mut last = first.map_or(0, |first| i64::from(first) - 1);
+        for (chapter, entry) in &candidates {
+            let Some(chapter) = chapter.map(i64::from) else {
+                found.push(entry.clone());
+                continue;
+            };
+            if entry.depth <= 1 {
+                // A chapter: the next one in the count.
+                if chapter != last + 1 {
+                    continue;
+                }
+                last = chapter;
+            } else if chapter > last && chapter <= last + 2 {
                 // "2.3" under a chapter "2" that was never found as a heading:
                 // the chapter is added at the first section of it, so the
                 // sections are grouped instead of all standing at one level.
-                let number = item.number.as_deref().unwrap_or("");
-                let chapter = number
-                    .split('.')
-                    .next()
-                    .filter(|first| !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()));
-                if let Some(chapter) = chapter {
-                    if item.depth <= 1 {
-                        chapters.insert(chapter);
-                    } else if chapters.insert(chapter) {
-                        found.push(OutlineEntry {
-                            title: format!("Chapter {chapter}"),
-                            page_index: Some(page),
-                            depth: 1,
-                        });
-                    }
-                }
+                last = chapter;
                 found.push(OutlineEntry {
-                    title: item.label.clone(),
-                    page_index: Some(page),
-                    depth: usize::from(item.depth),
+                    title: format!("Chapter {chapter}"),
+                    page_index: entry.page_index,
+                    depth: 1,
                 });
+            } else if chapter > last + 2 {
+                continue;
             }
+            found.push(entry.clone());
+        }
+        if found.is_empty() {
+            return candidates.into_iter().map(|(_, entry)| entry).collect();
         }
         found
     }

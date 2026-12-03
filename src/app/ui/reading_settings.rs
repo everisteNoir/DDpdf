@@ -179,7 +179,7 @@ impl DdPdfApp {
                 "Show references as links (Theorem 2.3 → its statement)",
             )
             .on_hover_text(
-                "Underlines mentions that name one object and shows it when you rest on one.                  Pages near the one you are reading are read in the background (about 3 ms each, then kept in a small file).",
+                "Draws a box around mentions that name one object and shows it when you rest on one.                  Pages near the one you are reading are read in the background (about 3 ms each, then kept in a small file).",
             )
             .changed();
         changed |= ui
