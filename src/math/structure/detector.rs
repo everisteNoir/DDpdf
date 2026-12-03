@@ -54,6 +54,8 @@ pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
     let mut items = Vec::new();
     // Headings whose text ends in a page number, as in a table of contents.
     let mut listed = 0_usize;
+    // Blocks taken as the text of a label set apart ("Theorem" … "2.1 Every …").
+    let mut taken = Vec::new();
     for (block_index, block) in page.blocks.iter().enumerate() {
         let texts: Vec<String> = block.lines.iter().map(TextLine::text).collect();
         // Where statements begin: the first line, or a later line only when
@@ -92,6 +94,9 @@ pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
                 .and_then(|next| join_label(first, next)),
             _ => None,
         };
+        if beside.is_some() {
+            taken.push(block_index + 1);
+        }
         for (position, (index, statement)) in starts.iter().enumerate() {
             let end = starts
                 .get(position + 1)
@@ -115,7 +120,7 @@ pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
                 depth: 0,
             });
         }
-        if starts.is_empty() {
+        if starts.is_empty() && !taken.contains(&block_index) {
             if let Some(item) = heading(page, block, page.blocks.get(block_index + 1), &texts, body)
             {
                 if texts.iter().any(|text| ends_in_page_number(text)) {
@@ -444,11 +449,14 @@ fn heading(
     if text.chars().count() > MAX_HEADING_CHARS {
         return None;
     }
-    // A running head or foot repeats on every page; it is not a section.
+    // A running foot repeats on every page; it is not a section. A running
+    // head that is a numbered title ("1.2 Simple iteration") names the section
+    // the page belongs to: it is kept, marked, for books that show nothing else.
     let [_, top, _, bottom] = normalised(line.bounds, page);
-    if top < RUNNING_EDGE || bottom > 1.0 - RUNNING_EDGE {
+    if bottom > 1.0 - RUNNING_EDGE {
         return None;
     }
+    let in_head = top < RUNNING_EDGE;
     let size = line
         .spans
         .iter()
@@ -469,7 +477,8 @@ fn heading(
         (Some(number), depth, rest, arabic)
     };
     let letters = rest.chars().filter(|c| c.is_alphabetic()).count();
-    if letters < 3 || text.ends_with(',') {
+    // "R. George, S. Radenović, ..." is a reference, not a heading.
+    if letters < 3 || text.ends_with(',') || (!numbered_arabic && !chapter && text.contains(',')) {
         return None;
     }
     let shouting = {
@@ -479,14 +488,19 @@ fn heading(
     // "1. Introduction" set in the size of the text (only bold): a short line
     // of its own, a chapter-level number, no closing punctuation.
     let plain = numbered_arabic
-        && depth == 1
         && block.lines.len() == 1
-        && size >= 0.95 * body
-        && text.chars().count() <= 60
+        && size >= if in_head { 0.85 } else { 0.95 } * body
+        && text.chars().count() <= 90
+        // A line that runs to the right margin is a line of a paragraph.
+        && (in_head || normalised(line.bounds, page)[2] < 0.8)
         && rest.chars().next().is_some_and(char::is_uppercase)
         && !text.ends_with(['.', ';', ':', '?', '!', ')'])
         && !ends_in_page_number(text);
+    if in_head && !plain {
+        return None;
+    }
     let confidence = match (big, numbered_arabic || chapter, shouting) {
+        _ if in_head => Confidence::Medium,
         (true, true, _) => Confidence::High,
         (true, false, _) | (false, _, true) => Confidence::Medium,
         (false, true, false) if plain => Confidence::Medium,
@@ -500,7 +514,11 @@ fn heading(
         page: page.page_index,
         bounds: normalised(block.bounds, page),
         confidence,
-        method: Method::NumberedHeading,
+        method: if in_head {
+            Method::RunningHead
+        } else {
+            Method::NumberedHeading
+        },
         evidence: evidence(text),
         depth,
     })
@@ -729,12 +747,13 @@ mod tests {
         assert_eq!(section.depth, 2);
         assert_eq!(section.number.as_deref(), Some("2.3"));
         assert_eq!(section.confidence, Confidence::High);
-        // The same line at body size is just text.
-        let none = items(&[
+        // The same line at body size is only a guess.
+        let plain = items(&[
             ("more body text of the paragraph here", 10.0),
             ("2.3 Subgroups and cosets", 10.0),
         ]);
-        assert!(none.is_empty());
+        assert_eq!(plain.len(), 1);
+        assert_eq!(plain[0].confidence, Confidence::Medium);
     }
 
     #[test]

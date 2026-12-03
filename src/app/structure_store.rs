@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Bump when the detector changes what it reports for a page.
-pub(super) const DETECTOR_VERSION: u32 = 8;
+pub(super) const DETECTOR_VERSION: u32 = 11;
 /// Files of each sort kept; the least recently written go first.
 const KEPT_FILES: usize = 200;
 /// Larger files are not read (a damaged or foreign file).

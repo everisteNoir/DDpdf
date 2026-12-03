@@ -84,6 +84,8 @@ pub enum Method {
     ExplicitLabel,
     /// A numbered heading in a larger type size.
     NumberedHeading,
+    /// A numbered title in the running head of a page.
+    RunningHead,
 }
 
 /// One recognised object of a document.

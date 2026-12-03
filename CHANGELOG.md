@@ -8,6 +8,8 @@
 - **Chapters count up.** In the contents from the text, chapters must follow each other (1, 2, 3 …): exercise numbers ("17. Prove that …") and the entries of a contents page ("13.4 …" before chapter 1) are no longer listed as chapters or sections. A heading such as "1. Introduction" set in the size of the text (only bold) is now found when it is a short line of its own.
 - **Take a peek.** Resting on a link that the PDF itself has (a citation, a contents entry) shows a picture of where it goes, as it does for the links found in the text; a mention the PDF already links gets no box of its own.
 - **Fix:** the boxes around mentions were shifted from the text; they now follow the position of each character. A heading whose number and title are set apart ("2" … "Preliminaries") is found.
+- **Outline for PDFs that have bookmarks.** A bookmark whose heading is numbered in the text shows the number ("Giới thiệu" → "1.1. Giới thiệu"). A stretch of 60 or more pages with no bookmark at all (book with bookmarks only for the solutions at the back) is filled with the sections found in the text. The Outline view now reads every page for this.
+- **More headings found.** Numbered titles in the size of the text ("1.2 Simple iteration", "3. A generalization of …"), numbered running heads for books that show nothing else, and sections whose number stands apart from the title. Guesses at sections must follow the order of the chapter, so numbered exercises are not listed.
 - The stored index has a new format, so a document is read once more.
 
 ## Unreleased — Magnifier

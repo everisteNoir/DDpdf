@@ -9,7 +9,9 @@
 
 use crate::app::structure_store::{self, Correction, Corrections, StoredPage};
 use crate::app::*;
-use crate::math::structure::{Confidence, Graph, Kind, MathItem, PageReferences, PageView, Spot};
+use crate::math::structure::{
+    Confidence, Graph, Kind, MathItem, Method, PageReferences, PageView, Spot,
+};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -19,6 +21,9 @@ const PAGES_PER_FRAME: usize = 2;
 const MAX_OUTSTANDING: usize = 3;
 /// A section label on this many pages is a running head.
 const RUNNING_HEAD_PAGES: usize = 3;
+/// A stretch of this many pages or more with no bookmark is filled with the
+/// sections found in the text.
+const BOOKMARK_GAP: usize = 60;
 /// Results are written at most this often while pages are read.
 const SAVE_EVERY: Duration = Duration::from_secs(3);
 /// Pages each side of the reading position read when only references need them.
@@ -89,6 +94,58 @@ impl DocumentStructure {
             .filter(|(_, count)| *count >= RUNNING_HEAD_PAGES)
             .map(|(label, _)| label)
             .collect()
+    }
+
+    /// The heading on `page` that a bookmark names, as printed (with its
+    /// number), when the bookmark has no number of its own.
+    fn heading_label(&self, page: usize, entry: &OutlineEntry) -> Option<String> {
+        let PageStructure::Items(items) = self.pages.get(page)? else {
+            return None;
+        };
+        if entry.title.chars().any(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let plain = |text: &str| -> String {
+            text.chars()
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(char::to_lowercase)
+                .collect()
+        };
+        let title = plain(&entry.title);
+        let sections: Vec<&MathItem> = items
+            .iter()
+            .filter(|item| {
+                item.kind == Kind::Section
+                    && item.number.is_some()
+                    && item.confidence != Confidence::Low
+                    && !self.corrections.get(&item.id()).is_some_and(|c| c.hidden)
+            })
+            .collect();
+        // The title after the number: "1.1. Giới thiệu" → "giớithiệu".
+        let found = sections.iter().find(|item| {
+            let rest = item
+                .label
+                .split_once(char::is_whitespace)
+                .map_or("", |(_, rest)| rest);
+            let rest = plain(rest);
+            item.depth > 0
+                && rest.chars().count() >= 3
+                && (title.contains(&rest) || (title.chars().count() >= 4 && rest.contains(&title)))
+        });
+        if let Some(item) = found {
+            // The number as printed, then the bookmark's own title: the label
+            // of the item can stop at the end of the first line of a heading.
+            let number = item.label.split_whitespace().next().unwrap_or("");
+            return Some(format!("{number} {}", entry.title));
+        }
+        // "Chương 1" with the title set on lines of its own.
+        let chapters: Vec<&&MathItem> = sections.iter().filter(|item| item.depth == 0).collect();
+        match (entry.depth, chapters.as_slice()) {
+            (0, [chapter]) if entry.page_index == Some(page) => {
+                Some(format!("{}. {}", chapter.label, entry.title))
+            }
+            _ => None,
+        }
     }
 
     /// Pages not read yet, or being read.
@@ -279,6 +336,19 @@ impl StructureState {
         };
         let running = document.running_heads();
         let mut started = HashSet::new();
+        let mut heads = HashSet::new();
+        // Titles that are set as headings somewhere: their running heads add nothing.
+        let bodied: HashSet<&str> = document
+            .pages
+            .iter()
+            .filter_map(|page| match page {
+                PageStructure::Items(items) => Some(items),
+                _ => None,
+            })
+            .flatten()
+            .filter(|item| item.kind == Kind::Section && item.method != Method::RunningHead)
+            .map(|item| item.label.as_str())
+            .collect();
         let mut candidates = Vec::new();
         for (page, entry) in document.pages.iter().enumerate() {
             let PageStructure::Items(items) = entry else {
@@ -291,6 +361,12 @@ impl StructureState {
                 if kind != Kind::Section
                     || correction.is_some_and(|c| c.hidden)
                     || (item.confidence == Confidence::Low && !confirmed)
+                {
+                    continue;
+                }
+                // A running head names the section from where it first shows.
+                if item.method == Method::RunningHead
+                    && (bodied.contains(item.label.as_str()) || !heads.insert(item.label.as_str()))
                 {
                     continue;
                 }
@@ -307,8 +383,14 @@ impl StructureState {
                     .as_deref()
                     .and_then(|number| number.split('.').next())
                     .and_then(|first| first.parse::<u32>().ok());
+                // The second number of "1.4": where the section stands in its chapter.
+                let part = item
+                    .number
+                    .as_deref()
+                    .and_then(|number| number.split('.').nth(1))
+                    .and_then(|second| second.parse::<u32>().ok());
                 candidates.push((
-                    chapter,
+                    (chapter, part, item.confidence != Confidence::High),
                     OutlineEntry {
                         title: item.label.clone(),
                         page_index: Some(page),
@@ -321,15 +403,26 @@ impl StructureState {
         // a list of exercises, or the entries of a table of contents ("13.4"
         // before chapter 1), do not continue the count and are left out. When
         // that leaves nothing, everything found is shown.
-        let first = candidates.iter().filter_map(|(chapter, _)| *chapter).min();
-        let mut found = Vec::new();
+        let first = candidates
+            .iter()
+            .filter_map(|((chapter, ..), _)| *chapter)
+            .min();
+        let mut found: Vec<OutlineEntry> = Vec::new();
         let mut last = first.map_or(0, |first| i64::from(first) - 1);
-        for (chapter, entry) in &candidates {
+        let mut added: std::collections::HashMap<i64, usize> = std::collections::HashMap::new();
+        let mut parts: std::collections::HashMap<i64, u32> = std::collections::HashMap::new();
+        for ((chapter, part, guess), entry) in &candidates {
             let Some(chapter) = chapter.map(i64::from) else {
                 found.push(entry.clone());
                 continue;
             };
             if entry.depth <= 1 {
+                // The heading of a chapter that was added at its first section
+                // gives it its real title.
+                if let Some(at) = added.remove(&chapter).filter(|_| chapter == last) {
+                    found[at].title = entry.title.clone();
+                    continue;
+                }
                 // A chapter: the next one in the count.
                 if chapter != last + 1 {
                     continue;
@@ -340,6 +433,7 @@ impl StructureState {
                 // the chapter is added at the first section of it, so the
                 // sections are grouped instead of all standing at one level.
                 last = chapter;
+                added.insert(chapter, found.len());
                 found.push(OutlineEntry {
                     title: format!("Chapter {chapter}"),
                     page_index: entry.page_index,
@@ -348,12 +442,80 @@ impl StructureState {
             } else if chapter > last + 2 {
                 continue;
             }
+            // A guess at a section ("1.4 Consider ..." in a list of exercises)
+            // has to follow the sections before it in its chapter.
+            if let (true, Some(part), true) = (entry.depth == 2, part, *guess) {
+                if parts
+                    .get(&chapter)
+                    .is_some_and(|before| *part < *before || *part > before + 2)
+                {
+                    continue;
+                }
+            }
+            if let (2, Some(part)) = (entry.depth, part) {
+                parts.insert(chapter, *part);
+            }
             found.push(entry.clone());
         }
         if found.is_empty() {
             return candidates.into_iter().map(|(_, entry)| entry).collect();
         }
         found
+    }
+
+    /// The bookmarks of a document, made fuller with what the text says: a
+    /// bookmark gets the number its heading has ("Giới thiệu" → "1.1. Giới
+    /// thiệu"), and a long stretch of pages with no bookmark gets the sections
+    /// found there.
+    pub(in crate::app) fn fuller_outline(
+        &self,
+        path: &Path,
+        outline: &[OutlineEntry],
+    ) -> Vec<OutlineEntry> {
+        let Some(document) = self.documents.get(path) else {
+            return outline.to_vec();
+        };
+        let marks: Vec<usize> = outline
+            .iter()
+            .filter_map(|entry| entry.page_index)
+            .collect();
+        let last_page = document.pages.len();
+        let mut pending: Vec<OutlineEntry> = self
+            .contents(path)
+            .into_iter()
+            .filter(|entry| {
+                let page = entry.page_index.unwrap_or(0);
+                let before = marks.iter().copied().filter(|mark| *mark <= page).max();
+                let after = marks.iter().copied().filter(|mark| *mark > page).min();
+                // A section next to a bookmark is that bookmark's own.
+                !marks.iter().any(|mark| mark.abs_diff(page) <= 2)
+                    && after.unwrap_or(last_page) - before.unwrap_or(0) >= BOOKMARK_GAP
+            })
+            .collect();
+        pending.reverse();
+        let mut result = Vec::with_capacity(outline.len() + pending.len());
+        for entry in outline {
+            while let Some(next) = pending.last() {
+                if next.page_index >= entry.page_index {
+                    break;
+                }
+                result.extend(pending.pop());
+            }
+            let mut entry = entry.clone();
+            // A bookmark can land on the page before its heading.
+            if let Some(label) = entry.page_index.and_then(|page| {
+                [Some(page), page.checked_add(1), page.checked_sub(1)]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|near| document.heading_label(near, &entry))
+            }) {
+                entry.title = label;
+            }
+            result.push(entry);
+        }
+        pending.reverse();
+        result.extend(pending);
+        result
     }
 
     /// The relations between the objects read so far, built when asked for and
@@ -494,19 +656,14 @@ impl DdPdfApp {
             && self.page_count > 0
     }
 
-    /// The Structure view is on screen, or the Outline view is standing in
-    /// with contents found in the text: both need every page.
+    /// The Structure view or the Outline view is on screen: both use the
+    /// sections found in the text, so both need every page.
     fn structure_view_open(&self) -> bool {
         self.settings.show_sidebar
             && !self.settings.sidebar_collapsed
-            && (self.settings.sidebar_mode == SidebarMode::Structure || self.contents_shown())
-    }
-
-    /// The Outline view is open on a document that has no outline.
-    pub(in crate::app) fn contents_shown(&self) -> bool {
-        self.settings.sidebar_mode == SidebarMode::Outline
-            && self.details_loaded_mask & DETAILS_OUTLINE != 0
-            && self.outline.is_empty()
+            && (self.settings.sidebar_mode == SidebarMode::Structure
+                || (self.settings.sidebar_mode == SidebarMode::Outline
+                    && self.details_loaded_mask & DETAILS_OUTLINE != 0))
     }
 
     /// How many pages each side of the reading position are read now: all of
@@ -706,6 +863,37 @@ mod tests {
             .map(|entry| entry.title)
             .collect();
         assert_eq!(titles, ["2 Groups", "Section 0"]);
+    }
+
+    #[test]
+    fn bookmarks_get_numbers_and_long_gaps_get_sections_from_the_text() {
+        let path = Path::new("book.pdf");
+        let mut section = item(Kind::Section, 1, 0.2, Confidence::High);
+        section.label = "1.2. Foo bar".to_owned();
+        section.number = Some("1.2".to_owned());
+        section.depth = 2;
+        let mut chapter = item(Kind::Section, 70, 0.2, Confidence::High);
+        chapter.label = "2 Groups".to_owned();
+        chapter.number = Some("2".to_owned());
+        chapter.depth = 1;
+        let mut pages = vec![PageStructure::Unreadable; 100];
+        pages[1] = PageStructure::Items(vec![section]);
+        pages[70] = PageStructure::Items(vec![chapter]);
+        let state = state_with(path, pages);
+        let bookmark = |title: &str, page: usize| OutlineEntry {
+            title: title.to_owned(),
+            page_index: Some(page),
+            depth: 0,
+        };
+        let outline = [bookmark("Foo bar", 0), bookmark("Index", 99)];
+        let titles: Vec<String> = state
+            .fuller_outline(path, &outline)
+            .into_iter()
+            .map(|entry| entry.title)
+            .collect();
+        // The bookmark is numbered (its heading is on the next page); a section
+        // beside it is not added again, but the chapter far from any bookmark is.
+        assert_eq!(titles, ["1.2. Foo bar", "2 Groups", "Index"]);
     }
 
     #[test]

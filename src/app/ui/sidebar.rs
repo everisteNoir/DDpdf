@@ -442,6 +442,10 @@ impl DdPdfApp {
             return;
         }
         let outline = self.outline.clone();
+        let outline = match self.document_path.clone() {
+            Some(path) => self.structure.fuller_outline(&path, &outline),
+            None => outline,
+        };
         self.outline_entries(ui, outline);
     }
 
