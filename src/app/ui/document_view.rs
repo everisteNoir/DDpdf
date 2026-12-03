@@ -865,6 +865,7 @@ impl DdPdfApp {
                     }
                 }
             }
+            self.draw_mentions(ui, view, page_index, image_rect, slot);
         }
         row_height
     }

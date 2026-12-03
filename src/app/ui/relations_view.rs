@@ -84,13 +84,7 @@ impl DdPdfApp {
                 )
                 .map(|item| (item.label.clone(), item.page as usize, item.bounds))
         };
-        let spot_info = |spot: Spot| match spot {
-            Spot::Item(loc) => item_info(loc),
-            Spot::Equation { page, index } => state
-                .references(path, page)
-                .and_then(|found| found.equations.get(index))
-                .map(|label| (format!("Equation ({})", label.number), page, label.bounds)),
-        };
+        let spot_info = |spot: Spot| state.spot_info(path, spot);
         let mut links = Vec::new();
         let mut push = |group, (title, page, bounds): (String, usize, [f32; 4]), status, note| {
             links.push(Link {

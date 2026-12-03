@@ -1,0 +1,287 @@
+//! References in the text as links: a mention that names one object is
+//! underlined, resting on it shows what it points at (a picture of that
+//! place), a click goes there, and a statement can be pinned in a window to
+//! stay in view while reading on.
+
+use crate::app::structure::Pin;
+use crate::app::*;
+use crate::math::structure::Resolution;
+
+/// Raster width of the cropped picture of a target.
+const PEEK_WIDTH: i32 = 720;
+/// The largest the preview is shown, in points.
+const PEEK_BOX: Vec2 = Vec2::new(460.0, 300.0);
+/// The largest a pinned statement is shown.
+const PIN_BOX: Vec2 = Vec2::new(520.0, 420.0);
+/// A crop is at least this share of the page each way.
+const MIN_SPAN: f32 = 0.06;
+
+/// The region to show for something at `bounds`: a little room around it, and
+/// at least `MIN_SPAN` each way, inside the page.
+fn peek_rect(bounds: [f32; 4]) -> [f32; 4] {
+    let grow = |low: f32, high: f32, pad: f32| {
+        let (mut low, mut high) = (low - pad, high + pad);
+        if high - low < MIN_SPAN {
+            let middle = (low + high) * 0.5;
+            (low, high) = (middle - MIN_SPAN * 0.5, middle + MIN_SPAN * 0.5);
+        }
+        if low < 0.0 {
+            high -= low;
+            low = 0.0;
+        }
+        if high > 1.0 {
+            low -= high - 1.0;
+            high = 1.0;
+        }
+        (low.max(0.0), high)
+    };
+    let (x0, x1) = grow(bounds[0], bounds[2], 0.01);
+    let (y0, y1) = grow(bounds[1], bounds[3], 0.008);
+    [x0, y0, x1, y1]
+}
+
+/// `size` scaled down to fit in `limit`, keeping its shape.
+fn fit(size: Vec2, limit: Vec2) -> Vec2 {
+    let scale = (limit.x / size.x.max(1.0)).min(limit.y / size.y.max(1.0));
+    size * scale
+}
+
+/// What a mention points at, ready to draw.
+struct Shown {
+    rect: Rect,
+    label: String,
+    page: usize,
+    bounds: [f32; 4],
+    by_context: bool,
+}
+
+impl DdPdfApp {
+    /// A picture of a place in the open document, or `None` until it has been
+    /// drawn (it is asked for, and the next frame shows it).
+    fn peek_texture(&mut self, page: usize, bounds: [f32; 4]) -> Option<egui::TextureHandle> {
+        let crop = CropKey::from_rect(peek_rect(bounds))?;
+        let key = TextureKey {
+            crop: Some(crop),
+            ..self.uncropped_texture_key(page, PEEK_WIDTH)
+        };
+        if let Some(texture) = self.cached_texture_for_display(&key) {
+            return Some(texture);
+        }
+        self.request_texture(&key);
+        None
+    }
+
+    /// Underlines the mentions on a page and makes them links.
+    pub(in crate::app) fn draw_mentions(
+        &mut self,
+        ui: &mut egui::Ui,
+        view: PageView,
+        page_index: usize,
+        image_rect: Rect,
+        slot: usize,
+    ) {
+        if !self.settings.reference_links {
+            return;
+        }
+        let Some(path) = self.document_path.clone() else {
+            return;
+        };
+        let Some(graph) = self.structure.graph(&path) else {
+            return;
+        };
+        let citations = graph.citations_on(page_index);
+        let mut shown = Vec::new();
+        if let Some(found) = self.structure.references(&path, page_index) {
+            // A page read after the graph was built has no citations in it yet.
+            if citations.len() != found.mentions.len() {
+                return;
+            }
+            for (citation, mention) in citations.iter().zip(&found.mentions) {
+                let Resolution::Resolved(spot) = &citation.resolution else {
+                    continue;
+                };
+                if !self.view_shows(view, mention.bounds) {
+                    continue;
+                }
+                let Some((label, page, bounds)) = self.structure.spot_info(&path, *spot) else {
+                    continue;
+                };
+                let [x0, y0, x1, y1] = self.transform_pdf_bounds(view, mention.bounds);
+                shown.push(Shown {
+                    rect: Rect::from_min_max(
+                        egui::pos2(
+                            image_rect.left() + x0 * image_rect.width(),
+                            image_rect.top() + y0 * image_rect.height(),
+                        ),
+                        egui::pos2(
+                            image_rect.left() + x1 * image_rect.width(),
+                            image_rect.top() + y1 * image_rect.height(),
+                        ),
+                    ),
+                    label,
+                    page,
+                    bounds,
+                    by_context: citation.by_context,
+                });
+            }
+        }
+        let ink = Color32::from_rgb(70, 140, 245);
+        for (index, target) in shown.into_iter().enumerate() {
+            let response = ui.interact(
+                target.rect,
+                egui::Id::new(("reference_link", self.generation, slot, index)),
+                egui::Sense::click(),
+            );
+            let underline = [
+                egui::pos2(target.rect.left(), target.rect.bottom() - 0.5),
+                egui::pos2(target.rect.right(), target.rect.bottom() - 0.5),
+            ];
+            let stroke = egui::Stroke::new(1.0_f32, ink.gamma_multiply(0.85));
+            // A link chosen by position, not by the text, is dashed.
+            if target.by_context {
+                ui.painter()
+                    .extend(egui::Shape::dashed_line(&underline, stroke, 3.0, 2.0));
+            } else {
+                ui.painter().line_segment(underline, stroke);
+            }
+            if response.hovered() {
+                ui.painter().rect_filled(
+                    target.rect,
+                    2.0,
+                    Color32::from_rgba_unmultiplied(70, 140, 245, 34),
+                );
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let response = response.on_hover_ui_at_pointer(|ui| self.peek_ui(ui, &target));
+            if response.clicked() {
+                self.jump_to_bounds(target.page, target.bounds);
+            }
+            response.context_menu(|ui| {
+                if ui.button("Go there").clicked() {
+                    self.jump_to_bounds(target.page, target.bounds);
+                    ui.close_menu();
+                }
+                if ui.button("Pin on screen").clicked() {
+                    self.pin_statement(&target.label, target.page, target.bounds);
+                    ui.close_menu();
+                }
+            });
+        }
+    }
+
+    fn peek_ui(&mut self, ui: &mut egui::Ui, target: &Shown) {
+        match self.peek_texture(target.page, target.bounds) {
+            Some(texture) => {
+                let size = fit(texture.size_vec2(), PEEK_BOX);
+                ui.image((texture.id(), size));
+            }
+            None => {
+                ui.label("Loading…");
+                ui.ctx().request_repaint_after(Duration::from_millis(80));
+            }
+        }
+        ui.small(format!(
+            "{} · p. {}",
+            target.label,
+            self.page_label(target.page)
+        ));
+        if target.by_context {
+            ui.small(
+                "The number is used more than once; this is the one in the same section or chapter.",
+            );
+        }
+        ui.small("Click to go there · right-click to pin");
+    }
+
+    pub(in crate::app) fn pin_statement(&mut self, title: &str, page: usize, bounds: [f32; 4]) {
+        if let Some(path) = self.document_path.clone() {
+            self.structure.pin(Pin {
+                path,
+                title: title.to_owned(),
+                page,
+                bounds,
+            });
+        }
+    }
+
+    /// The pinned statements of the open document, each in a window.
+    pub(in crate::app) fn pinned_statements(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.document_path.clone() else {
+            return;
+        };
+        let pins: Vec<Pin> = self
+            .structure
+            .pins
+            .iter()
+            .filter(|pin| pin.path == path)
+            .cloned()
+            .collect();
+        let mut closed = Vec::new();
+        let mut go_to = None;
+        for (index, pin) in pins.iter().enumerate() {
+            let mut open = true;
+            let title = format!("{} · p. {}", pin.title, self.page_label(pin.page));
+            egui::Window::new(title)
+                .id(egui::Id::new((
+                    "ddpdf_pin",
+                    pin.page,
+                    (pin.bounds[1] * 1000.0) as i32,
+                    (pin.bounds[0] * 1000.0) as i32,
+                )))
+                .open(&mut open)
+                .resizable(false)
+                .default_pos(egui::pos2(
+                    80.0 + 36.0 * index as f32,
+                    140.0 + 30.0 * index as f32,
+                ))
+                .show(ctx, |ui| match self.peek_texture(pin.page, pin.bounds) {
+                    Some(texture) => {
+                        let size = fit(texture.size_vec2(), PIN_BOX);
+                        let picture = ui
+                            .add(egui::Image::new((texture.id(), size)).sense(egui::Sense::click()))
+                            .on_hover_text("Click to go to it in the document");
+                        if picture.clicked() {
+                            go_to = Some((pin.page, pin.bounds));
+                        }
+                    }
+                    None => {
+                        ui.label("Loading…");
+                        ui.ctx().request_repaint_after(Duration::from_millis(80));
+                    }
+                });
+            if !open {
+                closed.push(pin.clone());
+            }
+        }
+        if !closed.is_empty() {
+            self.structure.pins.retain(|pin| !closed.contains(pin));
+        }
+        if let Some((page, bounds)) = go_to {
+            self.jump_to_bounds(page, bounds);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_preview_keeps_room_around_a_line_and_stays_inside_the_page() {
+        // A line of an equation is far thinner than the smallest crop.
+        let [x0, y0, x1, y1] = peek_rect([0.2, 0.50, 0.8, 0.52]);
+        assert!(y1 - y0 >= MIN_SPAN - 1e-6 && x1 - x0 >= 0.6);
+        // Near the top edge the region is moved down, not cut.
+        let [_, top, _, bottom] = peek_rect([0.1, 0.0, 0.9, 0.01]);
+        assert!(top >= 0.0 && bottom - top >= MIN_SPAN - 1e-6);
+        let [_, top, _, bottom] = peek_rect([0.1, 0.99, 0.9, 1.0]);
+        assert!(bottom <= 1.0 && bottom - top >= MIN_SPAN - 1e-6);
+    }
+
+    #[test]
+    fn a_picture_is_scaled_down_to_fit_and_never_distorted() {
+        let size = fit(Vec2::new(720.0, 900.0), PEEK_BOX);
+        assert!(size.x <= PEEK_BOX.x + 1e-3 && size.y <= PEEK_BOX.y + 1e-3);
+        assert!((size.x / size.y - 0.8).abs() < 1e-3);
+    }
+}

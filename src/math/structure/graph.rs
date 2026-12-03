@@ -92,6 +92,8 @@ pub struct PageView<'a> {
 #[derive(Debug, Default)]
 pub struct Graph {
     pub citations: Vec<Citation>,
+    /// Where each page's citations start in `citations`, and one past the last.
+    page_starts: Vec<usize>,
     proofs: Vec<ProofLink>,
     sections: HashMap<Loc, Loc>,
     cites: HashMap<Loc, Vec<usize>>,
@@ -115,6 +117,7 @@ impl Graph {
         let index = Index::new(pages);
         graph.link_sections(pages);
         for (page, view) in pages.iter().enumerate() {
+            graph.page_starts.push(graph.citations.len());
             for (mention, reference) in view.references.mentions.iter().enumerate() {
                 let mut resolution = index.resolve(reference.target, &reference.number);
                 let mut by_context = false;
@@ -143,8 +146,17 @@ impl Graph {
                 });
             }
         }
+        graph.page_starts.push(graph.citations.len());
         graph.link_proofs(pages, &index);
         graph
+    }
+
+    /// The citations made on a page, in the order of the page's mentions.
+    pub fn citations_on(&self, page: usize) -> &[Citation] {
+        match (self.page_starts.get(page), self.page_starts.get(page + 1)) {
+            (Some(from), Some(to)) => &self.citations[*from..*to],
+            _ => &[],
+        }
     }
 
     fn link_sections(&mut self, pages: &[PageView<'_>]) {
@@ -456,6 +468,8 @@ mod tests {
         assert_eq!(lemma.cited_by, vec![0]);
         let remark = graph.relations(Loc { page: 2, index: 0 });
         assert_eq!(remark.cites, vec![0, 1, 2]);
+        assert_eq!(graph.citations_on(2).len(), 3);
+        assert!(graph.citations_on(0).is_empty() && graph.citations_on(9).is_empty());
         // An ambiguous mention is nobody's citation.
         assert!(graph
             .relations(Loc { page: 0, index: 0 })

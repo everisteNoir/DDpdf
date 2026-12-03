@@ -7,7 +7,7 @@
 
 use crate::app::structure_store::{self, Correction, Corrections, StoredPage};
 use crate::app::*;
-use crate::math::structure::{Confidence, Graph, Kind, MathItem, PageReferences, PageView};
+use crate::math::structure::{Confidence, Graph, Kind, MathItem, PageReferences, PageView, Spot};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -36,6 +36,9 @@ struct DocumentStructure {
     references: Vec<PageReferences>,
     /// The relations of the pages read so far; dropped when a page is added.
     graph: Option<std::rc::Rc<Graph>>,
+    /// A page was read since the graph was built.
+    graph_stale: bool,
+    graph_built: Option<Instant>,
     corrections: Corrections,
     /// The stored index and corrections were looked for.
     restored: bool,
@@ -111,6 +114,20 @@ impl Default for StructureFilter {
     }
 }
 
+/// Pinned statements per document, at most.
+const MAX_PINS: usize = 4;
+/// While pages are still being read, the relations are rebuilt at most this often.
+const GRAPH_REFRESH: Duration = Duration::from_millis(400);
+
+/// A statement kept on screen: where it is, as a page and a box.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::app) struct Pin {
+    pub path: PathBuf,
+    pub title: String,
+    pub page: usize,
+    pub bounds: [f32; 4],
+}
+
 /// Where an item is in a document's pages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) struct ItemRef {
@@ -124,6 +141,8 @@ pub(in crate::app) struct StructureState {
     pub filter: StructureFilter,
     /// The item last chosen in the list, drawn on its page: page and bounds.
     pub highlight: Option<(usize, [f32; 4])>,
+    /// Statements kept on screen while reading on.
+    pub pins: Vec<Pin>,
     /// The item whose relations are shown.
     pub selected: Option<ItemRef>,
     /// The local map of the selected item is open.
@@ -156,6 +175,7 @@ impl StructureState {
         self.highlight = None;
         self.selected = None;
         self.map_open = false;
+        self.pins.retain(|pin| pin.path != path);
     }
 
     pub(in crate::app) fn record(
@@ -174,7 +194,7 @@ impl StructureState {
         if let Some(slot) = document.references.get_mut(page_index) {
             *slot = references;
         }
-        document.graph = None;
+        document.graph_stale = true;
         *page = match items {
             Some(items) => PageStructure::Items(items),
             None => PageStructure::Unreadable,
@@ -231,7 +251,12 @@ impl StructureState {
     /// kept until another page is read.
     pub(in crate::app) fn graph(&mut self, path: &Path) -> Option<std::rc::Rc<Graph>> {
         let document = self.documents.get_mut(path)?;
-        if document.graph.is_none() {
+        let recent = document
+            .graph_built
+            .is_some_and(|at| at.elapsed() < GRAPH_REFRESH);
+        let usable =
+            document.graph.is_some() && (!document.graph_stale || (document.pending() && recent));
+        if !usable {
             let empty = PageReferences::default();
             let views: Vec<PageView<'_>> = document
                 .pages
@@ -246,8 +271,51 @@ impl StructureState {
                 })
                 .collect();
             document.graph = Some(std::rc::Rc::new(Graph::new(&views)));
+            document.graph_stale = false;
+            document.graph_built = Some(Instant::now());
         }
         document.graph.clone()
+    }
+
+    /// What a link points at: its label, page and box.
+    pub(in crate::app) fn spot_info(
+        &self,
+        path: &Path,
+        spot: Spot,
+    ) -> Option<(String, usize, [f32; 4])> {
+        match spot {
+            Spot::Item(loc) => self
+                .item(
+                    path,
+                    ItemRef {
+                        page: loc.page,
+                        index: loc.index,
+                    },
+                )
+                .map(|item| (item.label.clone(), item.page as usize, item.bounds)),
+            Spot::Equation { page, index } => self
+                .references(path, page)
+                .and_then(|found| found.equations.get(index))
+                .map(|label| (format!("Equation ({})", label.number), page, label.bounds)),
+        }
+    }
+
+    /// Keeps a statement on screen; the same place is kept once and the
+    /// oldest goes when there are more than `MAX_PINS`.
+    pub(in crate::app) fn pin(&mut self, pin: Pin) {
+        if self.pins.iter().any(|other| {
+            other.path == pin.path && other.page == pin.page && other.bounds == pin.bounds
+        }) {
+            return;
+        }
+        let path = pin.path.clone();
+        self.pins.push(pin);
+        let kept = self.pins.iter().filter(|other| other.path == path).count();
+        if kept > MAX_PINS {
+            if let Some(oldest) = self.pins.iter().position(|other| other.path == path) {
+                self.pins.remove(oldest);
+            }
+        }
     }
 
     pub(in crate::app) fn references(&self, path: &Path, page: usize) -> Option<&PageReferences> {
@@ -305,13 +373,13 @@ impl StructureState {
 }
 
 impl DdPdfApp {
-    /// The Structure view is on screen, so pages are worth reading.
+    /// The Structure view is on screen, or references are shown as links on the
+    /// pages: either way the pages are worth reading.
     fn reading_structure(&self) -> bool {
-        self.settings.show_sidebar
+        let view_open = self.settings.show_sidebar
             && !self.settings.sidebar_collapsed
-            && self.settings.sidebar_mode == SidebarMode::Structure
-            && self.document_ready
-            && self.page_count > 0
+            && self.settings.sidebar_mode == SidebarMode::Structure;
+        (view_open || self.settings.reference_links) && self.document_ready && self.page_count > 0
     }
 
     /// Asks the worker to read pages near the reading position first.
