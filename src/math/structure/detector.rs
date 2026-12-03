@@ -62,11 +62,27 @@ pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
                 first.confidence = first.confidence.min(Confidence::Medium);
             }
         }
+        // A label set apart from its text on the same line ("Theorem", then a
+        // wide space, then "The ring ...") reads as a block of its own.
+        let beside = match (starts.first_mut(), block.lines.as_slice()) {
+            (Some((0, first)), [line]) => page
+                .blocks
+                .get(block_index + 1)
+                .and_then(|next| next.lines.first())
+                .filter(|next| is_beside(line, next, body))
+                .and_then(|next| join_label(first, next)),
+            _ => None,
+        };
         for (position, (index, statement)) in starts.iter().enumerate() {
             let end = starts
                 .get(position + 1)
                 .map_or(block.lines.len(), |next| next.0);
-            let bounds = union(block.lines[*index..end].iter().map(|line| line.bounds));
+            let mut bounds = union(block.lines[*index..end].iter().map(|line| line.bounds));
+            let mut text = texts[*index].clone();
+            if let (0, Some((side_text, side_bounds))) = (*index, &beside) {
+                text = format!("{} {side_text}", texts[0].trim_end());
+                bounds = union([bounds, *side_bounds].into_iter());
+            }
             items.push(MathItem {
                 kind: statement.kind,
                 label: statement.label.clone(),
@@ -76,7 +92,7 @@ pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
                 bounds: normalised(bounds, page),
                 confidence: statement.confidence,
                 method: Method::ExplicitLabel,
-                evidence: evidence(&texts[*index]),
+                evidence: evidence(&text),
                 depth: 0,
             });
         }
@@ -87,6 +103,38 @@ pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
         }
     }
     items
+}
+
+/// Whether `next` continues `line` on the same baseline, to its right, not
+/// further than a few em away.
+fn is_beside(line: &TextLine, next: &TextLine, body: f32) -> bool {
+    let height = (line.bounds[3] - line.bounds[1]).max(1.0);
+    let reach = 4.0 * body.max(height);
+    (line.bounds[1] - next.bounds[1]).abs() < 0.5 * height
+        && next.bounds[0] >= line.bounds[2]
+        && next.bounds[0] - line.bounds[2] < reach
+}
+
+/// A bare label ("Theorem") followed on its line by text: the label with its
+/// number when the text starts with one, and the text to show. Such a label
+/// is a statement: it stands alone at the start of a paragraph.
+fn join_label(label: &mut Statement, next: &TextLine) -> Option<(String, [f32; 4])> {
+    let alone = label.number.is_none() && label.title.is_none();
+    let text = next.text();
+    let chars: Vec<char> = text.trim_start().chars().collect();
+    let first = *chars.first()?;
+    if !alone
+        || label.confidence != Confidence::Medium
+        || !(first.is_uppercase() || first.is_ascii_digit())
+    {
+        return None;
+    }
+    if let Some((number, _)) = parse_number(&chars) {
+        label.label = format!("{} {number}", label.label);
+        label.number = Some(number);
+    }
+    label.confidence = Confidence::High;
+    Some((text, next.bounds))
 }
 
 fn evidence(text: &str) -> String {
@@ -539,6 +587,38 @@ mod tests {
         assert_eq!(item.kind, Kind::Proof);
         let item = one("Bổ đề 3. Nếu a chia hết b.").expect("item");
         assert_eq!(item.kind, Kind::Lemma);
+    }
+
+    #[test]
+    fn a_label_set_apart_from_its_text_on_the_same_line_is_joined_to_it() {
+        let found = |label: &str, text: &str| {
+            let mut glyphs = line("body text of the page here", 50.0, 40.0, 10.0);
+            glyphs.extend(line(label, 50.0, 100.0, 10.0));
+            // A wide space after the label: its own segment.
+            glyphs.extend(line(
+                text,
+                50.0 + label.len() as f32 * 5.0 + 24.0,
+                100.0,
+                10.0,
+            ));
+            detect_page(&build_page(4, 600.0, 800.0, glyphs, Vec::new()))
+        };
+        let items = found("Theorem", "The ring T is a free module");
+        let item = items.last().expect("item");
+        assert_eq!(
+            (item.kind, item.confidence),
+            (Kind::Theorem, Confidence::High)
+        );
+        assert!(item.evidence.starts_with("Theorem The ring"));
+        // The bounds cover the text too.
+        assert!(item.bounds[2] > 0.3);
+        let items = found("Lemma", "2.1 Every group is cyclic");
+        let item = items.last().expect("item");
+        assert_eq!(item.label, "Lemma 2.1");
+        assert_eq!(item.confidence, Confidence::High);
+        // Lower-case text beside it is a sentence about the word, not a statement.
+        let items = found("Theorem", "is used here");
+        assert!(items.iter().all(|item| item.confidence != Confidence::High));
     }
 
     #[test]
