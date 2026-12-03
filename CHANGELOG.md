@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — Idle reading
+
+- **Pages far from the one you read are no longer read in the background by default.** With *Show references as links* on, only the twelve pages each side of the reading position are read (the Structure view still reads the whole document). New setting *Mathematics → Read the whole document when idle* (off by default): once nothing has been scrolled, typed or moved for about a second and a half, the rest is read, and it stops as soon as you act. Links to places far from where you are need those pages read first.
+
 ## Unreleased — Reading aids
 
 - **References are links.** A mention that names one object (*Theorem 2.3*, *Section 4*, *Equation (2.7)*) is underlined on the page. Rest the pointer on it and a picture of what it names appears (the statement as it is printed, in the page's colours); click to go there (Alt+← comes back); right-click to *Pin on screen*. A link chosen by position rather than by the text (see below) is underlined with dashes. Ambiguous and unresolved mentions are not underlined; the Relations panel still lists them.
