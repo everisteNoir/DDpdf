@@ -312,25 +312,31 @@ fn build_line(glyphs: &[RawGlyph], order: &[usize], line_id: u32) -> TextLine {
         let continues = spans
             .last()
             .is_some_and(|span| span.font == glyph.font && same_size(span.font_size, glyph.size));
+        // Each character of the glyph with the horizontal room it takes.
+        let letters: Vec<char> = glyph.text.chars().collect();
+        let width = (glyph.bounds[2] - glyph.bounds[0]) / letters.len().max(1) as f32;
+        let edges = (0..letters.len()).map(|at| {
+            let left = glyph.bounds[0] + width * at as f32;
+            [left, left + width]
+        });
+        let gap = previous.map(|before| [before.bounds[2], glyph.bounds[0].max(before.bounds[2])]);
+        if let (true, Some(span), Some(gap)) = (spaced, spans.last_mut(), gap) {
+            span.text.push(' ');
+            span.edges.push(gap);
+        }
         if continues {
             if let Some(span) = spans.last_mut() {
-                if spaced {
-                    span.text.push(' ');
-                }
-                span.text.extend(glyph.text.chars());
+                span.text.extend(letters.iter());
+                span.edges.extend(edges);
                 span.bounds = union([span.bounds, glyph.bounds].into_iter());
             }
         } else {
-            if spaced {
-                if let Some(span) = spans.last_mut() {
-                    span.text.push(' ');
-                }
-            }
             spans.push(TextSpan {
-                text: glyph.text.chars().collect(),
+                text: letters.iter().collect(),
                 bounds: glyph.bounds,
                 font_size: glyph.size,
                 font: glyph.font,
+                edges: edges.collect(),
             });
         }
         previous = Some(glyph);
@@ -472,5 +478,18 @@ mod tests {
         assert!(limit_glyphs(&mut glyphs, 4));
         assert_eq!(glyphs.len(), 4);
         assert!(!limit_glyphs(&mut glyphs, 4));
+    }
+
+    #[test]
+    fn every_character_of_a_span_has_its_own_edges() {
+        let page = page(line("see [12]", 100.0, 100.0, 10.0, None));
+        let span = &page.blocks[0].lines[0].spans[0];
+        assert_eq!(span.edges.len(), span.text.chars().count());
+        // "[" is the fifth character: after "see " at 5 points a character.
+        assert!((span.edges[4][0] - 120.0).abs() < 1e-3, "{:?}", span.edges);
+        assert!(span
+            .edges
+            .windows(2)
+            .all(|pair| pair[0][1] <= pair[1][1] + 1e-3));
     }
 }

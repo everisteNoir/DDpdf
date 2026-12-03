@@ -100,6 +100,8 @@ pub struct TextSpan {
     pub bounds: [f32; 4],
     pub font_size: f32,
     pub font: Option<u16>,
+    /// Where each character of `text` starts and ends, left to right.
+    pub edges: Vec<[f32; 2]>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

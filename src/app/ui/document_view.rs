@@ -867,6 +867,13 @@ impl DdPdfApp {
                 } else if response.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                 }
+                let response = match &link.target {
+                    PdfLinkTarget::InternalPage(target) if self.settings.reference_links => {
+                        let (target, top) = (*target, link.top);
+                        response.on_hover_ui_at_pointer(|ui| self.peek_destination(ui, target, top))
+                    }
+                    _ => response,
+                };
                 if response.clicked() {
                     match link.target {
                         PdfLinkTarget::InternalPage(target) => self.go_to_page(target),

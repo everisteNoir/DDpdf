@@ -176,10 +176,10 @@ impl DdPdfApp {
         changed |= ui
             .checkbox(
                 &mut self.settings.reference_links,
-                "Show references as links (Theorem 2.3 → its statement)",
+                "Take a peek at references (Theorem 2.3 → its statement; [12] → its entry)",
             )
             .on_hover_text(
-                "Draws a box around mentions that name one object and shows it when you rest on one.                  Pages near the one you are reading are read in the background (about 3 ms each, then kept in a small file).",
+                "Draws a box around mentions that name one object and shows it when you rest on one. Links the PDF already has are left as they are; resting on them shows where they go.                  Pages near the one you are reading are read in the background (about 3 ms each, then kept in a small file).",
             )
             .changed();
         changed |= ui

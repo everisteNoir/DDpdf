@@ -116,7 +116,8 @@ pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
             });
         }
         if starts.is_empty() {
-            if let Some(item) = heading(page, block, &texts, body) {
+            if let Some(item) = heading(page, block, page.blocks.get(block_index + 1), &texts, body)
+            {
                 if texts.iter().any(|text| ends_in_page_number(text)) {
                     listed += 1;
                 }
@@ -411,6 +412,7 @@ fn after_number(tail: &[char]) -> Option<(Confidence, Option<String>)> {
 fn heading(
     page: &ExtractedPage,
     block: &TextBlock,
+    following: Option<&TextBlock>,
     texts: &[String],
     body: f32,
 ) -> Option<MathItem> {
@@ -418,7 +420,27 @@ fn heading(
         return None;
     }
     let line = block.lines.first()?;
-    let text = texts.first()?.trim();
+    // "2" and "Preliminaries" far apart on one baseline are two pieces of the
+    // extraction: the number and its title, as lines or as blocks.
+    let first = texts.first()?.trim();
+    let title = match (block.lines.get(1), block.lines.len()) {
+        (Some(next), _) => Some((next, texts[1].trim().to_owned())),
+        (None, 1) => following
+            .and_then(|next| next.lines.first())
+            .map(|next| (next, next.text().trim().to_owned())),
+        _ => None,
+    };
+    let joined = match title {
+        Some((next, title))
+            if !first.is_empty()
+                && first.chars().all(|c| c.is_ascii_digit() || c == '.')
+                && is_beside(line, next, body) =>
+        {
+            format!("{first} {title}")
+        }
+        _ => first.to_owned(),
+    };
+    let text = joined.as_str();
     if text.chars().count() > MAX_HEADING_CHARS {
         return None;
     }

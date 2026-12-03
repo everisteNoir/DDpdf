@@ -6,6 +6,7 @@
 use crate::app::structure::Pin;
 use crate::app::*;
 use crate::math::structure::Resolution;
+use crate::pdf::PdfLinkTarget;
 
 /// Raster width of the cropped picture of a target.
 const PEEK_WIDTH: i32 = 720;
@@ -44,6 +45,13 @@ fn peek_rect(bounds: [f32; 4]) -> [f32; 4] {
 fn fit(size: Vec2, limit: Vec2) -> Vec2 {
     let scale = (limit.x / size.x.max(1.0)).min(limit.y / size.y.max(1.0));
     size * scale
+}
+
+/// Whether `bounds` and any of `others` share some area.
+fn overlaps_any(others: &[[f32; 4]], bounds: [f32; 4]) -> bool {
+    others.iter().any(|other| {
+        other[0] < bounds[2] && bounds[0] < other[2] && other[1] < bounds[3] && bounds[1] < other[3]
+    })
 }
 
 /// What a mention points at, ready to draw.
@@ -90,6 +98,20 @@ impl DdPdfApp {
             return;
         };
         let citations = graph.citations_on(page_index);
+        // A mention the PDF already links is left to its own link (which
+        // takes a peek too).
+        let own_links: Vec<[f32; 4]> = self
+            .page_links
+            .get(&path)
+            .and_then(|pages| pages.get(&page_index))
+            .map(|links| {
+                links
+                    .iter()
+                    .filter(|link| matches!(link.target, PdfLinkTarget::InternalPage(_)))
+                    .map(|link| link.bounds)
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut shown = Vec::new();
         if let Some(found) = self.structure.references(&path, page_index) {
             // A page read after the graph was built has no citations in it yet.
@@ -100,7 +122,9 @@ impl DdPdfApp {
                 let Resolution::Resolved(spot) = &citation.resolution else {
                     continue;
                 };
-                if !self.view_shows(view, mention.bounds) {
+                if !self.view_shows(view, mention.bounds)
+                    || overlaps_any(&own_links, mention.bounds)
+                {
                     continue;
                 }
                 let Some((label, page, bounds)) = self.structure.spot_info(&path, *spot) else {
@@ -172,6 +196,30 @@ impl DdPdfApp {
                 }
             });
         }
+    }
+
+    /// The take-a-peek preview of where a link of the PDF itself lands: the
+    /// part of the page from the height it names, or the top of the page.
+    pub(in crate::app) fn peek_destination(
+        &mut self,
+        ui: &mut egui::Ui,
+        page: usize,
+        top: Option<f32>,
+    ) {
+        let bounds = top.map_or([0.0, 0.0, 1.0, 0.3], |top| {
+            [0.0, (top - 0.01).max(0.0), 1.0, (top + 0.14).min(1.0)]
+        });
+        match self.peek_texture(page, bounds) {
+            Some(texture) => {
+                let size = fit(texture.size_vec2(), PEEK_BOX);
+                ui.image((texture.id(), size));
+            }
+            None => {
+                ui.label("Loading…");
+                ui.ctx().request_repaint_after(Duration::from_millis(80));
+            }
+        }
+        ui.small(format!("p. {} · click to go there", self.page_label(page)));
     }
 
     fn peek_ui(&mut self, ui: &mut egui::Ui, target: &Shown) {

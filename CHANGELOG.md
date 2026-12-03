@@ -6,6 +6,8 @@
 - **Contents for documents without an outline.** The Outline view of a PDF that has no bookmarks shows the sections found in the text instead (the same ones as in Structure), with the page of each; click to go there. All pages are read for it, as for the Structure view, and a counter shows how far. When a section such as 2.3 is found but no heading for chapter 2, a "Chapter 2" entry is added at that section so the sections are grouped under it.
 - **Fix:** the page number in the bar at the bottom of the window sat higher than the "/ 10" beside it; it is now centred.
 - **Chapters count up.** In the contents from the text, chapters must follow each other (1, 2, 3 …): exercise numbers ("17. Prove that …") and the entries of a contents page ("13.4 …" before chapter 1) are no longer listed as chapters or sections. A heading such as "1. Introduction" set in the size of the text (only bold) is now found when it is a short line of its own.
+- **Take a peek.** Resting on a link that the PDF itself has (a citation, a contents entry) shows a picture of where it goes, as it does for the links found in the text; a mention the PDF already links gets no box of its own.
+- **Fix:** the boxes around mentions were shifted from the text; they now follow the position of each character. A heading whose number and title are set apart ("2" … "Preliminaries") is found.
 - The stored index has a new format, so a document is read once more.
 
 ## Unreleased — Magnifier

@@ -48,34 +48,78 @@ impl<'p> HayroDocument<'p> {
 
     /// Resolves an explicit or named destination to a page index.
     fn destination_page(&self, destination: Object<'p>, depth: usize) -> Option<usize> {
+        self.destination(destination, depth).map(|(page, _)| page)
+    }
+
+    /// A destination's page and, when it names one, the height on that page
+    /// (PDF units from the bottom) where the target starts.
+    fn destination(&self, destination: Object<'p>, depth: usize) -> Option<(usize, Option<f64>)> {
         if depth > 4 {
             return None;
         }
         match destination {
-            Object::Array(array) => match array.raw_iter().next()? {
-                MaybeRef::Ref(reference) => {
-                    let id: ObjectIdentifier = reference.into();
-                    self.page_ids().get(&id).copied()
-                }
-                // Remote-style destinations name the page by number.
-                MaybeRef::NotRef(Object::Number(number)) => usize::try_from(number.as_i64())
-                    .ok()
-                    .filter(|index| *index < self.pdf.pages().len()),
-                MaybeRef::NotRef(_) => None,
-            },
+            Object::Array(array) => {
+                let mut items = array.raw_iter();
+                let page = match items.next()? {
+                    MaybeRef::Ref(reference) => {
+                        let id: ObjectIdentifier = reference.into();
+                        self.page_ids().get(&id).copied()?
+                    }
+                    // Remote-style destinations name the page by number.
+                    MaybeRef::NotRef(Object::Number(number)) => usize::try_from(number.as_i64())
+                        .ok()
+                        .filter(|index| *index < self.pdf.pages().len())?,
+                    MaybeRef::NotRef(_) => return None,
+                };
+                let kind = match items.next() {
+                    Some(MaybeRef::NotRef(Object::Name(name))) => name.as_ref().to_vec(),
+                    _ => Vec::new(),
+                };
+                let numbers: Vec<Option<f64>> = items
+                    .map(|item| match item {
+                        MaybeRef::NotRef(Object::Number(number)) => Some(number.as_f64()),
+                        _ => None,
+                    })
+                    .collect();
+                let top = match kind.as_slice() {
+                    b"XYZ" => numbers.get(1),
+                    b"FitH" | b"FitBH" => numbers.first(),
+                    b"FitR" => numbers.get(3),
+                    _ => None,
+                };
+                Some((page, top.copied().flatten()))
+            }
             // A named destination's value may be a dictionary holding /D.
-            Object::Dict(dict) => self.destination_page(dict.get::<Object<'p>>(b"D")?, depth + 1),
+            Object::Dict(dict) => self.destination(dict.get::<Object<'p>>(b"D")?, depth + 1),
             Object::Name(name) => {
                 let dests = self.catalog()?.get::<Dict<'p>>(b"Dests")?;
                 let target = dests.get::<Object<'p>>(name.as_ref())?;
-                self.destination_page(target, depth + 1)
+                self.destination(target, depth + 1)
             }
             Object::String(key) => {
                 let target = self.named_destinations().get(key.as_bytes())?.clone();
-                self.destination_page(target, depth + 1)
+                self.destination(target, depth + 1)
             }
             _ => None,
         }
+    }
+
+    /// Where on its page an internal link lands: the height as a share of the
+    /// displayed page, from the top.
+    fn link_top(&self, item: &Dict<'p>) -> Option<f32> {
+        let destination = match item.get::<Object<'p>>(b"Dest") {
+            Some(destination) => destination,
+            None => item.get::<Dict<'p>>(b"A")?.get::<Object<'p>>(b"D")?,
+        };
+        let (index, top) = self.destination(destination, 0)?;
+        let top = top?;
+        let page = self.pdf.pages().get(index)?;
+        let [_, height] = Self::page_size(page);
+        let displayed = page
+            .initial_transform(true)
+            .to_kurbo()
+            .transform_rect_bbox(Rect::new(0.0, top, 1.0, top));
+        Some((displayed.y0 as f32 / height).clamp(0.0, 1.0))
     }
 
     /// The target of an item that carries either /Dest or a GoTo/URI action.
@@ -149,7 +193,12 @@ impl<'p> HayroDocument<'p> {
                 (displayed.y1 as f32 / height).clamp(0.0, 1.0),
             ];
             if bounds[2] > bounds[0] && bounds[3] > bounds[1] {
-                links.push(PdfLinkArea { bounds, target });
+                let top = self.link_top(&annotation);
+                links.push(PdfLinkArea {
+                    bounds,
+                    target,
+                    top,
+                });
             }
         }
         links

@@ -494,8 +494,17 @@ fn chars_box(line: &TextLine, from: usize, to: usize) -> [f32; 4] {
         let (start, end) = (from.max(offset), to.min(offset + length));
         if start < end && length > 0 {
             let width = span.bounds[2] - span.bounds[0];
-            let x0 = span.bounds[0] + width * (start - offset) as f32 / length as f32;
-            let x1 = span.bounds[0] + width * (end - offset) as f32 / length as f32;
+            let (x0, x1) = if span.edges.len() == length {
+                (
+                    span.edges[start - offset][0],
+                    span.edges[end - offset - 1][1],
+                )
+            } else {
+                (
+                    span.bounds[0] + width * (start - offset) as f32 / length as f32,
+                    span.bounds[0] + width * (end - offset) as f32 / length as f32,
+                )
+            };
             result = [
                 result[0].min(x0),
                 result[1].min(span.bounds[1]),
