@@ -47,6 +47,10 @@ pub struct Citation {
     /// The nearest object above it on its page, when there is one.
     pub source: Option<Loc>,
     pub resolution: Resolution,
+    /// Several objects carry the number mentioned and this is the only one in
+    /// the same section (or chapter) as the mention: a choice made from the
+    /// position, not from the text.
+    pub by_context: bool,
 }
 
 /// How a link was found.
@@ -112,7 +116,16 @@ impl Graph {
         graph.link_sections(pages);
         for (page, view) in pages.iter().enumerate() {
             for (mention, reference) in view.references.mentions.iter().enumerate() {
-                let resolution = index.resolve(reference.target, &reference.number);
+                let mut resolution = index.resolve(reference.target, &reference.number);
+                let mut by_context = false;
+                if let Resolution::Ambiguous(spots) = &resolution {
+                    if let Some(spot) =
+                        index.by_context(&graph.sections, spots, page, reference.bounds[1])
+                    {
+                        resolution = Resolution::Resolved(spot);
+                        by_context = true;
+                    }
+                }
                 let source = index.source_above(page, reference.bounds[1]);
                 let at = graph.citations.len();
                 if let Some(source) = source {
@@ -126,6 +139,7 @@ impl Graph {
                     mention,
                     source,
                     resolution,
+                    by_context,
                 });
             }
         }
@@ -302,6 +316,57 @@ impl<'a> Index<'a> {
         &self.pages[at.page].items[at.index]
     }
 
+    /// The section a place on a page is in: the last heading above it.
+    fn section_at(&self, page: usize, top: f32) -> Option<Loc> {
+        (0..=page).rev().find_map(|at| {
+            self.pages[at]
+                .items
+                .iter()
+                .rposition(|item| {
+                    item.kind == Kind::Section && (at < page || item.bounds[1] <= top)
+                })
+                .map(|index| Loc { page: at, index })
+        })
+    }
+
+    /// Among objects that carry the same number, the only one in the section
+    /// of the mention, or failing that in its chapter (the first number of the
+    /// section's: "2" for "2.3").
+    fn by_context(
+        &self,
+        sections: &HashMap<Loc, Loc>,
+        spots: &[Spot],
+        page: usize,
+        top: f32,
+    ) -> Option<Spot> {
+        let here = self.section_at(page, top)?;
+        let section_of = |spot: &Spot| match spot {
+            Spot::Item(loc) => sections.get(loc).copied(),
+            Spot::Equation { .. } => None,
+        };
+        let same: Vec<&Spot> = spots
+            .iter()
+            .filter(|spot| section_of(spot) == Some(here))
+            .collect();
+        match same.len() {
+            1 => return Some(*same[0]),
+            0 => {}
+            _ => return None,
+        }
+        let chapter = |section: Loc| {
+            self.item(section)
+                .number
+                .as_deref()
+                .and_then(|number| number.split('.').next())
+        };
+        let key = chapter(here)?;
+        let same: Vec<&Spot> = spots
+            .iter()
+            .filter(|spot| section_of(spot).and_then(chapter) == Some(key))
+            .collect();
+        (same.len() == 1).then(|| *same[0])
+    }
+
     /// The last item on `page` that starts at or above `top`.
     fn source_above(&self, page: usize, top: f32) -> Option<Loc> {
         self.pages[page]
@@ -396,6 +461,55 @@ mod tests {
             .relations(Loc { page: 0, index: 0 })
             .cited_by
             .is_empty());
+    }
+
+    #[test]
+    fn a_number_that_restarts_is_resolved_by_the_section_of_the_mention() {
+        let section = |number: &str, page: u32, top: f32| {
+            let mut item = item(Kind::Section, number, page, top);
+            item.label = format!("{number} Title");
+            item
+        };
+        // Chapter 1 and chapter 2 each have an "Example 3"; section 2.2 has two.
+        let first = vec![
+            section("1.1", 0, 0.05),
+            item(Kind::Example, "3", 0, 0.3),
+            section("2.1", 0, 0.5),
+            item(Kind::Example, "3", 0, 0.6),
+        ];
+        let second = vec![
+            section("2.2", 1, 0.05),
+            item(Kind::Example, "5", 1, 0.2),
+            item(Kind::Example, "5", 1, 0.3),
+            item(Kind::Remark, "1", 1, 0.5),
+        ];
+        let cites = PageReferences {
+            mentions: vec![
+                // In 2.2: the example 3 of chapter 2 (section 2.1).
+                mention(Target::Statement(Kind::Example), "3", 1, 0.6, 0.3),
+                // Two candidates in the same section stay ambiguous.
+                mention(Target::Statement(Kind::Example), "5", 1, 0.7, 0.3),
+            ],
+            equations: Vec::new(),
+        };
+        let none = PageReferences::default();
+        let third = vec![item(Kind::Remark, "9", 2, 0.1)];
+        let pages = [
+            page(&first, &none),
+            page(&second, &cites),
+            page(&third, &none),
+        ];
+        let graph = Graph::new(&pages);
+        assert_eq!(
+            graph.citations[0].resolution,
+            Resolution::Resolved(Spot::Item(Loc { page: 0, index: 3 }))
+        );
+        assert!(graph.citations[0].by_context);
+        assert!(matches!(
+            graph.citations[1].resolution,
+            Resolution::Ambiguous(_)
+        ));
+        assert!(!graph.citations[1].by_context);
     }
 
     #[test]

@@ -405,9 +405,14 @@ fn report_references(
         }
     }
     println!(
-        "math_mentions={} resolved={} ambiguous={} unresolved={} equation_labels={equations} proofs={proofs} proof_written={written} proof_inferred={inferred} references_ms={:.2} graph_ms={:.2}",
+        "math_mentions={} resolved={} by_context={} ambiguous={} unresolved={} equation_labels={equations} proofs={proofs} proof_written={written} proof_inferred={inferred} references_ms={:.2} graph_ms={:.2}",
         graph.citations.len(),
         count(|r| matches!(r, Resolution::Resolved(_))),
+        graph
+            .citations
+            .iter()
+            .filter(|citation| citation.by_context)
+            .count(),
         count(|r| matches!(r, Resolution::Ambiguous(_))),
         count(|r| matches!(r, Resolution::Unresolved)),
         millis(reference_time),

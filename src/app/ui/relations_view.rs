@@ -150,8 +150,18 @@ impl DdPdfApp {
                         push(
                             Group::Cites,
                             (format!("{} → {label}", mention.text), page, bounds),
-                            Status::Plain,
-                            context,
+                            if citation.by_context {
+                                Status::Inferred
+                            } else {
+                                Status::Plain
+                            },
+                            if citation.by_context {
+                                format!(
+                                    "The number is used more than once; this is the only one in the same section or chapter. {context}"
+                                )
+                            } else {
+                                context
+                            },
                         );
                     }
                 }
@@ -196,7 +206,11 @@ impl DdPdfApp {
             push(
                 Group::CitedBy,
                 (title, citation.page, mention.bounds),
-                Status::Plain,
+                if citation.by_context {
+                    Status::Inferred
+                } else {
+                    Status::Plain
+                },
                 format!("…{}…", mention.context.trim()),
             );
         }
