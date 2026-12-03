@@ -7,8 +7,9 @@
 //! and text export consume.
 
 use super::HayroDocument;
+use crate::math::{FontInfo, GlyphText, RawGlyph};
 use crate::pdf::backend::normalized_rect_to_absolute;
-use hayro::hayro_interpret::font::{Glyph, GlyphRun};
+use hayro::hayro_interpret::font::{Glyph, GlyphRun, PositionedGlyph};
 use hayro::hayro_interpret::hayro_cmap::BfString;
 use hayro::hayro_interpret::hayro_syntax::page::Page;
 use hayro::hayro_interpret::util::TransformExt;
@@ -17,6 +18,7 @@ use hayro::hayro_interpret::{
     ImageDrawProps, RenderContent, SoftMask,
 };
 use hayro::kurbo::{BezPath, Point, Rect};
+use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 /// Glyph outlines use 1000 units per em. A box from the descender to the
@@ -25,63 +27,6 @@ const GLYPH_BOTTOM: f64 = -200.0;
 const GLYPH_TOP: f64 = 800.0;
 /// Advance used when a font does not report one.
 const DEFAULT_ADVANCE: f64 = 500.0;
-
-/// The Unicode text of one glyph. Nearly every glyph is a single character,
-/// which is kept inline: a page of text has tens of thousands of glyphs, and
-/// a heap string for each cost time to make and memory to cache.
-#[derive(Debug, Clone, PartialEq)]
-pub(super) enum GlyphText {
-    Char(char),
-    Text(Box<str>),
-}
-
-impl GlyphText {
-    fn new(text: String) -> Option<Self> {
-        let mut chars = text.chars();
-        match (chars.next(), chars.next()) {
-            (None, _) => None,
-            (Some(only), None) => Some(Self::Char(only)),
-            _ => Some(Self::Text(text.into_boxed_str())),
-        }
-    }
-
-    pub(super) fn chars(&self) -> GlyphChars<'_> {
-        match self {
-            Self::Char(character) => GlyphChars::One(Some(*character)),
-            Self::Text(text) => GlyphChars::Many(text.chars()),
-        }
-    }
-
-    pub(super) fn starts_with_whitespace(&self) -> bool {
-        self.chars().next().is_some_and(char::is_whitespace)
-    }
-
-    pub(super) fn is_blank(&self) -> bool {
-        self.chars().all(char::is_whitespace)
-    }
-}
-
-impl From<&str> for GlyphText {
-    fn from(text: &str) -> Self {
-        Self::new(text.to_owned()).unwrap_or(Self::Char(' '))
-    }
-}
-
-pub(super) enum GlyphChars<'a> {
-    One(Option<char>),
-    Many(std::str::Chars<'a>),
-}
-
-impl Iterator for GlyphChars<'_> {
-    type Item = char;
-
-    fn next(&mut self) -> Option<char> {
-        match self {
-            Self::One(character) => character.take(),
-            Self::Many(chars) => chars.next(),
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct PageGlyph {
@@ -116,55 +61,132 @@ impl<'a> Device<'a> for TextCollector {
     }
 }
 
-fn collect_run(run: &GlyphRun<'_, '_>, props: &DrawProps<'_>) -> Vec<PageGlyph> {
-    let mut glyphs = Vec::with_capacity(run.glyphs().len());
-    for positioned in run.glyphs() {
-        let Some(unicode) = positioned.as_unicode() else {
-            continue;
-        };
-        let text = match unicode {
-            BfString::Char(character) => Some(GlyphText::Char(character)),
-            BfString::String(text) => GlyphText::new(text),
-        };
-        let Some(text) = text else {
-            continue;
-        };
-        let glyph: &Glyph<'_> = positioned;
-        let advance = match glyph {
-            Glyph::Outline(outline) => outline.advance_width(),
-            Glyph::Type3(type3) => type3.advance_width(),
-        }
-        .map(f64::from)
-        .filter(|advance| advance.is_finite() && *advance > 0.0)
-        .unwrap_or(DEFAULT_ADVANCE);
-        let transform = props.transform * positioned.transform();
-        let corners = [
-            Point::new(0.0, GLYPH_BOTTOM),
-            Point::new(advance, GLYPH_BOTTOM),
-            Point::new(0.0, GLYPH_TOP),
-            Point::new(advance, GLYPH_TOP),
-        ]
-        .map(|corner| transform * corner);
-        let bounds = corners
-            .iter()
-            .skip(1)
-            .fold(Rect::from_points(corners[0], corners[0]), |rect, point| {
-                rect.union_pt(*point)
-            });
-        if !bounds.is_finite() || bounds.width() <= 0.0 || bounds.height() <= 0.0 {
-            continue;
-        }
-        glyphs.push(PageGlyph {
-            text,
-            bounds: [
-                bounds.x0 as f32,
-                bounds.y0 as f32,
-                bounds.x1 as f32,
-                bounds.y1 as f32,
-            ],
-        });
+/// The text, box (displayed page points) and font size of one glyph, or
+/// `None` for a glyph that shows nothing readable.
+fn glyph_box(
+    positioned: &PositionedGlyph<'_>,
+    props: &DrawProps<'_>,
+) -> Option<(GlyphText, Rect, f32)> {
+    let text = match positioned.as_unicode()? {
+        BfString::Char(character) => GlyphText::Char(character),
+        BfString::String(text) => GlyphText::new(text)?,
+    };
+    let glyph: &Glyph<'_> = positioned;
+    let advance = match glyph {
+        Glyph::Outline(outline) => outline.advance_width(),
+        Glyph::Type3(type3) => type3.advance_width(),
     }
-    glyphs
+    .map(f64::from)
+    .filter(|advance| advance.is_finite() && *advance > 0.0)
+    .unwrap_or(DEFAULT_ADVANCE);
+    let transform = props.transform * positioned.transform();
+    let corners = [
+        Point::new(0.0, GLYPH_BOTTOM),
+        Point::new(advance, GLYPH_BOTTOM),
+        Point::new(0.0, GLYPH_TOP),
+        Point::new(advance, GLYPH_TOP),
+    ]
+    .map(|corner| transform * corner);
+    let bounds = corners
+        .iter()
+        .skip(1)
+        .fold(Rect::from_points(corners[0], corners[0]), |rect, point| {
+            rect.union_pt(*point)
+        });
+    if !bounds.is_finite() || bounds.width() <= 0.0 || bounds.height() <= 0.0 {
+        return None;
+    }
+    // One em is 1000 glyph units, so the length of the em's vertical edge is
+    // the size in points.
+    let size = ((transform * Point::new(0.0, 1000.0)) - (transform * Point::ZERO)).hypot() as f32;
+    Some((text, bounds, size))
+}
+
+fn box_array(bounds: Rect) -> [f32; 4] {
+    [
+        bounds.x0 as f32,
+        bounds.y0 as f32,
+        bounds.x1 as f32,
+        bounds.y1 as f32,
+    ]
+}
+
+fn collect_run(run: &GlyphRun<'_, '_>, props: &DrawProps<'_>) -> Vec<PageGlyph> {
+    run.glyphs()
+        .iter()
+        .filter_map(|positioned| {
+            let (text, bounds, _) = glyph_box(positioned, props)?;
+            Some(PageGlyph {
+                text,
+                bounds: box_array(bounds),
+            })
+        })
+        .collect()
+}
+
+/// Like `TextCollector`, and keeps what structure detection needs besides the
+/// text: size and font of every glyph.
+#[derive(Default)]
+struct RichCollector {
+    glyphs: Vec<RawGlyph>,
+    fonts: Vec<FontInfo>,
+    font_index: HashMap<u128, u16>,
+}
+
+impl RichCollector {
+    /// The page-wide index of the font of a run. Fonts the engine can not
+    /// describe (Type 1, Type 3) have none.
+    fn font_of(&mut self, glyph: &PositionedGlyph<'_>) -> Option<u16> {
+        let Glyph::Outline(outline) = &**glyph else {
+            return None;
+        };
+        let data = outline.font_data()?;
+        if let Some(index) = self.font_index.get(&data.cache_key) {
+            return Some(*index);
+        }
+        let index = u16::try_from(self.fonts.len()).ok()?;
+        self.fonts.push(FontInfo {
+            name: data.postscript_name,
+            weight: data.weight.and_then(|weight| u16::try_from(weight).ok()),
+            italic: data.is_italic,
+        });
+        self.font_index.insert(data.cache_key, index);
+        Some(index)
+    }
+}
+
+impl<'a> Device<'a> for RichCollector {
+    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {}
+    fn push_clip_path(&mut self, _: &ClipPath) {}
+    fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode) {}
+    fn draw_image(&mut self, _: Image<'a, '_>, _: ImageDrawProps<'a>) {}
+    fn pop_clip(&mut self) {}
+    fn pop_transparency_group(&mut self) {}
+
+    fn draw_glyph_run(&mut self, run: &GlyphRun<'_, 'a>, props: DrawProps<'a>, mode: &DrawMode) {
+        let font = run.glyphs().first().and_then(|glyph| self.font_of(glyph));
+        let glyphs: Vec<RawGlyph> = run
+            .glyphs()
+            .iter()
+            .filter_map(|positioned| {
+                let (text, bounds, size) = glyph_box(positioned, &props)?;
+                Some(RawGlyph {
+                    text,
+                    bounds: box_array(bounds),
+                    size,
+                    font,
+                })
+            })
+            .collect();
+        // Fill+stroke text shows each glyph twice; record it once.
+        if matches!(mode, DrawMode::Stroke(_))
+            && !glyphs.is_empty()
+            && self.glyphs.ends_with(&glyphs)
+        {
+            return;
+        }
+        self.glyphs.extend(glyphs);
+    }
 }
 
 impl<'p> HayroDocument<'p> {
@@ -186,6 +208,33 @@ impl<'p> HayroDocument<'p> {
             let mut collector = TextCollector::default();
             interpret_page(page, &mut context, &mut collector);
             collector.glyphs
+        }))
+        .ok()
+    }
+}
+
+impl<'p> HayroDocument<'p> {
+    /// Interprets one page for structure detection: glyphs with their size and
+    /// font, and the fonts of the page. Not cached; it is meant to run once
+    /// per page in the background.
+    pub(super) fn page_rich_glyphs(
+        &self,
+        page: &Page<'p>,
+    ) -> Option<(Vec<RawGlyph>, Vec<FontInfo>)> {
+        let [width, height] = Self::page_size(page);
+        let mut settings = self.settings.clone();
+        settings.render_content = RenderContent::PAGE;
+        catch_unwind(AssertUnwindSafe(|| {
+            let mut context = Context::new(
+                page.initial_transform(true).to_kurbo(),
+                Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
+                &self.text_cache,
+                page.xref(),
+                settings,
+            );
+            let mut collector = RichCollector::default();
+            interpret_page(page, &mut context, &mut collector);
+            (collector.glyphs, collector.fonts)
         }))
         .ok()
     }

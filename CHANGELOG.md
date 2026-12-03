@@ -2,6 +2,8 @@
 
 ## Unreleased — Split columns and page labels
 
+- Developer: `src/math/` turns a page's glyphs into lines and blocks in reading order (columns, headings, equation numbers); `ddpdf --bench file.pdf --math-extract [--out DIR]` reports its cost and writes pages with the boxes drawn on them. Nothing in the reader uses it yet.
+
 - **Split columns** (Settings → Reading, View → Split columns, or the `V` key) replaces Two-column pages. Each two-column page becomes virtual pages that behave like normal pages: a title, abstract or wide figure across both columns is one full-width page, and the columns below it are a left page and a right page. The page counter shows the page label plus `L` or `R` (`5L`, `5R`; a full-width part shows just `5`). Continuous mode scrolls as if the document had one column; Single, Facing and Book work on the virtual pages too (Facing and Book pair consecutive ones). Search, links, text selection, Go To (type `5L`, `iii`, `Cover`) and the reading position follow the parts. Pages without two columns stay whole. A running header and footer are not part of the parts. The old `V` cycling (whole, left, right) is gone; settings saved with it still load.
 - **Page labels**: the page counter, the status bar, Go To and Properties use the PDF's own page labels (`i`, `ii`, `iii` for front matter, `Cover`, prefixed appendix numbers) instead of the physical page number when the document has them.
 - **Colour modes merged**: Math Dark is now Smart Dark (graph lines and coloured terms are lifted on the dark surface) and Math Paper is Warm Paper; Adaptive Inversion stays. The Appearance list has six modes; settings saved with the old names still load.

@@ -345,6 +345,19 @@ impl PdfDocumentBackend for HayroDocument<'_> {
         Some(text::page_text(&glyphs, normalized_rect, width, height))
     }
 
+    fn extract_page(&self, page_index: usize) -> Option<crate::math::ExtractedPage> {
+        let page = self.page(page_index)?;
+        let [width, height] = Self::page_size(page);
+        let (glyphs, fonts) = self.page_rich_glyphs(page)?;
+        Some(crate::math::build_page(
+            page_index as u32,
+            width,
+            height,
+            glyphs,
+            fonts,
+        ))
+    }
+
     fn save_attachment(&self, index: u16, destination: &Path) -> Result<String, String> {
         self.write_attachment(usize::from(index), destination)
     }
