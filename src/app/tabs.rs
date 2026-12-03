@@ -204,6 +204,7 @@ impl DdPdfApp {
         self.page_links.remove(&closed_path);
         self.margins.forget_document(&closed_path);
         self.structure.forget_document(&closed_path);
+        self.notes.forget_document(&closed_path);
         if self.tabs.is_empty() {
             self.active_tab = None;
             self.document_path = None;

@@ -217,6 +217,12 @@ pub enum PdfEvent {
         page_index: usize,
         bounds: Option<ContentBounds>,
     },
+    /// The text inside a note's anchor; `None` when the page cannot be read.
+    AnchorText {
+        generation: u64,
+        note: u64,
+        text: Option<String>,
+    },
     /// The structure found on a page; `None` when the page has no text to read
     /// (a scan, a blank page, a page that cannot be read).
     StructureExtracted {

@@ -13,6 +13,7 @@ enum RowAction {
     Retype(Kind),
     ToggleConfirmed,
     ToggleHidden,
+    AddNote,
 }
 
 /// One visible row, copied out so the list can change the state while drawing.
@@ -106,6 +107,10 @@ impl DdPdfApp {
                                 }
                             }
                             ui.separator();
+                            if ui.button("Add note").clicked() {
+                                chosen = Some((row.at, RowAction::AddNote));
+                                ui.close_menu();
+                            }
                             let confirm = if row.confirmed {
                                 "Unconfirm"
                             } else {
@@ -149,6 +154,10 @@ impl DdPdfApp {
         }
         if let Some((at, action)) = chosen {
             if let Some(item) = self.structure.item(&path, at).cloned() {
+                if matches!(action, RowAction::AddNote) {
+                    self.add_note_to_structure(&item, item.bounds);
+                    return;
+                }
                 self.structure.correct(&path, &item, |entry| match action {
                     RowAction::Retype(kind) => {
                         entry.kind = (kind != item.kind).then_some(kind);
@@ -156,6 +165,7 @@ impl DdPdfApp {
                     }
                     RowAction::ToggleConfirmed => entry.confirmed = !entry.confirmed,
                     RowAction::ToggleHidden => entry.hidden = !entry.hidden,
+                    RowAction::AddNote => {}
                 });
             }
         }
