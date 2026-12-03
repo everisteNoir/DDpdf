@@ -210,9 +210,9 @@ impl DdPdfApp {
             for (view, icon, tip) in [
                 (SidebarMode::Thumbnails, Icon::Pages, "Pages"),
                 (SidebarMode::Outline, Icon::Outline, "Outline"),
+                (SidebarMode::Structure, Icon::Structure, "Structure"),
                 (SidebarMode::Favorites, Icon::Star, "Favorites"),
                 (SidebarMode::Search, Icon::Search, "Search results"),
-                (SidebarMode::Structure, Icon::Structure, "Structure"),
                 (SidebarMode::Notes, Icon::Note, "Notes"),
             ] {
                 if icon_button(ui, p, icon, size, expanded && mode == view, tip).clicked() {

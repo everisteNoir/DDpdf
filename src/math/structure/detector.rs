@@ -154,6 +154,23 @@ fn ends_in_page_number(text: &str) -> bool {
             .is_some_and(|before| before.chars().any(char::is_alphabetic))
 }
 
+/// Whether `next` stands right under `line`, both in a large size: a chapter
+/// number set above its title.
+fn is_stacked(line: &TextLine, next: &TextLine, body: f32) -> bool {
+    let size = |line: &TextLine| {
+        line.spans
+            .iter()
+            .map(|span| span.font_size)
+            .fold(0.0, f32::max)
+    };
+    let height = (line.bounds[3] - line.bounds[1]).max(1.0);
+    let gap = next.bounds[1] - line.bounds[3];
+    size(line) >= HEADING_SIZE * body
+        && (size(line) - size(next)).abs() < 0.15 * size(line)
+        && gap > -0.5 * height
+        && gap < 4.0 * height
+}
+
 /// Whether `next` continues `line` on the same baseline, to its right, not
 /// further than a few em away.
 fn is_beside(line: &TextLine, next: &TextLine, body: f32) -> bool {
@@ -439,7 +456,7 @@ fn heading(
         Some((next, title))
             if !first.is_empty()
                 && first.chars().all(|c| c.is_ascii_digit() || c == '.')
-                && is_beside(line, next, body) =>
+                && (is_beside(line, next, body) || is_stacked(line, next, body)) =>
         {
             format!("{first} {title}")
         }
@@ -778,6 +795,29 @@ mod tests {
             ("1 Supported by a grant", 7.0),
         ])
         .is_empty());
+    }
+
+    #[test]
+    fn a_chapter_number_above_its_title_in_large_type_is_one_heading() {
+        let body = (
+            "body text that sets the size of the page and then some more",
+            10.0,
+        );
+        let found = items(&[
+            body,
+            body,
+            body,
+            body,
+            ("2", 17.2),
+            ("Solution of systems of linear equations", 17.2),
+        ]);
+        assert!(
+            found.iter().any(
+                |item| item.label == "2 Solution of systems of linear equations"
+                    && item.confidence == Confidence::High
+            ),
+            "{found:?}"
+        );
     }
 
     #[test]

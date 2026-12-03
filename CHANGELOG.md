@@ -13,6 +13,9 @@
 - **More references found.** A number in brackets with no word before it ("(12.45)", "by (1) and (2)") links to the equation of that number; an equation numbered at the end of its own line ("… , (1.9)") is found; "Chapter 4" links to a chapter heading numbered "4" (also one that is only in the running head).
 - **Take a peek on the PDF's own links** now shows the entry, statement or equation that starts at the place the link lands, instead of a wide part of the page.
 - **Structure view no longer lists sections** (they are in the Outline view).
+- **Chapters start on the page that opens them.** A chapter number in large type above its title ("2", then "Solution of systems …" below it) is one heading, so the contents and "Chapter 2" links go to the opening page rather than to the first page with the running head.
+- **Equation numbers after dots** ("k = 0, 1, 2, . . . , (1.17)") and numbers of display equations that run close to the right edge are found as labels. The take-a-peek of a PDF's own link to a bibliography entry no longer shows the whole page when the entry numbers stand in a column of their own.
+- **Sidebar:** Outline and Structure are now side by side.
 - The stored index has a new format, so a document is read once more.
 
 ## Unreleased — Magnifier

@@ -79,6 +79,8 @@ const EQUATION_WORDS: [&str; 6] = [
     "phuong trinh",
 ];
 const EQUATION_RIGHT_EDGE: f32 = 0.62;
+/// A line starting this far in from the left edge is a display, not prose.
+const DISPLAY_INDENT: f32 = 0.2;
 const CONTEXT_CHARS: usize = 36;
 const TEXT_CHARS: usize = 60;
 /// Headers and footers are not text that cites.
@@ -95,10 +97,15 @@ pub fn find_references(page: &ExtractedPage, items: &[MathItem]) -> PageReferenc
                 continue;
             }
             let text = line.text();
+            let labels = found.equations.len();
+            // "k = 0, 1, 2, . . . , (1.17)" has dots like a contents line but
+            // ends in a number in brackets, which a contents line does not.
             if has_leader_dots(&text) {
+                if text.trim_end().ends_with(')') {
+                    equation_label(page, &all_lines, line, &text, &mut found.equations);
+                }
                 continue;
             }
-            let labels = found.equations.len();
             equation_label(page, &all_lines, line, &text, &mut found.equations);
             let before = found.mentions.len();
             mentions(page, line, &text, items, &mut found.mentions);
@@ -297,8 +304,18 @@ fn bibliography_entries(page: &ExtractedPage, lines: &[&TextLine]) -> Vec<BibEnt
             .collect::<Vec<_>>()
             .join(" ");
         let mut previous = first;
+        // The next entry starts at its label: when the labels stand in a column
+        // of their own, the lines below this entry's text may be that entry's.
+        let next_label = kept
+            .iter()
+            .map(|(other, ..)| lines[*other].bounds[1])
+            .filter(|top| *top > label.bounds[1] + 0.5 * (label.bounds[3] - label.bounds[1]))
+            .fold(f32::MAX, f32::min);
         for next in lines[first_index + 1..].iter().copied() {
             let height = (previous.bounds[3] - previous.bounds[1]).max(1.0);
+            if next.bounds[1] >= next_label - 0.5 * height {
+                break;
+            }
             let gap = next.bounds[1] - previous.bounds[3];
             // The text goes on at the same edge, or further in.
             let off_edge = if *alone {
@@ -827,7 +844,11 @@ fn trailing_equation_label(
     let label = chars_box(line, open, chars.len());
     let previous = chars_box(line, before, before + 1);
     let height = (line.bounds[3] - line.bounds[1]).max(1.0);
-    if label[0] - previous[2] < 2.0 * height || normalise(label, page)[2] < 0.75 {
+    // A line of prose reaches the right edge from the left margin; a display
+    // equation is set in from it, so a narrow gap is enough there.
+    let set_in = normalise(line.bounds, page)[0] >= DISPLAY_INDENT;
+    let wanted = if set_in { 0.5 } else { 2.0 };
+    if label[0] - previous[2] < wanted * height || normalise(label, page)[2] < 0.75 {
         return;
     }
     out.push(EquationLabel {
@@ -917,6 +938,37 @@ mod tests {
         // The box covers the mention, on the page.
         let [x0, _, x1, _] = refs.mentions[0].bounds;
         assert!(x0 > 0.1 && x1 > x0 && x1 < 0.5, "{x0} {x1}");
+    }
+
+    #[test]
+    fn entries_whose_labels_stand_in_a_column_do_not_swallow_the_next_ones() {
+        let refs = found(&[
+            ("References", 50.0, 100.0),
+            ("1.", 50.0, 130.0),
+            ("2.", 50.0, 150.0),
+            ("3.", 50.0, 170.0),
+            (
+                "Author A. Title of one, J. Math. 2001, 5, 1-10.",
+                90.0,
+                130.0,
+            ),
+            (
+                "Author B. Title of two, J. Math. 2002, 6, 1-10.",
+                90.0,
+                150.0,
+            ),
+            (
+                "Author C. Title of three, J. Math. 2003, 7, 1-10.",
+                90.0,
+                170.0,
+            ),
+        ]);
+        assert_eq!(refs.entries.len(), 3);
+        // Each entry is one line high, not down to the end of the list.
+        assert!(refs
+            .entries
+            .iter()
+            .all(|e| e.bounds[3] - e.bounds[1] < 0.03));
     }
 
     #[test]
@@ -1198,5 +1250,16 @@ mod tests {
         assert_eq!(refs.equations.len(), 1);
         assert_eq!(refs.equations[0].number, "2.7");
         assert!(refs.equations[0].text.starts_with("f(x)"));
+    }
+
+    #[test]
+    fn a_label_after_dots_in_the_equation_is_still_a_label() {
+        // Dots like a contents line, but the line ends in a bracketed number.
+        let refs = found(&[(
+            "xk+1 = ln(xk + 2) , k = 0, 1, 2, . . . , (1.17)",
+            300.0,
+            200.0,
+        )]);
+        assert!(refs.equations.iter().any(|label| label.number == "1.17"));
     }
 }
