@@ -217,7 +217,8 @@ pub enum PdfEvent {
         page_index: usize,
         bounds: Option<ContentBounds>,
     },
-    /// The structure found on a page; `None` when the page cannot be read.
+    /// The structure found on a page; `None` when the page has no text to read
+    /// (a scan, a blank page, a page that cannot be read).
     StructureExtracted {
         generation: u64,
         page_index: usize,

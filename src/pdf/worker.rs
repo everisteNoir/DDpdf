@@ -475,8 +475,10 @@ impl WorkerQueues {
                 generation,
                 page_index,
             } => {
+                // A page with no text of its own (a scan) is not read at all.
                 let items = document
                     .extract_page(page_index)
+                    .filter(crate::math::structure::has_text)
                     .map(|page| crate::math::structure::detect_page(&page));
                 let _ = event_tx.send(PdfEvent::StructureExtracted {
                     generation,

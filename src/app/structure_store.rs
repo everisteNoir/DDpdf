@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Bump when the detector changes what it reports for a page.
-pub(super) const DETECTOR_VERSION: u32 = 1;
+pub(super) const DETECTOR_VERSION: u32 = 2;
 /// Files of each sort kept; the least recently written go first.
 const KEPT_FILES: usize = 200;
 /// Larger files are not read (a damaged or foreign file).
@@ -23,7 +23,7 @@ const MAX_FILE_BYTES: u64 = 16 << 20;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) enum StoredPage {
     Unknown,
-    /// The page could not be read (a scan, a damaged page).
+    /// The page has no text to read (a scan, a blank or a damaged page).
     Unreadable,
     Items(Vec<MathItem>),
 }

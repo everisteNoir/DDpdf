@@ -8,7 +8,7 @@
 mod detector;
 mod labels;
 
-pub use self::detector::detect_page;
+pub use self::detector::{detect_page, has_text};
 
 use serde::{Deserialize, Serialize};
 

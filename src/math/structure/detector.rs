@@ -31,6 +31,21 @@ struct Statement {
     weak_stop: bool,
 }
 
+/// Fewer characters than this make a page a picture with a page number, not
+/// text to read: a scan with no text layer of its own.
+const MIN_TEXT_CHARS: usize = 40;
+
+/// Whether the page has text worth reading (not a scan, not a blank page).
+pub fn has_text(page: &ExtractedPage) -> bool {
+    page.blocks
+        .iter()
+        .flat_map(|block| &block.lines)
+        .flat_map(|line| &line.spans)
+        .map(|span| span.text.chars().count())
+        .sum::<usize>()
+        >= MIN_TEXT_CHARS
+}
+
 /// Every section and statement of a page, top to bottom in reading order.
 pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
     let body = body_size(page);
@@ -619,6 +634,15 @@ mod tests {
         // Lower-case text beside it is a sentence about the word, not a statement.
         let items = found("Theorem", "is used here");
         assert!(items.iter().all(|item| item.confidence != Confidence::High));
+    }
+
+    #[test]
+    fn a_page_with_only_a_page_number_has_no_text() {
+        let page = |glyphs| build_page(0, 600.0, 800.0, glyphs, Vec::new());
+        assert!(!has_text(&page(Vec::new())));
+        assert!(!has_text(&page(line("123", 300.0, 760.0, 10.0))));
+        let text = "A page of ordinary text, long enough to be read as such.";
+        assert!(has_text(&page(line(text, 50.0, 100.0, 10.0))));
     }
 
     #[test]

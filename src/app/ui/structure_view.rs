@@ -59,8 +59,12 @@ impl DdPdfApp {
             ui.add_space(6.0);
             if done < total || total == 0 {
                 ui.label("Reading the pages…");
-            } else if unreadable == total {
-                ui.label("This document has no text to read (a scan?).");
+            } else if unreadable * 10 >= total * 9 {
+                ui.label("This looks like a scanned document: its pages have no text layer.");
+                ui.small("Recognising text in images is not available yet.");
+            } else if unreadable > 0 {
+                ui.label("Nothing recognised with this filter.");
+                ui.small(format!("{unreadable} of {total} pages have no text layer."));
             } else {
                 ui.label("Nothing recognised with this filter.");
             }
