@@ -110,7 +110,6 @@ pub struct TextLine {
 }
 
 impl TextLine {
-    #[cfg(test)]
     pub fn text(&self) -> String {
         self.spans.iter().map(|span| span.text.as_str()).collect()
     }

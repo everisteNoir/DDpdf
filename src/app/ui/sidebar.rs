@@ -101,6 +101,7 @@ impl DdPdfApp {
                             SidebarMode::Search => self.search_sidebar(ui),
                             SidebarMode::Attachments => self.attachments_sidebar(ui),
                             SidebarMode::Signatures => self.signatures_sidebar(ui),
+                            SidebarMode::Structure => self.structure_sidebar(ui),
                         }
                     });
                 }
@@ -210,6 +211,7 @@ impl DdPdfApp {
                 (SidebarMode::Outline, Icon::Outline, "Outline"),
                 (SidebarMode::Favorites, Icon::Star, "Favorites"),
                 (SidebarMode::Search, Icon::Search, "Search results"),
+                (SidebarMode::Structure, Icon::Structure, "Structure"),
             ] {
                 if icon_button(ui, p, icon, size, expanded && mode == view, tip).clicked() {
                     self.settings.sidebar_mode = view;

@@ -9,6 +9,7 @@ mod panels;
 mod reading_settings;
 mod settings_panel;
 mod sidebar;
+mod structure_view;
 pub(in crate::app) mod theme;
 mod title_bar;
 mod toolbar;

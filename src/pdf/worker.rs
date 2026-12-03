@@ -25,6 +25,10 @@ pub(super) enum Request {
         generation: u64,
         page_index: usize,
     },
+    ExtractStructure {
+        generation: u64,
+        page_index: usize,
+    },
     Render(PdfRenderRequest),
     Search {
         generation: u64,
@@ -173,6 +177,14 @@ impl PdfWorker {
     /// Asks for the content bounds of a page (background priority).
     pub fn analyze_content(&self, generation: u64, page_index: usize) -> Result<(), String> {
         self.queue_details_request(Request::AnalyzeContent {
+            generation,
+            page_index,
+        })
+    }
+
+    /// Asks for the mathematical structure of a page (background priority).
+    pub fn extract_structure(&self, generation: u64, page_index: usize) -> Result<(), String> {
+        self.queue_details_request(Request::ExtractStructure {
             generation,
             page_index,
         })
@@ -459,6 +471,19 @@ impl WorkerQueues {
                     bounds,
                 });
             }
+            Request::ExtractStructure {
+                generation,
+                page_index,
+            } => {
+                let items = document
+                    .extract_page(page_index)
+                    .map(|page| crate::math::structure::detect_page(&page));
+                let _ = event_tx.send(PdfEvent::StructureExtracted {
+                    generation,
+                    page_index,
+                    items,
+                });
+            }
             Request::LoadSignatures { generation } => {
                 let signatures = document.signatures();
                 let _ = event_tx.send(PdfEvent::SignaturesLoaded {
@@ -605,6 +630,7 @@ impl Request {
             | Request::LoadAttachments { generation }
             | Request::LoadSignatures { generation }
             | Request::AnalyzeContent { generation, .. }
+            | Request::ExtractStructure { generation, .. }
             | Request::Search { generation, .. }
             | Request::ExtractText { generation, .. }
             | Request::ExportText { generation, .. }

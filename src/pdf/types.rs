@@ -217,6 +217,12 @@ pub enum PdfEvent {
         page_index: usize,
         bounds: Option<ContentBounds>,
     },
+    /// The structure found on a page; `None` when the page cannot be read.
+    StructureExtracted {
+        generation: u64,
+        page_index: usize,
+        items: Option<Vec<crate::math::structure::MathItem>>,
+    },
     SearchCompleted {
         generation: u64,
         search_id: u64,

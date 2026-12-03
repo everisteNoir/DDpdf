@@ -28,6 +28,7 @@ impl DdPdfApp {
                     if let Some(path) = self.document_path.clone() {
                         // Requests sent to an earlier open of this document are gone.
                         self.margins.forget_outstanding(&path);
+                        self.structure.forget_outstanding(&path);
                     }
                     self.restore_margin_analysis();
                     if let Some(index) = self.active_tab {
@@ -233,6 +234,14 @@ impl DdPdfApp {
                     bounds,
                 } if generation == self.generation => {
                     self.record_content_analysis(page_index, bounds);
+                    ctx.request_repaint();
+                }
+                PdfEvent::StructureExtracted {
+                    generation,
+                    page_index,
+                    items,
+                } if generation == self.generation => {
+                    self.record_structure(page_index, items);
                     ctx.request_repaint();
                 }
                 PdfEvent::PageRenderFailed { request, message }

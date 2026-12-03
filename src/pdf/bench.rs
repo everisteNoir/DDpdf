@@ -263,6 +263,8 @@ fn bench_math_extract(
     let mut times = Vec::new();
     let (mut blocks, mut lines, mut spans, mut no_text, mut failed) = (0_usize, 0, 0, 0, 0);
     let (mut fonts, mut spans_with_font) = (0_usize, 0_usize);
+    let mut found: Vec<crate::math::structure::MathItem> = Vec::new();
+    let mut detect_time = Duration::ZERO;
     for page_index in 0..pages {
         let started = Instant::now();
         let page = document.extract_page(page_index);
@@ -272,6 +274,9 @@ fn bench_math_extract(
             continue;
         };
         no_text += usize::from(page.status == ExtractionStatus::NoText);
+        let detect_started = Instant::now();
+        found.extend(crate::math::structure::detect_page(&page));
+        detect_time += detect_started.elapsed();
         blocks += page.blocks.len();
         fonts += page.fonts.len();
         for block in &page.blocks {
@@ -303,6 +308,32 @@ fn bench_math_extract(
         millis(percentile(&times, 0.95)),
         millis(times.last().copied().unwrap_or_default()),
     );
+    use crate::math::structure::{Confidence, Kind};
+    let count = |kind: Kind| found.iter().filter(|item| item.kind == kind).count();
+    let kinds: Vec<String> = Kind::ALL
+        .iter()
+        .map(|kind| format!("{}={}", kind.label().to_lowercase(), count(*kind)))
+        .collect();
+    let level = |level: Confidence| found.iter().filter(|item| item.confidence == level).count();
+    println!(
+        "math_items={} high={} medium={} low={} {} detect_ms={:.2}",
+        found.len(),
+        level(Confidence::High),
+        level(Confidence::Medium),
+        level(Confidence::Low),
+        kinds.join(" "),
+        millis(detect_time)
+    );
+    for item in found.iter().take(40) {
+        println!(
+            "item page={} {:?} {:?} {:?} {:?}",
+            item.page + 1,
+            item.kind,
+            item.confidence,
+            item.label,
+            item.evidence.chars().take(60).collect::<String>()
+        );
+    }
     Ok(())
 }
 
