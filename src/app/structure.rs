@@ -279,6 +279,7 @@ impl StructureState {
         };
         let running = document.running_heads();
         let mut started = HashSet::new();
+        let mut chapters = HashSet::new();
         let mut found = Vec::new();
         for (page, entry) in document.pages.iter().enumerate() {
             let PageStructure::Items(items) = entry else {
@@ -301,6 +302,25 @@ impl StructureState {
                     && !started.insert(item.label.as_str())
                 {
                     continue;
+                }
+                // "2.3" under a chapter "2" that was never found as a heading:
+                // the chapter is added at the first section of it, so the
+                // sections are grouped instead of all standing at one level.
+                let number = item.number.as_deref().unwrap_or("");
+                let chapter = number
+                    .split('.')
+                    .next()
+                    .filter(|first| !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()));
+                if let Some(chapter) = chapter {
+                    if item.depth <= 1 {
+                        chapters.insert(chapter);
+                    } else if chapters.insert(chapter) {
+                        found.push(OutlineEntry {
+                            title: format!("Chapter {chapter}"),
+                            page_index: Some(page),
+                            depth: 1,
+                        });
+                    }
                 }
                 found.push(OutlineEntry {
                     title: item.label.clone(),
@@ -617,6 +637,7 @@ mod tests {
         let path = Path::new("book.pdf");
         let mut deep = item(Kind::Section, 2, 0.3, Confidence::Medium);
         deep.depth = 2;
+        deep.number = Some("2.3".to_owned());
         let state = state_with(
             path,
             vec![
@@ -632,10 +653,35 @@ mod tests {
         );
         let entries = state.contents(path);
         let pages: Vec<Option<usize>> = entries.iter().map(|entry| entry.page_index).collect();
-        assert_eq!(pages, vec![Some(0), Some(2)]);
+        // Section 2.3 stands under chapter 2, which no heading gave: it is
+        // added at the section, with the same page.
+        assert_eq!(pages, vec![Some(0), Some(2), Some(2)]);
         assert_eq!(entries[0].title, "Section 0");
-        assert_eq!((entries[0].depth, entries[1].depth), (0, 2));
+        assert_eq!(entries[1].title, "Chapter 2");
+        assert_eq!(
+            (entries[0].depth, entries[1].depth, entries[2].depth),
+            (0, 1, 2)
+        );
         assert!(state.contents(Path::new("other.pdf")).is_empty());
+    }
+
+    #[test]
+    fn a_chapter_that_has_its_own_heading_is_not_added_again() {
+        let path = Path::new("book.pdf");
+        let mut chapter = item(Kind::Section, 0, 0.1, Confidence::High);
+        chapter.number = Some("2".to_owned());
+        chapter.label = "2 Groups".to_owned();
+        chapter.depth = 1;
+        let mut section = item(Kind::Section, 0, 0.5, Confidence::High);
+        section.number = Some("2.1".to_owned());
+        section.depth = 2;
+        let state = state_with(path, vec![PageStructure::Items(vec![chapter, section])]);
+        let titles: Vec<String> = state
+            .contents(path)
+            .into_iter()
+            .map(|entry| entry.title)
+            .collect();
+        assert_eq!(titles, ["2 Groups", "Section 0"]);
     }
 
     #[test]

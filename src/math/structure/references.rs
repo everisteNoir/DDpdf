@@ -319,10 +319,54 @@ fn bibliography_entries(page: &ExtractedPage, lines: &[&TextLine]) -> Vec<BibEnt
     entries
 }
 
-/// The numbers of a bracket's content: "12", "3, 5, 7", "4-6". Lists of two
-/// numbers are left out: "[0, 1]" and "[1, 2]" are intervals as often as
-/// citations. Each is a number, where it starts and where it ends in `chars`.
-fn citation_numbers(chars: &[char], from: usize, to: usize) -> Option<Vec<(String, usize, usize)>> {
+/// Words after which "[1, 2]" is an interval ("on the interval [1, 2]").
+const INTERVAL_WORDS: [&str; 5] = ["over", "interval", "intervals", "into", "onto"];
+
+/// The last word ending before `at`, lower case, and where it starts.
+fn word_before(chars: &[char], at: usize) -> Option<(String, usize)> {
+    let end = chars[..at]
+        .iter()
+        .rposition(|c| !c.is_whitespace())
+        .map(|index| index + 1)?;
+    let start = chars[..end]
+        .iter()
+        .rposition(|c| !c.is_alphabetic())
+        .map_or(0, |index| index + 1);
+    (start < end).then(|| {
+        (
+            chars[start..end].iter().collect::<String>().to_lowercase(),
+            start,
+        )
+    })
+}
+
+/// Whether what stands before `at` says that a bracket there is an interval or
+/// an expression: a sign, one of the words above, or a variable and "in" ("t in").
+fn reads_as_interval(chars: &[char], at: usize) -> bool {
+    let Some(last) = chars[..at].iter().rev().find(|c| !c.is_whitespace()) else {
+        return false;
+    };
+    if !last.is_alphabetic() {
+        return !matches!(last, ',' | ';' | '.' | ')' | ':');
+    }
+    match word_before(chars, at) {
+        Some((word, start)) if word == "in" => {
+            word_before(chars, start).is_some_and(|(variable, _)| variable.chars().count() == 1)
+        }
+        Some((word, _)) => INTERVAL_WORDS.contains(&word.as_str()),
+        None => false,
+    }
+}
+
+/// The numbers of a bracket's content: "12", "3, 5, 7", "4-6", and whether it
+/// is a list of exactly two numbers ("[1, 2]": an interval as often as two
+/// citations). Each is a number, where it starts and where it ends in `chars`.
+#[allow(clippy::type_complexity)]
+fn citation_numbers(
+    chars: &[char],
+    from: usize,
+    to: usize,
+) -> Option<(Vec<(String, usize, usize)>, bool)> {
     let mut numbers = Vec::new();
     let mut items = 0;
     let mut ranges = 0;
@@ -364,7 +408,7 @@ fn citation_numbers(chars: &[char], from: usize, to: usize) -> Option<Vec<(Strin
             _ => return None,
         }
     }
-    (items != 2 || ranges > 0).then_some(numbers)
+    Some((numbers, items == 2 && ranges == 0))
 }
 
 /// "[12]", "[3, 5, 7]" and "[4-6]" in running text: each number is a mention
@@ -393,9 +437,12 @@ fn citations(
         };
         let begin = at;
         at = close + 1;
-        let Some(numbers) = citation_numbers(&chars, begin + 1, close) else {
+        let Some((numbers, pair)) = citation_numbers(&chars, begin + 1, close) else {
             continue;
         };
+        if pair && reads_as_interval(&chars, begin) {
+            continue;
+        }
         let single = numbers.len() == 1;
         let is_label = begin == first_visible
             && entries.iter().any(|entry| {
@@ -839,8 +886,13 @@ mod tests {
             ["3", "5", "7"]
         );
         assert_eq!(citation_numbers_of("see [4-6] and [9]"), ["4", "6", "9"]);
-        // Two numbers: an interval as often as two citations.
+        // Two numbers: citations unless what stands before says "interval".
+        assert_eq!(citation_numbers_of("see [3, 5] for details"), ["3", "5"]);
+        assert_eq!(citation_numbers_of("as shown in [1,2] it is"), ["1", "2"]);
+        assert_eq!(citation_numbers_of("based on [1, 2] we prove"), ["1", "2"]);
         assert!(citation_numbers_of("on the interval [1, 2] we have").is_empty());
+        assert!(citation_numbers_of("for t in [1, 2] we have").is_empty());
+        assert!(citation_numbers_of("so f(x) = [1, 2] there").is_empty());
         assert!(citation_numbers_of("for t in [0, 1] and [0]").is_empty());
         // Right after a letter: an index; with letters inside: not numbers.
         assert!(citation_numbers_of("the entry x[1] and [a, b] and [1a]").is_empty());
