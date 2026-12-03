@@ -21,6 +21,7 @@ mod tabs;
 mod tests;
 mod ui;
 mod ui_bench;
+mod views;
 mod worker_events;
 
 pub use self::ui_bench::mark_process_start;
@@ -30,7 +31,7 @@ use self::assets::{
 };
 use self::layout::{
     restored_continuous_scroll_offset, scroll_offset_after_hand_drag,
-    zoom_anchor_scroll_offset_at_pointer,
+    zoom_anchor_scroll_offset_at_pointer, RowMetrics,
 };
 use self::render_cache::{render_oversample, tile_raster_dimensions, visible_tile_specs, OnScreen};
 use self::shortcuts::{find_shortcut_conflict, shortcut_hint, shortcut_pressed};
@@ -38,6 +39,7 @@ use self::ui::icons::{icon_button, paint_icon, Icon};
 use self::ui::theme::{
     apply_theme, compact_font, divider, paint_classic_control, text_font, Palette,
 };
+use self::views::{Analysed, PageView, PageViews};
 use crate::color::{ColorMode, ColorOptions};
 use crate::pdf::{
     safe_attachment_filename, AttachmentInfo, ColorOptionsKey, CropKey, OutlineEntry, PdfEvent,
@@ -46,9 +48,9 @@ use crate::pdf::{
 use crate::settings::{
     any_session_window_in_use, claim_session_window, load_session_window, load_session_windows,
     new_session_window_id, remove_session_window, save_session_window, AppIconVariant, AppSettings,
-    ColumnFocus, DocumentPageState, FavoritePage, PageLayout, SessionClaim, SessionTabState,
-    SessionWindowState, ShortcutAction, ShortcutBinding, ShortcutKey, SidebarMode, SmartMarginMode,
-    UiStyle, UiTheme, SESSION_WINDOW_ARGUMENT,
+    DocumentPageState, FavoritePage, PageLayout, SessionClaim, SessionTabState, SessionWindowState,
+    ShortcutAction, ShortcutBinding, ShortcutKey, SidebarMode, SmartMarginMode, UiStyle, UiTheme,
+    SESSION_WINDOW_ARGUMENT,
 };
 use eframe::egui::{self, Color32, ColorImage, Rect, TextureHandle, TextureOptions, Vec2};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -123,6 +125,8 @@ struct OpenTab {
 #[derive(Debug, Clone, Copy)]
 struct TextSelection {
     page_index: usize,
+    /// The view (column or band) the selection was made in.
+    slot: usize,
     bounds: [f32; 4],
 }
 
@@ -156,7 +160,16 @@ pub struct DdPdfApp {
     document_ready: bool,
     page_sizes: Vec<[f32; 2]>,
     page_sizes_known: Vec<bool>,
+    /// The label of each page of the open document, as the PDF names them.
+    page_labels: Vec<String>,
     page_index: usize,
+    /// Which of the views of the current page is shown (0 = the first).
+    view_part: usize,
+    /// The pages as the layouts see them (see `views`).
+    views: PageViews,
+    views_key: Option<(bool, usize, u64, u64)>,
+    /// The text of the page box in the dock.
+    page_field: String,
     page_pan_offset: Vec2,
     generation: u64,
     texture_cache: HashMap<TextureKey, TextureHandle>,
@@ -175,7 +188,8 @@ pub struct DdPdfApp {
     page_links: HashMap<PathBuf, HashMap<usize, Vec<PdfLinkArea>>>,
     details_requested_mask: u8,
     details_loaded_mask: u8,
-    pending_scroll_to_page: Option<usize>,
+    /// Scroll the continuous view to the row of this view (the current one).
+    pending_scroll_to_slot: Option<usize>,
     pending_tab_scroll_offset: Option<Vec2>,
     pending_tab_scroll_fraction: Option<f32>,
     last_target_width: i32,
@@ -204,7 +218,7 @@ pub struct DdPdfApp {
     space_pan_used: bool,
     // Keep the same document location anchored when continuous-page geometry changes on zoom.
     last_continuous_scroll_offset: Vec2,
-    last_continuous_row_stride: f32,
+    last_continuous_rows: RowMetrics,
     last_continuous_slot_width: f32,
     last_continuous_content_width: f32,
     // The non-continuous reader uses the same pointer-anchored zoom in its page spread.
@@ -326,7 +340,12 @@ impl DdPdfApp {
             document_ready: false,
             page_sizes: Vec::new(),
             page_sizes_known: Vec::new(),
+            page_labels: Vec::new(),
             page_index: 0,
+            view_part: 0,
+            views: PageViews::default(),
+            views_key: None,
+            page_field: String::new(),
             page_pan_offset: Vec2::ZERO,
             generation: 0,
             texture_cache: HashMap::new(),
@@ -345,7 +364,7 @@ impl DdPdfApp {
             page_links: HashMap::new(),
             details_requested_mask: 0,
             details_loaded_mask: 0,
-            pending_scroll_to_page: None,
+            pending_scroll_to_slot: None,
             pending_tab_scroll_offset: None,
             pending_tab_scroll_fraction: None,
             last_target_width: 1200,
@@ -372,7 +391,7 @@ impl DdPdfApp {
             pan_last_pointer: None,
             space_pan_used: false,
             last_continuous_scroll_offset: Vec2::ZERO,
-            last_continuous_row_stride: 0.0,
+            last_continuous_rows: RowMetrics::default(),
             last_continuous_slot_width: 0.0,
             last_continuous_content_width: 0.0,
             last_spread_scroll_offset: Vec2::ZERO,
@@ -510,6 +529,7 @@ impl eframe::App for DdPdfApp {
         }
         self.on_screen = std::mem::take(&mut self.drawing);
         self.poll_worker(ctx);
+        self.refresh_views();
         self.handle_input(ctx);
         if self.applied_fullscreen_mode != Some(self.fullscreen_mode) {
             self.applied_fullscreen_mode = Some(self.fullscreen_mode);

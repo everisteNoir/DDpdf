@@ -340,6 +340,7 @@ pub(super) fn worker_main(
                         generation,
                         page_count: document.page_count(),
                         first_page_size: document.first_page_size(),
+                        page_labels: document.page_labels(),
                     });
                     after_session = queues.serve(Some(document), generation, engine.name());
                 });

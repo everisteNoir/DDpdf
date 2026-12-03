@@ -27,7 +27,7 @@ impl DdPdfApp {
                     egui::Stroke::new(2.0_f32, p.stroke),
                 );
                 if self.page_count > 0 {
-                    let read = (self.page_index + 1) as f32 / self.page_count as f32;
+                    let read = (self.current_slot() + 1) as f32 / self.slot_count().max(1) as f32;
                     let end = full.left() + full.width() * read.clamp(0.0, 1.0);
                     ui.painter().hline(
                         full.left()..=end,
@@ -87,12 +87,13 @@ impl DdPdfApp {
                             ui.label(dot());
                             ui.label(number(format!(
                                 "Page {} of {}",
-                                self.page_index + 1,
+                                self.view_label(self.current_slot()),
                                 self.page_count
                             )));
                             ui.label(dot());
-                            let read =
-                                (self.page_index + 1) as f32 / self.page_count as f32 * 100.0;
+                            let read = (self.current_slot() + 1) as f32
+                                / self.slot_count().max(1) as f32
+                                * 100.0;
                             ui.label(number(format!("{read:.0}% read")));
                             ui.label(dot());
                             let zoom = if self.settings.fit_width {

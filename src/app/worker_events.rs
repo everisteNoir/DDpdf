@@ -19,8 +19,10 @@ impl DdPdfApp {
                     generation,
                     page_count,
                     first_page_size,
+                    page_labels,
                 } if generation == self.generation => {
                     self.page_count = page_count;
+                    self.page_labels = page_labels;
                     self.thumbnail_followed = None;
                     self.document_ready = true;
                     if let Some(path) = self.document_path.clone() {

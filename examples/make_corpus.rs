@@ -1357,6 +1357,77 @@ fn damaged_files(base: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
 
 // ---------------------------------------------------------------------------
 
+/// A two-column article for Split columns: a title and abstract across the
+/// page, columns, a wide figure across both columns, and columns again.
+fn two_column() -> Vec<u8> {
+    let mut doc = Doc::new();
+    let font = doc.font("Times-Roman");
+    let resources = format!("{LETTER} /Resources << /Font << /F1 {font} 0 R >> >>");
+    let lines = |seed: usize, count: usize, chars: usize| -> Vec<String> {
+        (0..count)
+            .map(|line| sentence(seed * 100 + line).chars().take(chars).collect())
+            .collect()
+    };
+    let columns = |seed: usize, top: f32, count: usize| {
+        let mut out = text_block("F1", 11.0, 54.0, top, 13.0, &lines(seed, count, 38));
+        out.extend(text_block(
+            "F1",
+            11.0,
+            320.0,
+            top,
+            13.0,
+            &lines(seed + 1, count, 38),
+        ));
+        out
+    };
+    // First page: title and abstract across, then two columns.
+    let mut content = text_block(
+        "F1",
+        22.0,
+        90.0,
+        730.0,
+        26.0,
+        &[
+            "A title that runs across both columns".into(),
+            "of a two-column paper".into(),
+        ],
+    );
+    content.extend(text_block("F1", 11.0, 90.0, 692.0, 13.0, &lines(90, 6, 85)));
+    content.extend(columns(1, 590.0, 34));
+    doc.page(&resources, content);
+    // Following pages: columns only, and a page with a wide figure between them.
+    for page in 2..5 {
+        doc.page(&resources, columns(page * 2, 740.0, 54));
+    }
+    let mut content = columns(11, 740.0, 20);
+    content.extend(
+        b"0.5 w 60 440 492 120 re S 60 440 m 552 560 l S
+",
+    );
+    content.extend(text_block("F1", 10.0, 90.0, 425.0, 12.0, &lines(95, 2, 85)));
+    content.extend(columns(13, 395.0, 26));
+    doc.page(&resources, content);
+    doc.finish("", None)
+}
+
+/// Page labels for the page counter: an unnumbered cover, roman front matter,
+/// then arabic pages from 1, and an appendix with a prefix.
+fn page_labels() -> Vec<u8> {
+    let mut doc = Doc::new();
+    let font = doc.font("Helvetica");
+    for page in 0..10 {
+        let lines: Vec<String> = (0..30).map(|line| sentence(page * 100 + line)).collect();
+        doc.page(
+            &format!("{LETTER} /Resources << /Font << /F1 {font} 0 R >> >>"),
+            text_block("F1", 11.0, 54.0, 740.0, 13.5, &lines),
+        );
+    }
+    doc.finish(
+        "/PageLabels << /Nums [0 << /P (Cover) >> 1 << /S /r >> 3 << /S /D >> 8 << /S /D /P (A-) /St 1 >>] >>",
+        None,
+    )
+}
+
 fn main() {
     let Some(directory) = std::env::args_os().nth(1).map(PathBuf::from) else {
         eprintln!("usage: make_corpus <output-dir>");
@@ -1368,6 +1439,8 @@ fn main() {
     let mut files: Vec<(String, Vec<u8>)> = vec![
         ("simple-text.pdf".to_owned(), simple.clone()),
         ("math-pages.pdf".to_owned(), math_pages()),
+        ("two-column.pdf".to_owned(), two_column()),
+        ("page-labels.pdf".to_owned(), page_labels()),
         ("fonts-mixed.pdf".to_owned(), fonts_mixed()),
         ("fonts-nonembedded.pdf".to_owned(), fonts_nonembedded()),
         ("vector-heavy.pdf".to_owned(), vector_heavy()),
@@ -1430,6 +1503,8 @@ mod tests {
         assert!(damaged
             .iter()
             .any(|(name, data)| *name == "bad-empty.pdf" && data.is_empty()));
+        assert_eq!(two_column()[..5], *b"%PDF-");
+        assert_eq!(page_labels()[..5], *b"%PDF-");
         assert_eq!(fonts_mixed()[..5], *b"%PDF-");
         assert_eq!(transparency()[..5], *b"%PDF-");
         assert_eq!(annotations_forms()[..5], *b"%PDF-");

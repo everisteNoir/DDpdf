@@ -114,7 +114,7 @@ impl DdPdfApp {
         } else {
             Some(restored_offset)
         };
-        self.pending_scroll_to_page = needs_page_based_restore.then_some(tab_last_page);
+        self.pending_scroll_to_slot = needs_page_based_restore.then_some(tab_last_page);
         self.pending_tab_scroll_fraction = if self.settings.continuous && !needs_page_based_restore
         {
             row_fraction
@@ -137,7 +137,7 @@ impl DdPdfApp {
         self.pan_last_pointer = None;
         self.space_pan_used = false;
         self.last_continuous_scroll_offset = restored_offset;
-        self.last_continuous_row_stride = 0.0;
+        self.last_continuous_rows = RowMetrics::default();
         self.last_continuous_slot_width = 0.0;
         self.last_continuous_content_width = 0.0;
         self.last_spread_scroll_offset = restored_offset;
@@ -220,7 +220,7 @@ impl DdPdfApp {
             self.attachments.clear();
             self.signatures.clear();
             self.page_links.clear();
-            self.pending_scroll_to_page = None;
+            self.pending_scroll_to_slot = None;
             self.generation = self.generation.wrapping_add(1);
             if let Some(worker) = self.worker.as_ref() {
                 let _ = worker.close(self.generation);
@@ -324,10 +324,10 @@ impl DdPdfApp {
                 tab.last_page = self.page_index;
                 tab.page_count = self.page_count;
                 tab.scroll_offset = [scroll.x.max(0.0), scroll.y.max(0.0)];
-                if self.settings.continuous && self.last_continuous_row_stride > 0.0 {
-                    let row_fraction = (scroll.y / self.last_continuous_row_stride)
-                        .fract()
-                        .clamp(0.0, 1.0);
+                if self.settings.continuous && self.last_continuous_rows.is_valid() {
+                    let (row, within) = self.last_continuous_rows.row_at(scroll.y);
+                    let row_fraction =
+                        (within / self.last_continuous_rows.height(row)).clamp(0.0, 1.0);
                     tab.continuous_row_fraction = Some(row_fraction);
                 }
             }

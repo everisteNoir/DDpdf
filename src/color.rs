@@ -5,24 +5,24 @@ use serde::{Deserialize, Serialize};
 pub enum ColorMode {
     #[default]
     Original,
+    /// Light text on a dark surface; dark graph lines and coloured terms are
+    /// lifted until they read (`math_dark` in older settings).
+    #[serde(alias = "math_dark")]
     SmartDark,
+    #[serde(alias = "math_paper")]
     WarmPaper,
     FullInvert,
     Custom,
-    MathDark,
-    MathPaper,
     AdaptiveInvert,
 }
 
 impl ColorMode {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 6] = [
         Self::Original,
         Self::SmartDark,
         Self::WarmPaper,
         Self::FullInvert,
         Self::Custom,
-        Self::MathDark,
-        Self::MathPaper,
         Self::AdaptiveInvert,
     ];
 
@@ -33,8 +33,6 @@ impl ColorMode {
             Self::WarmPaper => "Warm Paper",
             Self::FullInvert => "Full Invert",
             Self::Custom => "Custom",
-            Self::MathDark => "Math Dark",
-            Self::MathPaper => "Math Paper",
             Self::AdaptiveInvert => "Adaptive Inversion",
         }
     }
@@ -132,15 +130,7 @@ fn transform_chunk(
             }
         };
     }
-    per_mode!(
-        SmartDark,
-        WarmPaper,
-        FullInvert,
-        Custom,
-        MathDark,
-        MathPaper,
-        AdaptiveInvert
-    );
+    per_mode!(SmartDark, WarmPaper, FullInvert, Custom, AdaptiveInvert);
 }
 
 fn pack(rgb: [u8; 3]) -> u32 {
@@ -180,7 +170,7 @@ struct ToneTables {
     /// Smart Dark's mid-gray ramp; Warm Paper and Custom's blend between
     /// foreground and background.
     values: [[u8; 3]; 256],
-    /// Math Dark: how far a coloured pixel of each luminance is lifted towards
+    /// Smart Dark: how far a coloured pixel of each luminance is lifted towards
     /// white, as a 16-bit fraction.
     lift: [u32; 256],
 }
@@ -192,9 +182,7 @@ impl ToneTables {
             let luminance = luminance as u8;
             *entry = match mode {
                 ColorMode::SmartDark => {
-                    let value =
-                        (34.0 + (255.0 - f32::from(luminance)) * 0.69).clamp(34.0, 210.0) as u8;
-                    [value; 3]
+                    map_neutral_tone([0; 3], luminance, SMART_DARK_BACKGROUND, SMART_DARK_TEXT)
                 }
                 ColorMode::WarmPaper => {
                     map_neutral_tone([0; 3], luminance, [246, 239, 220], [65, 53, 39])
@@ -202,20 +190,14 @@ impl ToneTables {
                 ColorMode::Custom => {
                     map_neutral_tone([0; 3], luminance, options.background_rgb, options.text_rgb)
                 }
-                ColorMode::MathDark => {
-                    map_neutral_tone([0; 3], luminance, MATH_DARK_BACKGROUND, MATH_DARK_TEXT)
-                }
-                ColorMode::MathPaper => {
-                    map_neutral_tone([0; 3], luminance, MATH_PAPER_BACKGROUND, MATH_PAPER_TEXT)
-                }
                 ColorMode::Original | ColorMode::FullInvert | ColorMode::AdaptiveInvert => [0; 3],
             };
         }
         let mut lift = [0_u32; 256];
-        for (luminance, entry) in lift.iter_mut().enumerate().take(MATH_DARK_MIN_LUMINANCE) {
+        for (luminance, entry) in lift.iter_mut().enumerate().take(SMART_DARK_MIN_LUMINANCE) {
             let rest = 255 - luminance as u32;
             *entry =
-                (((MATH_DARK_MIN_LUMINANCE as u32 - luminance as u32) << 16) + rest / 2) / rest;
+                (((SMART_DARK_MIN_LUMINANCE as u32 - luminance as u32) << 16) + rest / 2) / rest;
         }
         Self { values, lift }
     }
@@ -238,30 +220,16 @@ fn transform_pixel(
     match mode {
         ColorMode::Original => source,
         ColorMode::FullInvert => [255 - source[0], 255 - source[1], 255 - source[2]],
+        ColorMode::WarmPaper | ColorMode::Custom => {
+            if options.preserve_color_pixels && chroma > 24 {
+                source
+            } else {
+                tables.values[usize::from(luminance)]
+            }
+        }
         ColorMode::SmartDark => {
             if options.preserve_color_pixels && chroma > 24 {
-                source
-            } else if luminance >= 242 && chroma <= 18 {
-                [27, 30, 36]
-            } else if luminance <= 105 && chroma <= 20 {
-                let lift = 218_u8.saturating_add(luminance / 5);
-                [lift, lift, lift.saturating_sub(5)]
-            } else if chroma <= 20 {
-                tables.values[usize::from(luminance)]
-            } else {
-                source
-            }
-        }
-        ColorMode::WarmPaper | ColorMode::Custom | ColorMode::MathPaper => {
-            if options.preserve_color_pixels && chroma > 24 {
-                source
-            } else {
-                tables.values[usize::from(luminance)]
-            }
-        }
-        ColorMode::MathDark => {
-            if options.preserve_color_pixels && chroma > 24 {
-                math_dark_accent(source, luminance, tables)
+                smart_dark_accent(source, luminance, tables)
             } else {
                 tables.values[usize::from(luminance)]
             }
@@ -270,20 +238,18 @@ fn transform_pixel(
     }
 }
 
-const MATH_DARK_BACKGROUND: [u8; 3] = [24, 27, 33];
-const MATH_DARK_TEXT: [u8; 3] = [228, 228, 222];
-const MATH_PAPER_BACKGROUND: [u8; 3] = [250, 247, 238];
-const MATH_PAPER_TEXT: [u8; 3] = [28, 28, 32];
+const SMART_DARK_BACKGROUND: [u8; 3] = [24, 27, 33];
+const SMART_DARK_TEXT: [u8; 3] = [228, 228, 222];
 
-/// Luminance below which Math Dark lifts a coloured pixel.
-const MATH_DARK_MIN_LUMINANCE: usize = 150;
+/// Luminance below which Smart Dark lifts a coloured pixel.
+const SMART_DARK_MIN_LUMINANCE: usize = 150;
 
 /// A coloured pixel (a graph line, a highlighted term) on the dark surface:
 /// dark saturated colours are lifted towards white until they read, keeping
 /// their hue; bright saturated fills are dimmed so they do not glare.
 #[inline(always)]
-fn math_dark_accent(source: [u8; 3], luminance: u8, tables: &ToneTables) -> [u8; 3] {
-    if usize::from(luminance) < MATH_DARK_MIN_LUMINANCE {
+fn smart_dark_accent(source: [u8; 3], luminance: u8, tables: &ToneTables) -> [u8; 3] {
+    if usize::from(luminance) < SMART_DARK_MIN_LUMINANCE {
         let lift = tables.lift[usize::from(luminance)];
         source.map(|c| {
             let c = u32::from(c);
@@ -348,34 +314,35 @@ mod tests {
     fn smart_dark_maps_white_page_to_dark_surface() {
         let mut pixels = [255, 255, 255, 255];
         transform_rgba(&mut pixels, ColorMode::SmartDark, ColorOptions::default());
-        assert_eq!(pixels, [27, 30, 36, 255]);
+        assert_eq!(pixels, [24, 27, 33, 255]);
     }
 
     #[test]
-    fn smart_dark_can_preserve_saturated_pixels() {
-        let mut pixels = [210, 60, 40, 255];
+    fn smart_dark_keeps_mid_bright_saturated_pixels() {
+        // A mid-bright colour passes unchanged; without the option it is toned.
+        let mut pixels = [200, 170, 40, 255];
         transform_rgba(&mut pixels, ColorMode::SmartDark, ColorOptions::default());
-        assert_eq!(pixels, [210, 60, 40, 255]);
+        assert_eq!(pixels, [200, 170, 40, 255]);
     }
 
     #[test]
-    fn math_dark_lifts_dark_colours_keeps_hue_and_dims_bright_fills() {
-        let tables = ToneTables::new(ColorMode::MathDark, ColorOptions::default());
-        let dark_blue = math_dark_accent([20, 30, 160], 40, &tables);
+    fn smart_dark_lifts_dark_colours_keeps_hue_and_dims_bright_fills() {
+        let tables = ToneTables::new(ColorMode::SmartDark, ColorOptions::default());
+        let dark_blue = smart_dark_accent([20, 30, 160], 40, &tables);
         assert!(dark_blue[2] > dark_blue[0] && dark_blue[2] > dark_blue[1]);
         assert!(dark_blue.iter().map(|&c| u32::from(c)).sum::<u32>() > 20 + 30 + 160 + 150);
-        let yellow = math_dark_accent([255, 255, 80], 240, &tables);
+        let yellow = smart_dark_accent([255, 255, 80], 240, &tables);
         assert!(yellow[0] < 255 && yellow[2] < 80);
         assert_eq!(
-            math_dark_accent([200, 120, 40], 160, &tables),
+            smart_dark_accent([200, 120, 40], 160, &tables),
             [200, 120, 40]
         );
     }
 
     /// The fixed-point lift stays within one level of the formula it implements.
     #[test]
-    fn math_dark_accent_matches_its_formula_within_one_level() {
-        let tables = ToneTables::new(ColorMode::MathDark, ColorOptions::default());
+    fn smart_dark_accent_matches_its_formula_within_one_level() {
+        let tables = ToneTables::new(ColorMode::SmartDark, ColorOptions::default());
         for luminance in 0..=255_u8 {
             for source in [
                 [0, 0, 0],
@@ -393,7 +360,7 @@ mod tests {
                 } else {
                     source
                 };
-                let actual = math_dark_accent(source, luminance, &tables);
+                let actual = smart_dark_accent(source, luminance, &tables);
                 for (a, e) in actual.iter().zip(expected) {
                     assert!(
                         a.abs_diff(e) <= 1,
@@ -402,6 +369,14 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn settings_saved_with_the_math_modes_still_load() {
+        let mode = |name: &str| serde_json::from_str::<ColorMode>(&format!("\"{name}\"")).unwrap();
+        assert_eq!(mode("math_dark"), ColorMode::SmartDark);
+        assert_eq!(mode("math_paper"), ColorMode::WarmPaper);
+        assert_eq!(mode("adaptive_invert"), ColorMode::AdaptiveInvert);
     }
 
     #[test]
@@ -429,22 +404,6 @@ mod tests {
         match mode {
             ColorMode::Original => source,
             ColorMode::FullInvert => [255 - source[0], 255 - source[1], 255 - source[2]],
-            ColorMode::SmartDark => {
-                if options.preserve_color_pixels && chroma > 24 {
-                    source
-                } else if luminance >= 242 && chroma <= 18 {
-                    [27, 30, 36]
-                } else if luminance <= 105 && chroma <= 20 {
-                    let lift = 218_u8.saturating_add(luminance / 5);
-                    [lift, lift, lift.saturating_sub(5)]
-                } else if chroma <= 20 {
-                    let value =
-                        (34.0 + (255.0 - f32::from(luminance)) * 0.69).clamp(34.0, 210.0) as u8;
-                    [value, value, value]
-                } else {
-                    source
-                }
-            }
             ColorMode::WarmPaper => {
                 if options.preserve_color_pixels && chroma > 24 {
                     source
@@ -459,18 +418,11 @@ mod tests {
                     map_neutral_tone(source, luminance, options.background_rgb, options.text_rgb)
                 }
             }
-            ColorMode::MathPaper => {
+            ColorMode::SmartDark => {
                 if options.preserve_color_pixels && chroma > 24 {
-                    source
+                    smart_dark_accent(source, luminance, tables)
                 } else {
-                    map_neutral_tone(source, luminance, MATH_PAPER_BACKGROUND, MATH_PAPER_TEXT)
-                }
-            }
-            ColorMode::MathDark => {
-                if options.preserve_color_pixels && chroma > 24 {
-                    math_dark_accent(source, luminance, tables)
-                } else {
-                    map_neutral_tone(source, luminance, MATH_DARK_BACKGROUND, MATH_DARK_TEXT)
+                    map_neutral_tone(source, luminance, SMART_DARK_BACKGROUND, SMART_DARK_TEXT)
                 }
             }
             ColorMode::AdaptiveInvert => adaptive_invert(source, luminance),

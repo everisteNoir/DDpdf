@@ -3,23 +3,33 @@
 use crate::app::*;
 
 impl DdPdfApp {
+    /// Goes to a page (its first view).
     pub(in crate::app) fn set_page(&mut self, page_index: usize, remember: bool) {
         if self.page_count == 0 {
             return;
         }
-        let target = self.normalize_page_start(page_index.min(self.page_count - 1));
-        if target != self.page_index {
+        let slot = self.views.first_slot(page_index.min(self.page_count - 1));
+        self.set_slot(slot, remember);
+    }
+
+    /// Goes to a view: a page, or one column or band of it.
+    pub(in crate::app) fn set_slot(&mut self, slot: usize, remember: bool) {
+        if self.page_count == 0 || self.slot_count() == 0 {
+            return;
+        }
+        let target = self.normalize_page_start(slot.min(self.slot_count() - 1));
+        if target != self.current_slot() {
             if remember {
-                self.back_history.push(self.page_index);
+                self.back_history.push(self.current_slot());
                 if self.back_history.len() > 100 {
                     self.back_history.remove(0);
                 }
                 self.forward_history.clear();
             }
-            self.page_index = target;
+            self.set_current_slot(target);
             if self
                 .text_selection
-                .is_some_and(|selection| selection.page_index != target)
+                .is_some_and(|selection| selection.page_index != self.page_index)
             {
                 self.text_selection = None;
                 self.text_selection_dragging = false;
@@ -28,76 +38,107 @@ impl DdPdfApp {
         }
     }
 
-    pub(in crate::app) fn normalize_page_start(&self, page_index: usize) -> usize {
+    /// Spreads start on an even view (or the cover alone) in the facing
+    /// layouts. The "pages" counted here are views.
+    pub(in crate::app) fn normalize_page_start(&self, slot: usize) -> usize {
         match self.settings.layout {
-            PageLayout::Single => page_index,
-            PageLayout::Facing | PageLayout::Book if self.settings.facing_step_one => page_index,
-            PageLayout::Facing => (page_index / 2) * 2,
+            PageLayout::Single => slot,
+            PageLayout::Facing | PageLayout::Book if self.settings.facing_step_one => slot,
+            PageLayout::Facing => (slot / 2) * 2,
             PageLayout::Book => {
-                if page_index == 0 {
+                if slot == 0 {
                     0
                 } else {
-                    1 + ((page_index - 1) / 2) * 2
+                    1 + ((slot - 1) / 2) * 2
                 }
             }
         }
     }
 
+    /// Puts the current view on the start of its spread again (after the
+    /// layout changed).
+    pub(in crate::app) fn normalize_current_slot(&mut self) {
+        let slot = self.normalize_page_start(self.current_slot());
+        self.set_current_slot(slot);
+    }
+
     pub(in crate::app) fn go_to_page(&mut self, page_index: usize) {
         self.set_page(page_index, true);
+        self.scroll_to_current_slot();
+    }
+
+    /// Goes to the view of a page that holds a point of it (a search hit).
+    pub(in crate::app) fn go_to_page_at(&mut self, page_index: usize, x: f32, y: f32) {
+        if self.page_count == 0 {
+            return;
+        }
+        let slot = self
+            .views
+            .slot_at(page_index.min(self.page_count - 1), x, y);
+        self.go_to_slot(slot);
+    }
+
+    pub(in crate::app) fn go_to_slot(&mut self, slot: usize) {
+        self.set_slot(slot, true);
+        self.scroll_to_current_slot();
+    }
+
+    fn scroll_to_current_slot(&mut self) {
         if self.settings.continuous && self.page_count > 0 {
-            self.pending_scroll_to_page = Some(self.page_index);
+            self.pending_scroll_to_slot = Some(self.current_slot());
         }
     }
 
     pub(in crate::app) fn next_page(&mut self) {
-        if self.page_count == 0 || self.step_column(true) {
+        if self.page_count == 0 {
             return;
         }
+        let current = self.current_slot();
         let step = match self.settings.layout {
             PageLayout::Single => 1,
             PageLayout::Facing | PageLayout::Book if self.settings.facing_step_one => 1,
             PageLayout::Facing => 2,
-            PageLayout::Book if self.page_index == 0 => 1,
+            PageLayout::Book if current == 0 => 1,
             PageLayout::Book => 2,
         };
-        self.go_to_page((self.page_index + step).min(self.page_count - 1));
+        self.go_to_slot((current + step).min(self.slot_count() - 1));
     }
 
     pub(in crate::app) fn previous_page(&mut self) {
-        if self.page_count == 0 || self.step_column(false) {
+        if self.page_count == 0 {
             return;
         }
+        let current = self.current_slot();
         let target = match self.settings.layout {
-            PageLayout::Single => self.page_index.saturating_sub(1),
+            PageLayout::Single => current.saturating_sub(1),
             PageLayout::Facing | PageLayout::Book if self.settings.facing_step_one => {
-                self.page_index.saturating_sub(1)
+                current.saturating_sub(1)
             }
-            PageLayout::Facing => self.page_index.saturating_sub(2),
-            PageLayout::Book if self.page_index <= 1 => 0,
-            PageLayout::Book => self.page_index.saturating_sub(2),
+            PageLayout::Facing => current.saturating_sub(2),
+            PageLayout::Book if current <= 1 => 0,
+            PageLayout::Book => current.saturating_sub(2),
         };
-        self.go_to_page(target);
+        self.go_to_slot(target);
     }
 
     pub(in crate::app) fn history_back(&mut self) {
         if let Some(target) = self.back_history.pop() {
-            self.forward_history.push(self.page_index);
-            self.set_page(target, false);
+            self.forward_history.push(self.current_slot());
+            self.set_slot(target, false);
         }
     }
 
     pub(in crate::app) fn history_forward(&mut self) {
         if let Some(target) = self.forward_history.pop() {
-            self.back_history.push(self.page_index);
-            self.set_page(target, false);
+            self.back_history.push(self.current_slot());
+            self.set_slot(target, false);
         }
     }
 
     pub(in crate::app) fn set_layout(&mut self, layout: PageLayout) {
         if self.settings.layout != layout {
             self.settings.layout = layout;
-            self.page_index = self.normalize_page_start(self.page_index);
+            self.normalize_current_slot();
             self.save_active_page();
             self.invalidate_render_cache();
         }

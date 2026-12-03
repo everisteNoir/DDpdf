@@ -160,16 +160,16 @@ impl DdPdfApp {
         }
     }
 
-    pub(in crate::app) fn texture_key(&self, page_index: usize, target_width: i32) -> TextureKey {
+    pub(in crate::app) fn texture_key(&self, view: PageView, target_width: i32) -> TextureKey {
         TextureKey {
             document_path: self.document_path.clone().unwrap_or_default(),
-            page_index,
+            page_index: view.page,
             target_width,
             color_mode: self.settings.color_mode,
             color_options: self.color_options().into(),
-            rotation_quarters: self.effective_rotation_for_page(page_index),
+            rotation_quarters: self.effective_rotation_for_page(view.page),
             mirror_pages: self.settings.mirror_pages,
-            crop: self.crop_for_page(page_index),
+            crop: self.crop_for_view(view),
         }
     }
 
@@ -181,24 +181,24 @@ impl DdPdfApp {
     ) -> TextureKey {
         TextureKey {
             crop: None,
-            ..self.texture_key(page_index, target_width)
+            ..self.texture_key(PageView::whole(page_index), target_width)
         }
     }
 
     pub(in crate::app) fn tile_texture_key(
         &self,
-        page_index: usize,
+        view: PageView,
         tile: PdfTileSpec,
     ) -> TileTextureKey {
         TileTextureKey {
             document_path: self.document_path.clone().unwrap_or_default(),
-            page_index,
+            page_index: view.page,
             tile,
             color_mode: self.settings.color_mode,
             color_options: self.color_options().into(),
-            rotation_quarters: self.effective_rotation_for_page(page_index),
+            rotation_quarters: self.effective_rotation_for_page(view.page),
             mirror_pages: self.settings.mirror_pages,
-            crop: self.crop_for_page(page_index),
+            crop: self.crop_for_view(view),
         }
     }
 
@@ -301,7 +301,7 @@ impl DdPdfApp {
         if !self.settings.smart_prefetch {
             return;
         }
-        let current_row = self.row_for_page(self.page_index);
+        let current_row = self.row_for_slot(self.current_slot());
         // Warm the row in the direction the reader is moving.
         if current_row != self.prefetch_row {
             self.prefetch_direction = if current_row > self.prefetch_row {
@@ -329,8 +329,8 @@ impl DdPdfApp {
         } else {
             self.last_target_width
         };
-        for page in self.pages_for_row(next_row) {
-            let key = self.texture_key(page, prefetch_width);
+        for slot in self.pages_for_row(next_row) {
+            let key = self.texture_key(self.views.view(slot), prefetch_width);
             self.drawing.textures.insert(key.clone());
             self.request_prefetch_texture(&key);
         }

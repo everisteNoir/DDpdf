@@ -236,8 +236,8 @@ impl DdPdfApp {
                                 });
                         });
                         if changed {
-                            self.page_index = self.normalize_page_start(self.page_index);
-                            self.pending_scroll_to_page = Some(self.page_index);
+                            self.normalize_current_slot();
+                            self.pending_scroll_to_slot = Some(self.current_slot());
                             self.invalidate_render_cache();
                         }
                         // Margins, spacing and quality change what is shown but not

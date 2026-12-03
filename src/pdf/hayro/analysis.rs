@@ -13,7 +13,7 @@
 //! From the same raster it splits off a running header and footer and spots
 //! two-column text. All results are fractions of the page.
 
-use crate::pdf::ContentBounds;
+use crate::pdf::{Band, ContentBounds, MAX_BANDS};
 
 /// Width of the raster the page is analysed at.
 pub(super) const ANALYSIS_WIDTH: i32 = 480;
@@ -93,33 +93,71 @@ pub(super) fn analyze(
 
     // A title or abstract spanning the page hides the gap in the upper rows,
     // so the lower part of the body is looked at too.
-    let gap = column_gap(&body_columns, width).or_else(|| {
-        let lower_start = body_rows.0 + (body_rows.1 - body_rows.0) * 35 / 100;
-        let lower = column_counts(&mask, width, lower_start, body_rows.1);
-        column_gap(&lower, width)
-    });
-    let two_columns = gap.is_some();
-    // Where the columns start, and whether anything below that spans both of
-    // them (a wide figure or equation): then a single column cannot be shown
-    // without cutting it.
-    let columns = gap.map(|(start, length)| {
-        let gap = start..start + length;
-        let top = column_top(&mask, width, body_rows, &gap);
-        let rows = body_rows.1.saturating_sub(top) + 1;
-        let spanning = (top..=body_rows.1)
-            .filter(|y| row_spans_gap(&mask, width, *y, &gap))
-            .count();
-        (top, spanning * 50 <= rows)
-    });
+    let gap = column_gap(&body_columns, width)
+        .or_else(|| {
+            let lower_start = body_rows.0 + (body_rows.1 - body_rows.0) * 35 / 100;
+            let lower = column_counts(&mask, width, lower_start, body_rows.1);
+            column_gap(&lower, width)
+        })
+        // A wide figure or equation in the middle of the page fills the gap
+        // for its own rows: look at the rows that have a gap of their own.
+        .or_else(|| {
+            let rows_with_gap = rows_with_a_gap(&mask, width, &rows, body_rows, &body_columns);
+            let mut profile = vec![0_u32; width];
+            let mut with_gap = 0_usize;
+            for (row, has_gap) in &rows_with_gap {
+                if *has_gap {
+                    with_gap += 1;
+                    for (count, &inked) in profile
+                        .iter_mut()
+                        .zip(&mask[row * width..(row + 1) * width])
+                    {
+                        *count += u32::from(inked);
+                    }
+                }
+            }
+            let ink_rows = rows_with_gap.len().max(1);
+            // Most of the page must be columns for this to be one.
+            (with_gap * 100 >= ink_rows * 40)
+                .then(|| column_gap(&profile, width))
+                .flatten()
+        });
+    // The body as bands of full width and of two columns.
+    let bands = gap
+        .map(|(start, length)| {
+            column_bands(
+                &mask,
+                width,
+                &rows,
+                body_rows,
+                &(start..start + length),
+                height,
+            )
+        })
+        .unwrap_or_default();
+    let two_columns = bands.iter().any(|(_, _, columns)| *columns);
+    let mut band_list = [Band::default(); MAX_BANDS];
+    let band_count = if bands.len() <= MAX_BANDS && two_columns {
+        for (slot, (top, bottom, columns)) in band_list.iter_mut().zip(&bands) {
+            *slot = Band {
+                top: *top as f32 / h,
+                bottom: *bottom as f32 / h,
+                columns: *columns,
+            };
+        }
+        bands.len()
+    } else {
+        0
+    };
     Some(ContentBounds {
         rect,
         body: body_box,
         ink: ink as f32 / (width * height) as f32,
         columns: if two_columns { 2 } else { 1 },
-        column_top: columns.map_or(0.0, |(top, _)| top as f32 / h),
-        split: columns
-            .and_then(|(_, clean)| clean.then_some(gap))
-            .flatten()
+        bands: band_list,
+        band_count: band_count as u8,
+        split: gap
+            .filter(|_| two_columns)
             .map(|(start, length)| (start as f32 + length as f32 / 2.0) / width as f32),
     })
 }
@@ -308,20 +346,106 @@ fn body_rect(
     ])
 }
 
-/// The row (in raster rows) where two-column text starts: just below the last
-/// row in the upper part of the body that has ink inside the gap between the
-/// columns, which only something spanning both columns has.
-fn column_top(
+/// For each row of the body, whether its ink leaves a gap in the middle of
+/// the page: the rows of two columns (or of one column of two), as opposed to
+/// the rows of something that spans the page.
+fn rows_with_a_gap(
     mask: &[u8],
     width: usize,
+    rows: &[u32],
+    body_rows: (usize, usize),
+    body_columns: &[u32],
+) -> Vec<(usize, bool)> {
+    let Some(first) = body_columns.iter().position(|count| *count > 0) else {
+        return Vec::new();
+    };
+    let last = body_columns
+        .iter()
+        .rposition(|count| *count > 0)
+        .unwrap_or(first);
+    let span = last - first + 1;
+    let (from, to) = (first + span * 35 / 100, first + span * 65 / 100);
+    let minimum_gap = ((width as f32 * 0.02) as usize).max(3);
+    (body_rows.0..=body_rows.1)
+        .filter(|row| rows[*row] > 0)
+        .map(|row| {
+            let line = &mask[row * width..(row + 1) * width];
+            let (mut run, mut longest) = (0, 0);
+            for &inked in &line[from..=to.min(width - 1)] {
+                run = if inked == 0 { run + 1 } else { 0 };
+                longest = longest.max(run);
+            }
+            (row, longest >= minimum_gap)
+        })
+        .collect()
+}
+
+/// Divides the body into bands, top to bottom, as `(top, bottom, columns)` in
+/// raster rows (the boundaries lie halfway between the ink of neighbours): a
+/// row with ink in the gap between the columns belongs to something that
+/// spans both (a title, a wide figure or equation), the others to the two
+/// columns. A sliver of either kind is absorbed by its neighbours, since it
+/// could not be shown on its own.
+fn column_bands(
+    mask: &[u8],
+    width: usize,
+    rows: &[u32],
     body_rows: (usize, usize),
     gap: &std::ops::Range<usize>,
-) -> usize {
-    let upper_end = body_rows.0 + (body_rows.1 - body_rows.0) * 35 / 100;
-    (body_rows.0..=upper_end)
-        .rev()
-        .find(|y| row_spans_gap(mask, width, *y, gap))
-        .map_or(body_rows.0, |y| y + 2)
+    height: usize,
+) -> Vec<(usize, usize, bool)> {
+    // Runs of rows with ink: (first row, last row, is two columns).
+    let mut runs: Vec<(usize, usize, bool)> = Vec::new();
+    for row in (body_rows.0..=body_rows.1).filter(|row| rows[*row] > 0) {
+        let columns = !row_spans_gap(mask, width, row, gap);
+        match runs.last_mut() {
+            Some(run) if run.2 == columns => run.1 = row,
+            _ => runs.push((row, row, columns)),
+        }
+    }
+    let thin_full = (height / 80).max(3);
+    let thin_columns = (height / 30).max(5);
+    // The thinnest run (against its own limit) is absorbed first: two thin
+    // runs side by side must not swap places with each other.
+    loop {
+        let mut merged: Vec<(usize, usize, bool)> = Vec::new();
+        for run in runs.drain(..) {
+            match merged.last_mut() {
+                Some(last) if last.2 == run.2 => last.1 = run.1,
+                _ => merged.push(run),
+            }
+        }
+        runs = merged;
+        let thinnest = runs
+            .iter()
+            .enumerate()
+            .map(|(index, run)| {
+                let limit = if run.2 { thin_columns } else { thin_full };
+                (index, (run.1 - run.0 + 1) as f32 / limit as f32)
+            })
+            .filter(|(_, share)| *share < 1.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        match thinnest {
+            Some((index, _)) if runs.len() > 1 => runs[index].2 = !runs[index].2,
+            _ => break,
+        }
+    }
+    // Contiguous bands: each boundary halfway between two runs.
+    let mut bands = Vec::with_capacity(runs.len());
+    for (index, run) in runs.iter().enumerate() {
+        let top = if index == 0 {
+            run.0.saturating_sub(2)
+        } else {
+            (runs[index - 1].1 + 1 + run.0) / 2
+        };
+        let bottom = if index + 1 == runs.len() {
+            (run.1 + 2).min(height)
+        } else {
+            (run.1 + 1 + runs[index + 1].0) / 2
+        };
+        bands.push((top, bottom, run.2));
+    }
+    bands
 }
 
 /// Whether row `y` has ink between the columns.
@@ -507,8 +631,11 @@ mod tests {
         // The gap is between x = 92 and x = 108 of 200.
         let split = found.split.expect("a split between the columns");
         assert!((split - 0.5).abs() < 0.03, "{split}");
-        assert!(found.column_top < 0.2, "{}", found.column_top);
-        // A title across both columns: the columns start below it.
+        // Two plain columns are a single band of columns.
+        let bands = &found.bands[..usize::from(found.band_count)];
+        assert_eq!(bands.len(), 1, "{bands:?}");
+        assert!(bands[0].columns);
+        // A title across both columns: a full-width band above the columns.
         let titled = page(
             [255; 3],
             &[
@@ -518,23 +645,31 @@ mod tests {
             ],
         );
         let found = analyze(&titled, W, H, &[]).expect("content");
-        assert_eq!(found.columns, 2);
-        assert!(found.column_top > 60.0 / H as f32, "{}", found.column_top);
-        assert!(found.column_top < 90.0 / H as f32, "{}", found.column_top);
-        assert!(found.split.is_some());
-        // A figure across both columns in the middle: no single-column view.
+        let bands = &found.bands[..usize::from(found.band_count)];
+        assert_eq!(bands.len(), 2, "{bands:?}");
+        assert!(!bands[0].columns && bands[1].columns);
+        // The boundary lies between the title and the columns, and the bands touch.
+        assert!(bands[0].bottom > 60.0 / H as f32 && bands[0].bottom < 90.0 / H as f32);
+        assert!((bands[0].bottom - bands[1].top).abs() < 1e-6);
+        // A figure across both columns in the middle: columns, figure, columns.
         let figure = page(
             [255; 3],
             &[
-                ([20, 90, 92, 130], BLACK),
-                ([108, 90, 180, 130], BLACK),
-                ([20, 140, 180, 190], BLACK),
-                ([20, 200, 92, 240], BLACK),
-                ([108, 200, 180, 240], BLACK),
+                ([20, 60, 92, 110], BLACK),
+                ([108, 60, 180, 110], BLACK),
+                ([20, 125, 180, 170], BLACK),
+                ([20, 185, 92, 240], BLACK),
+                ([108, 185, 180, 240], BLACK),
             ],
         );
         let found = analyze(&figure, W, H, &[]).expect("content");
-        assert!(found.split.is_none(), "{:?}", found.split);
+        let kinds: Vec<bool> = found.bands[..usize::from(found.band_count)]
+            .iter()
+            .map(|band| band.columns)
+            .collect();
+        assert_eq!(kinds, [true, false, true]);
+        assert!(found.split.is_some());
+        // Text of one column only has no bands.
         let one = page([255; 3], &[([20, 40, 180, 240], BLACK)]);
         assert_eq!(analyze(&one, W, H, &[]).expect("content").columns, 1);
         // A narrow body with a lopsided gap is not two columns.

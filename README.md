@@ -25,8 +25,8 @@ The project is inspired by the everyday reading workflow of [SumatraPDF](https:/
 ### Reading mathematics
 
 - **Smart Margin** trims blank margins page by page inside every view mode (Off, Auto, Tight, Manual), keeps headers, page numbers and the gutter, and remembers its analysis of each document between sessions.
-- **Two-column pages** can be read one column at a time (`V`; Page Down then goes left column, right column, next page).
-- **Math Dark**, **Math Paper** and **Adaptive Inversion** colour profiles that keep graph lines readable.
+- **Split columns** (`V`) turn each two-column page into virtual pages (`5L`, `5R`) that scroll, page and search like normal pages; the page counter also shows the PDF's own page labels (`i`, `ii`, `Cover`).
+- Smart Dark and Adaptive Inversion colour modes that keep graph lines and hues readable.
 - A document can keep its own colour profile, margins and zoom.
 - Details: [docs/math-reading.md](docs/math-reading.md).
 
@@ -65,11 +65,11 @@ The project is inspired by the everyday reading workflow of [SumatraPDF](https:/
 DDpdf changes rendered pixels for on-screen viewing. It does **not** rewrite or modify the source PDF when applying colors.
 
 - **Original** — preserve the rendered colors.
-- **Smart Dark** — luminance/chroma-based dark rendering, with optional saturated-color preservation.
+- **Smart Dark** — dark rendering that also lifts dark graph lines and coloured terms so they stay readable, with optional saturated-color preservation.
 - **Warm Paper** — map neutral pixels to a warm palette.
 - **Full Invert** — invert the rendered bitmap.
 - **Custom** — map neutral pixels between selected foreground and background colors.
-- **Math Dark**, **Math Paper** and **Adaptive Inversion** — profiles for reading mathematics (see [docs/math-reading.md](docs/math-reading.md)).
+- **Adaptive Inversion** — inverts lightness only, so hues survive (see [docs/math-reading.md](docs/math-reading.md)).
 
 The current recoloring engine is a bitmap-level prototype, not semantic or PDF-object-aware recoloring. A scanned page is commonly one raster image; a normal PDF can contain text, vector paths, shadings, and image objects. Recoloring these object classes independently remains future work.
 
@@ -261,7 +261,7 @@ The following table lists the default shortcuts. Supported actions can be reassi
 ## Project documents
 
 - [PLAN.md](PLAN.md) — milestone plan and scope.
-- [docs/math-reading.md](docs/math-reading.md) — reading mathematics: Smart Margin, two-column reading, colour profiles.
+- [docs/math-reading.md](docs/math-reading.md) — reading mathematics: Smart Margin, split columns, page labels, colour profiles.
 - [docs/m1-milestones.md](docs/m1-milestones.md) — feature-by-feature reader status and the M1.1–M1.6 verification checklists.
 - [PROGRESS.md](PROGRESS.md) — implementation notes and verification record.
 - [CHANGELOG.md](CHANGELOG.md) — version history.

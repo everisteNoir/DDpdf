@@ -259,7 +259,11 @@ impl DdPdfApp {
             )
         });
         let cycle_column = ctx.input(|input| {
-            shortcut_pressed(input, &self.settings.shortcuts, ShortcutAction::CycleColumn)
+            shortcut_pressed(
+                input,
+                &self.settings.shortcuts,
+                ShortcutAction::SplitColumns,
+            )
         });
         let quick_fullscreen = ctx.input(|input| {
             shortcut_pressed(
@@ -281,7 +285,7 @@ impl DdPdfApp {
             self.toggle_fullscreen();
         }
         if cycle_column {
-            self.cycle_column_focus();
+            self.toggle_split_columns();
         }
         if hand_tool_toggle {
             self.hand_tool = !self.hand_tool;
@@ -309,6 +313,7 @@ impl DdPdfApp {
         if select_all && self.page_count > 0 {
             self.text_selection = Some(TextSelection {
                 page_index: self.page_index,
+                slot: self.current_slot(),
                 bounds: [0.0, 0.0, 1.0, 1.0],
             });
             self.text_selection_dragging = false;

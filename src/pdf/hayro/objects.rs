@@ -157,6 +157,21 @@ impl<'p> HayroDocument<'p> {
 
     // ----- outline -------------------------------------------------------
 
+    /// The label of every page (`/PageLabels`): "i", "ii", "1", "A-3", a cover
+    /// named "Cover" ... Pages before the first range, and a document without
+    /// labels, are numbered 1, 2, 3.
+    pub(super) fn collect_page_labels(&self, page_count: usize) -> Vec<String> {
+        let mut ranges: Vec<(usize, LabelRange)> = Vec::new();
+        if let Some(tree) = self
+            .catalog()
+            .and_then(|catalog| catalog.get::<Dict<'p>>(b"PageLabels"))
+        {
+            collect_number_tree(&tree, 0, &mut ranges);
+        }
+        ranges.sort_by_key(|(start, _)| *start);
+        page_labels_from_ranges(&ranges, page_count)
+    }
+
     pub(super) fn collect_outline(&self) -> Vec<OutlineEntry> {
         let mut output = Vec::new();
         let first = self
@@ -416,6 +431,130 @@ fn collect_name_tree<'a>(node: &Dict<'a>, depth: usize, output: &mut Vec<(Vec<u8
     }
 }
 
+/// One range of the `/PageLabels` tree.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct LabelRange {
+    /// `D`, `R`, `r`, `A`, `a`, or `None` for a label that is only the prefix.
+    style: Option<u8>,
+    prefix: String,
+    first_number: i64,
+}
+
+fn collect_number_tree(node: &Dict<'_>, depth: usize, output: &mut Vec<(usize, LabelRange)>) {
+    if depth > MAX_TREE_DEPTH || output.len() >= MAX_NAME_TREE_ENTRIES {
+        return;
+    }
+    if let Some(numbers) = node.get::<Array<'_>>(b"Nums") {
+        let mut items = numbers.flex_iter();
+        while let (Some(key), Some(value)) = (items.next::<i64>(), items.next::<Dict<'_>>()) {
+            let style = value
+                .get::<Name<'_>>(b"S")
+                .and_then(|name| name.as_ref().first().copied());
+            let prefix = value
+                .get::<PdfString<'_>>(b"P")
+                .map(|text| decode_text_string(text.as_bytes()))
+                .unwrap_or_default();
+            let first_number = value.get::<i64>(b"St").unwrap_or(1);
+            if let Ok(start) = usize::try_from(key) {
+                output.push((
+                    start,
+                    LabelRange {
+                        style,
+                        prefix,
+                        first_number,
+                    },
+                ));
+            }
+            if output.len() >= MAX_NAME_TREE_ENTRIES {
+                return;
+            }
+        }
+    }
+    if let Some(kids) = node.get::<Array<'_>>(b"Kids") {
+        for kid in kids.iter::<Dict<'_>>() {
+            collect_number_tree(&kid, depth + 1, output);
+        }
+    }
+}
+
+/// The label of each of `page_count` pages from ranges sorted by first page.
+pub(super) fn page_labels_from_ranges(
+    ranges: &[(usize, LabelRange)],
+    page_count: usize,
+) -> Vec<String> {
+    let default = LabelRange {
+        style: Some(b'D'),
+        prefix: String::new(),
+        first_number: 1,
+    };
+    (0..page_count)
+        .map(|page| {
+            let (start, range) = ranges
+                .iter()
+                .rev()
+                .find(|(start, _)| *start <= page)
+                .map_or((0, &default), |(start, range)| (*start, range));
+            let number = range.first_number + (page - start) as i64;
+            let digits = match range.style {
+                Some(b'D') => number.to_string(),
+                Some(b'R') => roman(number, true),
+                Some(b'r') => roman(number, false),
+                Some(b'A') => letters(number, true),
+                Some(b'a') => letters(number, false),
+                _ => String::new(),
+            };
+            format!("{}{digits}", range.prefix)
+        })
+        .collect()
+}
+
+/// Roman numerals; numbers that have none (zero, negative, huge) are written in digits.
+fn roman(number: i64, upper: bool) -> String {
+    if !(1..4000).contains(&number) {
+        return number.to_string();
+    }
+    const PARTS: [(i64, &str); 13] = [
+        (1000, "M"),
+        (900, "CM"),
+        (500, "D"),
+        (400, "CD"),
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
+    ];
+    let mut rest = number;
+    let mut text = String::new();
+    for (value, symbol) in PARTS {
+        while rest >= value {
+            text.push_str(symbol);
+            rest -= value;
+        }
+    }
+    if upper {
+        text
+    } else {
+        text.to_lowercase()
+    }
+}
+
+/// A, B ... Z, AA, BB ... ZZ, AAA ... (the PDF way: the letter repeats).
+fn letters(number: i64, upper: bool) -> String {
+    if number < 1 {
+        return number.to_string();
+    }
+    let index = (number - 1) % 26;
+    let repeat = (number - 1) / 26 + 1;
+    let base = if upper { b'A' } else { b'a' };
+    let letter = char::from(base + index as u8);
+    std::iter::repeat_n(letter, repeat as usize).collect()
+}
+
 /// Collapses line breaks and runs of whitespace into single spaces, for
 /// titles that are shown on one line (outline entries often contain CR LF).
 fn single_line(text: &str) -> String {
@@ -508,5 +647,59 @@ mod tests {
             "ON COMMON INDEX DIVISORS"
         );
         assert_eq!(single_line("  \r\n "), "");
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::*;
+
+    fn range(style: Option<u8>, prefix: &str, first_number: i64) -> LabelRange {
+        LabelRange {
+            style,
+            prefix: prefix.to_owned(),
+            first_number,
+        }
+    }
+
+    #[test]
+    fn a_document_without_labels_is_numbered_from_one() {
+        assert_eq!(page_labels_from_ranges(&[], 3), ["1", "2", "3"]);
+    }
+
+    #[test]
+    fn front_matter_in_roman_numerals_then_arabic_from_one() {
+        let ranges = [(0, range(Some(b'r'), "", 1)), (4, range(Some(b'D'), "", 1))];
+        assert_eq!(
+            page_labels_from_ranges(&ranges, 7),
+            ["i", "ii", "iii", "iv", "1", "2", "3"]
+        );
+    }
+
+    #[test]
+    fn covers_prefixes_letters_and_a_start_number_are_honoured() {
+        let ranges = [
+            (0, range(None, "Cover", 1)),
+            (1, range(Some(b'R'), "", 9)),
+            (3, range(Some(b'D'), "A-", 5)),
+            (5, range(Some(b'a'), "", 27)),
+        ];
+        assert_eq!(
+            page_labels_from_ranges(&ranges, 7),
+            ["Cover", "IX", "X", "A-5", "A-6", "aa", "bb"]
+        );
+    }
+
+    #[test]
+    fn pages_before_the_first_range_use_plain_numbers() {
+        let ranges = [(2, range(Some(b'r'), "", 1))];
+        assert_eq!(page_labels_from_ranges(&ranges, 4), ["1", "2", "i", "ii"]);
+    }
+
+    #[test]
+    fn roman_numerals_follow_the_subtractive_rule() {
+        assert_eq!(roman(4, false), "iv");
+        assert_eq!(roman(1994, true), "MCMXCIV");
+        assert_eq!(roman(0, true), "0");
     }
 }

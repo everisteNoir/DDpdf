@@ -77,8 +77,6 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOption
                     "smart-dark" => ColorMode::SmartDark,
                     "warm-paper" => ColorMode::WarmPaper,
                     "full-invert" => ColorMode::FullInvert,
-                    "math-dark" => ColorMode::MathDark,
-                    "math-paper" => ColorMode::MathPaper,
                     "adaptive-invert" => ColorMode::AdaptiveInvert,
                     other => return Err(format!("unknown color mode {other:?}")),
                 };
@@ -268,14 +266,15 @@ fn bench_margins(document: &dyn PdfDocumentBackend, options: &BenchOptions, page
             leaking += 1;
         }
         println!(
-            "margins page={} box=[{:.3},{:.3},{:.3},{:.3}] columns={} split={:?} ink_outside_px={leak}",
+            "margins page={} box=[{:.3},{:.3},{:.3},{:.3}] columns={} split={:?} ink_outside_px={leak} bands={:?}",
             page_index + 1,
             bounds.rect[0],
             bounds.rect[1],
             bounds.rect[2],
             bounds.rect[3],
             bounds.columns,
-            bounds.split
+            bounds.split,
+            &bounds.bands[..usize::from(bounds.band_count)]
         );
     }
     let total: Duration = analysis_times.iter().sum();

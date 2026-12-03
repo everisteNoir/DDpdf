@@ -53,6 +53,18 @@ impl CropKey {
     }
 }
 
+/// Most bands a page is divided into; a page with more is not divided.
+pub const MAX_BANDS: usize = 7;
+
+/// A horizontal slice of a page body, as fractions of the page height.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Band {
+    pub top: f32,
+    pub bottom: f32,
+    /// Two columns side by side; otherwise the slice spans the whole width.
+    pub columns: bool,
+}
+
 /// What a page contains and where, found by analysing it for Smart Margin.
 /// Rectangles are `[x0, y0, x1, y1]` fractions of the page as displayed with
 /// its own `/Rotate`.
@@ -68,9 +80,11 @@ pub struct ContentBounds {
     pub columns: u8,
     /// Where the gap between two columns is (a fraction of the page width).
     pub split: Option<f32>,
-    /// Where the columns begin (a fraction of the page height): a title or
-    /// abstract spanning the page lies above it.
-    pub column_top: f32,
+    /// The body from top to bottom as bands: runs that span the whole width
+    /// (a title, an abstract, a wide figure or equation) and runs of two
+    /// columns. `band_count` of them are in use; none for a page of one column.
+    pub bands: [Band; MAX_BANDS],
+    pub band_count: u8,
 }
 
 /// A rectangle in the complete, rotated page raster coordinate space.
@@ -161,6 +175,8 @@ pub enum PdfEvent {
         generation: u64,
         page_count: usize,
         first_page_size: [f32; 2],
+        /// The label of every page, as the PDF names them.
+        page_labels: Vec<String>,
     },
     OutlineLoaded {
         generation: u64,

@@ -204,8 +204,8 @@ impl DdPdfApp {
                 )
                 .changed()
             {
-                self.page_index = self.normalize_page_start(self.page_index);
-                self.pending_scroll_to_page = Some(self.page_index);
+                self.normalize_current_slot();
+                self.pending_scroll_to_slot = Some(self.current_slot());
             }
             ui.checkbox(&mut self.settings.manga_mode, "Manga mode (right-to-left)");
             if ui
@@ -216,6 +216,18 @@ impl DdPdfApp {
                 .changed()
             {
                 self.invalidate_render_cache();
+            }
+            if ui
+                .checkbox(
+                    &mut self.settings.split_columns,
+                    format!(
+                        "Split two-column pages     {}",
+                        hint(ShortcutAction::SplitColumns)
+                    ),
+                )
+                .changed()
+            {
+                ui.close_menu();
             }
             ui.menu_button("Margins", |ui| {
                 for mode in SmartMarginMode::ALL {
@@ -320,7 +332,7 @@ impl DdPdfApp {
             {
                 ui.close_menu();
                 self.goto_page_input = if self.page_count > 0 {
-                    (self.page_index + 1).to_string()
+                    self.view_label(self.current_slot())
                 } else {
                     String::new()
                 };

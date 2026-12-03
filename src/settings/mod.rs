@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use self::options::{
-    AppIconVariant, ColumnFocus, PageLayout, SidebarMode, SmartMarginMode, UiStyle, UiTheme,
+    AppIconVariant, PageLayout, SidebarMode, SmartMarginMode, UiStyle, UiTheme,
 };
 pub use self::session::{
     any_session_window_in_use, claim_session_window, load_session_window, load_session_windows,
@@ -88,8 +88,8 @@ pub struct AppSettings {
     pub page_spacing: Option<f32>,
     /// Horizontal space between the pages of a spread, in points; `None` uses the default.
     pub gutter_spacing: Option<f32>,
-    /// Shows one column of two-column pages.
-    pub column_focus: ColumnFocus,
+    /// Reads the columns of a two-column page as pages of their own (5L, 5R).
+    pub split_columns: bool,
     /// How fast the mouse wheel and the touchpad scroll the document (1 = the usual speed).
     pub scroll_speed: f32,
     /// Appearance and margin choices that belong to single documents.
@@ -112,6 +112,7 @@ pub struct ViewProfile {
     pub color_mode: ColorMode,
     pub smart_margin: SmartMarginMode,
     pub manual_margins: [f32; 4],
+    pub split_columns: bool,
     pub zoom: f32,
     pub fit_width: bool,
     pub fit_page: bool,
@@ -130,6 +131,7 @@ impl AppSettings {
             color_mode: self.color_mode,
             smart_margin: self.smart_margin,
             manual_margins: self.manual_margins,
+            split_columns: self.split_columns,
             zoom: self.zoom,
             fit_width: self.fit_width,
             fit_page: self.fit_page,
@@ -141,6 +143,7 @@ impl AppSettings {
         self.color_mode = profile.color_mode;
         self.smart_margin = profile.smart_margin;
         self.manual_margins = profile.manual_margins;
+        self.split_columns = profile.split_columns;
         self.zoom = profile.zoom;
         self.fit_width = profile.fit_width;
         self.fit_page = profile.fit_page;
@@ -272,7 +275,7 @@ impl Default for AppSettings {
             smart_prefetch: true,
             page_spacing: None,
             gutter_spacing: None,
-            column_focus: ColumnFocus::Off,
+            split_columns: false,
             scroll_speed: 1.0,
             document_profiles: Vec::new(),
             base_profile: None,
@@ -480,13 +483,13 @@ mod tests {
         let mut settings = AppSettings::default();
         assert_eq!(settings.color_mode, ColorMode::Original);
         settings.set_document_profile("a.pdf", true);
-        settings.color_mode = ColorMode::MathDark;
+        settings.color_mode = ColorMode::SmartDark;
         settings.sync_document_profile("a.pdf");
         // Another document without a profile gets the global appearance back.
         assert!(settings.switch_document_profile("b.pdf"));
         assert_eq!(settings.color_mode, ColorMode::Original);
         assert!(settings.switch_document_profile("a.pdf"));
-        assert_eq!(settings.color_mode, ColorMode::MathDark);
+        assert_eq!(settings.color_mode, ColorMode::SmartDark);
         // Giving the profile up restores the global appearance too.
         settings.set_document_profile("a.pdf", false);
         assert_eq!(settings.color_mode, ColorMode::Original);

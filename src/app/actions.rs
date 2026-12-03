@@ -126,7 +126,10 @@ impl DdPdfApp {
             .map(|selection| {
                 (
                     selection.page_index,
-                    Some(self.display_rect_to_pdf_rect(selection.page_index, selection.bounds)),
+                    Some(self.display_rect_to_pdf_rect(
+                        self.views.view(selection.slot),
+                        selection.bounds,
+                    )),
                 )
             })
             .unwrap_or((self.page_index, None));

@@ -42,13 +42,13 @@ impl DdPdfApp {
                 .filter(|pointer| viewport_rect.contains(*pointer))
                 .map(|pointer| pointer - viewport_rect.min)
                 .unwrap_or_else(|| viewport_rect.size() * 0.5);
-            let pages_now = self.pages_for_row(self.row_for_page(self.page_index));
+            let pages_now = self.pages_for_row(self.row_for_slot(self.current_slot()));
             let columns = pages_now.len().max(1) as f32;
             let fit_width =
                 ((available.x - 48.0 - self.page_gap() * (columns - 1.0)) / columns).max(260.0);
             let page_aspect = pages_now
                 .iter()
-                .map(|page| self.page_aspect_ratio(*page))
+                .map(|slot| self.view_aspect_ratio(self.views.view(*slot)))
                 .fold(f32::INFINITY, f32::min)
                 .clamp(0.1, 5.0);
             let fit_height_width = (available.y - 90.0).max(180.0) * page_aspect;
@@ -71,8 +71,8 @@ impl DdPdfApp {
             .round() as i32)
                 .clamp(420, 9600);
             if target_width != self.last_target_width {
-                let has_cached_preview = pages_now.iter().copied().any(|page| {
-                    let key = self.texture_key(page, target_width);
+                let has_cached_preview = pages_now.iter().copied().any(|slot| {
+                    let key = self.texture_key(self.views.view(slot), target_width);
                     self.has_cached_preview(&key)
                 });
                 if has_cached_preview {
@@ -91,14 +91,14 @@ impl DdPdfApp {
 
             if self.settings.continuous {
                 let row_count = self.page_row_count();
-                let row_height = slot_width * self.max_page_height_ratio() + self.row_gap();
-                // show_rows adds egui's item spacing to the supplied row height.
-                let row_stride = row_height + ui.spacing().item_spacing.y;
+                let item_spacing = ui.spacing().item_spacing.y;
+                // Row heights include egui's item spacing between rows.
+                let rows_now = self.continuous_row_metrics(slot_width, item_spacing);
                 let row_content_width = slot_width * columns + self.page_gap() * (columns - 1.0);
                 let mut first_visible_page = None;
                 let scroll_target = self
-                    .pending_scroll_to_page
-                    .map(|page| self.row_for_page(page) as f32 * row_stride);
+                    .pending_scroll_to_slot
+                    .map(|slot| rows_now.top(self.row_for_slot(slot)));
                 let suppress_scroll = self.zoom_scroll_lock_active;
                 let alt_scroll = ui.input(|input| input.modifiers.alt);
                 let scroll_multiplier = if alt_scroll {
@@ -125,8 +125,8 @@ impl DdPdfApp {
                     if let Some(fraction) = restored_row_fraction {
                         offset = restored_continuous_scroll_offset(
                             offset.x,
-                            self.row_for_page(self.page_index),
-                            row_stride,
+                            self.row_for_slot(self.current_slot()),
+                            &rows_now,
                             fraction,
                         );
                     }
@@ -134,14 +134,14 @@ impl DdPdfApp {
                 } else if let Some(target_y) = scroll_target {
                     Some(Vec2::new(self.last_continuous_scroll_offset.x, target_y))
                 } else if self.zoom_anchor_pending
-                    && self.last_continuous_row_stride > 0.0
+                    && self.last_continuous_rows.is_valid()
                     && self.last_continuous_slot_width > 0.0
                     && self.last_continuous_content_width > 0.0
                 {
                     Some(zoom_anchor_scroll_offset_at_pointer(
                         self.last_continuous_scroll_offset,
-                        self.last_continuous_row_stride,
-                        row_stride,
+                        &self.last_continuous_rows,
+                        &rows_now,
                         self.last_continuous_slot_width,
                         slot_width,
                         zoom_pointer_in_viewport,
@@ -162,8 +162,15 @@ impl DdPdfApp {
                     scroll_area = scroll_area.scroll_offset(*offset);
                 }
 
-                let scroll_output = scroll_area.show_rows(ui, row_height, row_count, |ui, rows| {
-                    for row in rows {
+                let scroll_output = scroll_area.show_viewport(ui, |ui, viewport| {
+                    if row_count == 0 {
+                        return;
+                    }
+                    ui.set_height((rows_now.total(row_count) - item_spacing).max(0.0));
+                    let first_row = rows_now.row_at(viewport.min.y).0.min(row_count - 1);
+                    let last_row = rows_now.row_at(viewport.max.y).0.min(row_count - 1);
+                    ui.add_space(rows_now.top(first_row));
+                    for row in first_row..=last_row {
                         let pages = self.pages_for_row(row);
                         if first_visible_page.is_none() {
                             first_visible_page = pages.iter().copied().min();
@@ -180,18 +187,19 @@ impl DdPdfApp {
                     }
                 });
                 self.last_continuous_scroll_offset = scroll_output.state.offset;
-                self.last_continuous_row_stride = row_stride;
+                self.last_continuous_rows = rows_now;
                 self.last_continuous_slot_width = slot_width;
                 self.last_continuous_content_width = row_content_width;
                 self.zoom_anchor_pending = false;
                 self.zoom_anchor_pointer = None;
                 if scroll_target.is_some() {
-                    self.pending_scroll_to_page = None;
+                    self.pending_scroll_to_slot = None;
                 }
-                let visible_page = first_visible_page;
-                if let Some(current_page) = visible_page {
-                    if self.page_index != current_page {
-                        self.page_index = current_page;
+                let visible_slot = first_visible_page;
+                if let Some(current_slot) = visible_slot {
+                    if self.current_slot() != current_slot {
+                        self.set_current_slot(current_slot);
+                        let current_page = self.page_index;
                         if self
                             .text_selection
                             .is_some_and(|selection| selection.page_index != current_page)
@@ -203,10 +211,11 @@ impl DdPdfApp {
                     }
                 }
             } else {
-                let row = self.row_for_page(self.page_index);
+                let row = self.row_for_slot(self.current_slot());
                 let pages = self.pages_for_row(row);
-                let row_height = slot_width * self.max_page_height_ratio() + self.row_gap();
+                let row_height = slot_width * self.slots_height_ratio(&pages) + self.row_gap();
                 let row_stride = row_height + ui.spacing().item_spacing.y;
+                let spread_rows = RowMetrics::uniform(row_stride);
                 let row_content_width = slot_width * pages.len() as f32
                     + self.page_gap() * pages.len().saturating_sub(1) as f32;
                 let suppress_scroll = self.zoom_scroll_lock_active;
@@ -240,8 +249,8 @@ impl DdPdfApp {
                 {
                     Some(zoom_anchor_scroll_offset_at_pointer(
                         self.last_spread_scroll_offset,
-                        self.last_spread_row_stride,
-                        row_stride,
+                        &RowMetrics::uniform(self.last_spread_row_stride),
+                        &spread_rows,
                         self.last_spread_slot_width,
                         slot_width,
                         zoom_pointer_in_viewport,
@@ -347,8 +356,8 @@ impl DdPdfApp {
         } else {
             target_width
         };
-        for page_index in page_indices.iter().copied() {
-            let key = self.texture_key(page_index, preview_width);
+        for slot in page_indices.iter().copied() {
+            let key = self.texture_key(self.views.view(slot), preview_width);
             self.drawing.textures.insert(key.clone());
             self.request_texture(&key);
         }
@@ -356,7 +365,7 @@ impl DdPdfApp {
         let row_width =
             slot_width * columns as f32 + self.page_gap() * columns.saturating_sub(1) as f32;
         let available_width = ui.available_width();
-        let page_room = slot_width * self.max_page_height_ratio();
+        let page_room = slot_width * self.slots_height_ratio(page_indices);
         let row_height = page_room + self.row_gap();
         let (row_rect, _) = ui.allocate_exact_size(
             Vec2::new(row_width.max(available_width), row_height),
@@ -371,10 +380,12 @@ impl DdPdfApp {
             centered_left
         };
 
-        for (column, page_index) in page_indices.iter().copied().enumerate() {
-            let key = self.texture_key(page_index, preview_width);
+        for (column, slot) in page_indices.iter().copied().enumerate() {
+            let view = self.views.view(slot);
+            let page_index = view.page;
+            let key = self.texture_key(view, preview_width);
             let texture = self.cached_texture_for_display(&key);
-            let aspect = self.page_aspect_ratio(page_index).max(0.1);
+            let aspect = self.view_aspect_ratio(view).max(0.1);
             // A page taller than its row is shrunk to fit and centred in its slot.
             let display_height = (slot_width / aspect).min(page_room);
             let display_width = display_height * aspect;
@@ -417,7 +428,7 @@ impl DdPdfApp {
                 ui.painter().text(
                     image_rect.center(),
                     egui::Align2::CENTER_CENTER,
-                    format!("Rendering page {}…", page_index + 1),
+                    format!("Rendering page {}…", self.view_label(slot)),
                     text_font(&palette, 14.0),
                     Color32::LIGHT_GRAY,
                 );
@@ -425,7 +436,7 @@ impl DdPdfApp {
 
             if let Some(crop) = self.preview_crop_rect(page_index) {
                 // Smart Margin preview: dim what would be trimmed, outline what is kept.
-                let [x0, y0, x1, y1] = self.transform_pdf_bounds(page_index, crop);
+                let [x0, y0, x1, y1] = self.transform_pdf_bounds(view, crop);
                 let kept = Rect::from_min_max(
                     egui::pos2(
                         image_rect.left() + x0 * image_rect.width(),
@@ -475,7 +486,7 @@ impl DdPdfApp {
             }
             if tile_mode {
                 let (full_width, full_height) = tile_raster_dimensions(target_width, aspect);
-                self.draw_visible_tiles(ui, page_index, image_rect, full_width, full_height);
+                self.draw_visible_tiles(ui, view, image_rect, full_width, full_height);
             }
             for (hit_index, hit) in self.search_hits.iter().enumerate() {
                 if hit.page_index != page_index {
@@ -483,7 +494,10 @@ impl DdPdfApp {
                 }
                 let active = self.active_search_hit == Some(hit_index);
                 for bounds in hit.bounds.iter().copied() {
-                    let [x0, y0, x1, y1] = self.transform_pdf_bounds(page_index, bounds);
+                    if !self.view_shows(view, bounds) {
+                        continue;
+                    }
+                    let [x0, y0, x1, y1] = self.transform_pdf_bounds(view, bounds);
                     let highlight = Rect::from_min_max(
                         egui::pos2(
                             image_rect.left() + x0 * image_rect.width(),
@@ -540,7 +554,7 @@ impl DdPdfApp {
             // working when the pointer crosses page edges or gaps between pages.
             let page_response = ui.interact(
                 image_rect,
-                egui::Id::new(("pdf_page_selection", self.generation, page_index)),
+                egui::Id::new(("pdf_page_selection", self.generation, slot)),
                 if pan_mode {
                     egui::Sense::click()
                 } else {
@@ -552,7 +566,7 @@ impl DdPdfApp {
             // This is evaluated while the selected page is still part of the visible rows.
             if any_click {
                 if let Some(selection) = self.text_selection {
-                    if selection.page_index == page_index {
+                    if selection.slot == slot {
                         let selected_rect = Rect::from_min_max(
                             egui::pos2(
                                 image_rect.left()
@@ -602,6 +616,7 @@ impl DdPdfApp {
                     ];
                     self.text_selection = Some(TextSelection {
                         page_index,
+                        slot,
                         bounds: [point[0], point[1], point[0], point[1]],
                     });
                     self.text_selection_dragging = true;
@@ -621,7 +636,7 @@ impl DdPdfApp {
             if self.text_selection_dragging
                 && self
                     .text_selection
-                    .is_some_and(|selection| selection.page_index == page_index)
+                    .is_some_and(|selection| selection.slot == slot)
             {
                 if let Some(position) = page_response.interact_pointer_pos() {
                     let point = [
@@ -650,7 +665,7 @@ impl DdPdfApp {
             }
             if let Some(selection) = self
                 .text_selection
-                .filter(|selection| selection.page_index == page_index)
+                .filter(|selection| selection.slot == slot)
             {
                 let rect = Rect::from_min_max(
                     egui::pos2(
@@ -685,7 +700,7 @@ impl DdPdfApp {
                     );
                     let close_response = ui.interact(
                         close_rect,
-                        egui::Id::new(("clear_text_selection", self.generation, page_index)),
+                        egui::Id::new(("clear_text_selection", self.generation, slot)),
                         egui::Sense::click(),
                     );
                     let palette = self.palette();
@@ -721,12 +736,12 @@ impl DdPdfApp {
             page_response.context_menu(|ui| {
                 if ui.button("Copy text from this page").clicked() {
                     self.text_selection = None;
-                    self.page_index = page_index;
+                    self.set_current_slot(slot);
                     self.copy_page_text();
                     ui.close_menu();
                 }
                 if ui.button("Add / remove favorite").clicked() {
-                    self.page_index = page_index;
+                    self.set_current_slot(slot);
                     self.toggle_favorite();
                     ui.close_menu();
                 }
@@ -750,9 +765,12 @@ impl DdPdfApp {
                 .cloned()
                 .unwrap_or_default();
             for (link_index, link) in links.into_iter().enumerate() {
+                if !self.view_shows(view, link.bounds) {
+                    continue;
+                }
                 // Reuse the exact same per-page transform as search highlights and
                 // text selection. This also accounts for Auto-Rotate Wide Pages.
-                let [x0, y0, x1, y1] = self.transform_pdf_bounds(page_index, link.bounds);
+                let [x0, y0, x1, y1] = self.transform_pdf_bounds(view, link.bounds);
                 let link_rect = Rect::from_min_max(
                     egui::pos2(
                         image_rect.left() + x0 * image_rect.width(),
@@ -765,7 +783,7 @@ impl DdPdfApp {
                 );
                 let response = ui.interact(
                     link_rect,
-                    egui::Id::new(("pdf_link", self.generation, page_index, link_index)),
+                    egui::Id::new(("pdf_link", self.generation, slot, link_index)),
                     egui::Sense::click(),
                 );
                 if response.hovered() && !self.hand_tool {
@@ -789,7 +807,7 @@ impl DdPdfApp {
     pub(in crate::app) fn draw_visible_tiles(
         &mut self,
         ui: &mut egui::Ui,
-        page_index: usize,
+        view: PageView,
         image_rect: Rect,
         full_width: i32,
         full_height: i32,
@@ -802,7 +820,7 @@ impl DdPdfApp {
             TILE_SIZE,
         );
         for tile in specs {
-            let key = self.tile_texture_key(page_index, tile);
+            let key = self.tile_texture_key(view, tile);
             self.drawing.tiles.insert(key.clone());
             self.request_tile_texture(&key);
             let Some(texture) = self.cached_tile_texture(&key) else {

@@ -35,7 +35,7 @@ pub(in crate::app) enum PaletteAction {
     ToggleMirror,
     TogglePreserveColors,
     CycleColorMode,
-    CycleColumn,
+    SplitColumns,
 }
 
 impl DdPdfApp {
@@ -97,7 +97,10 @@ impl DdPdfApp {
                 PaletteAction::TogglePreserveColors,
             ),
             ("Cycle PDF color mode", PaletteAction::CycleColorMode),
-            ("Cycle column focus", PaletteAction::CycleColumn),
+            (
+                "Split two-column pages (left and right pages)",
+                PaletteAction::SplitColumns,
+            ),
         ];
 
         let trimmed = self.command_query.trim_start();
@@ -404,8 +407,8 @@ impl DdPdfApp {
                     }
                     PaletteAction::ToggleFacingStepOne => {
                         self.settings.facing_step_one = !self.settings.facing_step_one;
-                        self.page_index = self.normalize_page_start(self.page_index);
-                        self.pending_scroll_to_page = Some(self.page_index);
+                        self.normalize_current_slot();
+                        self.pending_scroll_to_slot = Some(self.current_slot());
                     }
                     PaletteAction::ToggleMirror => {
                         self.settings.mirror_pages = !self.settings.mirror_pages;
@@ -415,7 +418,7 @@ impl DdPdfApp {
                         self.settings.preserve_color_pixels = !self.settings.preserve_color_pixels;
                         self.invalidate_render_cache();
                     }
-                    PaletteAction::CycleColumn => self.cycle_column_focus(),
+                    PaletteAction::SplitColumns => self.toggle_split_columns(),
                     PaletteAction::CycleColorMode => {
                         let current = ColorMode::ALL
                             .iter()

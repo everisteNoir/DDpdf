@@ -9,14 +9,17 @@ impl DdPdfApp {
         }
         let mut open = self.show_goto_dialog;
         let mut close_dialog = false;
-        let mut target_page = None;
+        let mut target_text = None;
         egui::Window::new("Go to page")
             .id(egui::Id::new("ddpdf_goto_page"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
-                ui.label(format!("Enter a page number (1–{}):", self.page_count));
+                ui.label(format!(
+                    "Enter a page number (1–{}) or a label such as iii or 12L:",
+                    self.page_count
+                ));
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut self.goto_page_input)
                         .desired_width(180.0)
@@ -27,7 +30,7 @@ impl DdPdfApp {
                     response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
                 ui.horizontal(|ui| {
                     if ui.button("Go").clicked() || enter {
-                        target_page = self.goto_page_input.trim().parse::<usize>().ok();
+                        target_text = Some(self.goto_page_input.clone());
                         close_dialog = true;
                     }
                     if ui.button("Cancel").clicked() {
@@ -39,11 +42,9 @@ impl DdPdfApp {
             open = false;
         }
         self.show_goto_dialog = open;
-        if let Some(page) = target_page {
-            if page >= 1 && page <= self.page_count {
-                self.go_to_page(page - 1);
-            } else {
-                self.status = format!("Page number must be between 1 and {}", self.page_count);
+        if let Some(text) = target_text {
+            if !self.go_to_label(&text) {
+                self.status = format!("No page \"{}\" (1–{})", text.trim(), self.page_count);
             }
         }
     }
@@ -57,6 +58,7 @@ impl DdPdfApp {
         let filename_rich_text = self.filename_text(name.clone(), 14.0);
         let page_count = self.page_count;
         let page_index = self.page_index;
+        let current_label = self.view_label(self.current_slot());
         let page_size = self.page_sizes.get(page_index).copied();
         let effective_rotation = self.effective_rotation_for_page(page_index);
         let display_page_size = page_size.map(|[width, height]| {
@@ -75,7 +77,7 @@ impl DdPdfApp {
                     ui.label(filename_rich_text.clone());
                 });
                 ui.label(format!("Pages: {page_count}"));
-                ui.label(format!("Current page: {}", page_index + 1));
+                ui.label(format!("Current page: {}", current_label));
                 if let Some([width, height]) = page_size {
                     ui.label(format!("PDF page size: {:.1} × {:.1} pt", width, height));
                 }

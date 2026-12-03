@@ -30,27 +30,44 @@ Trims the blank margins of each page so the text fills the window.
   configuration folder (`margins/`), keyed by the file's path, size and
   modification time, so a book you return to is cropped at once.
 
-## Two-column pages
+## Split columns
 
-**Two-column pages** (Settings → Reading, or the `V` key and the command
-palette) shows the left or the right column, filling the width.
+**Split columns** (Settings → Reading, View → Split columns, or the `V` key)
+turns each two-column page into virtual pages, and treats every one as a page:
 
-- With a column in focus, Page Down and the arrow keys read column by column:
-  left column, right column, then the left column of the next page (and back).
-- A title or abstract across both columns is left out of a single column's view.
-- A page with a figure or equation across both columns keeps showing the whole
-  page, so nothing is cut.
-- The keys step through columns in the Single and Continuous views; in Facing and Book they turn pages as usual.
+- A title, abstract or wide figure across both columns is one full-width page;
+  the columns below it are a left and a right page. Pages without two columns
+  stay whole.
+- The page counter shows the page label with `L` or `R` (`5L`, `5R`); a
+  full-width part shows `5`. Go To accepts these labels.
+- Continuous scrolls as if the document had one column. Single, Facing and
+  Book work on the virtual pages; Facing and Book pair consecutive ones.
+- Search, links, text selection and the reading position follow the parts.
+- A running header and footer are not part of the parts (Smart Margin keeps
+  them in the unsplit views). The part sizes use Smart Margin's Auto analysis
+  when Smart Margin is off.
+- The reading position saved with a document is the physical page, and the
+  thumbnails show whole pages.
+
+## Page labels
+
+When a PDF defines page labels, the page counter, the status bar, Go To and
+Properties show them: `i`, `ii`, `iii` for front matter, `Cover`, appendix
+pages with a prefix. Go To takes a label or a plain page number.
 
 ## Colour profiles
 
 Set in the Appearance menu or the command palette ("Cycle PDF color mode").
 
-- **Math Dark** — light text on a dark surface; dark graph lines and coloured
-  terms are lifted until they read, bright fills are dimmed.
-- **Math Paper** — dark text on warm paper; colours kept.
+- **Smart Dark** — light text on a dark surface; dark graph lines and coloured
+  terms are lifted until they read, bright fills are dimmed. (It absorbed the
+  former Math Dark.)
+- **Warm Paper** — dark text on warm paper; colours kept. (It absorbed the
+  former Math Paper.)
 - **Adaptive Inversion** — flips lightness only, so red stays red.
-- Original, Smart Dark, Warm Paper, Full Invert and Custom as before.
+- Original, Full Invert and Custom as before.
+
+Settings saved with Math Dark or Math Paper load as Smart Dark or Warm Paper.
 
 ## Per-document settings
 

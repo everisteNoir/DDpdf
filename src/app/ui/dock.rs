@@ -172,8 +172,8 @@ impl DdPdfApp {
 
     fn dock_pages(&mut self, ui: &mut egui::Ui, p: &Palette, compact: bool) {
         let size = Vec2::new(28.0, 32.0);
-        let can_go_back = self.page_index > 0;
-        let can_go_forward = self.page_index + 1 < self.page_count;
+        let can_go_back = self.current_slot() > 0;
+        let can_go_forward = self.current_slot() + 1 < self.slot_count();
         let back = ui
             .add_enabled_ui(can_go_back, |ui| {
                 icon_button(ui, p, Icon::ChevronLeft, size, false, "Previous page")
@@ -182,8 +182,13 @@ impl DdPdfApp {
         if back.clicked() {
             self.previous_page();
         }
-        let mut page_number = self.page_index + 1;
-        let changed = ui
+        // The page box shows the label of the view ("iii", "12L") and takes
+        // a label or a number.
+        let field_id = egui::Id::new("dock_page_field");
+        if !ui.memory(|memory| memory.has_focus(field_id)) {
+            self.page_field = self.view_label(self.current_slot());
+        }
+        let response = ui
             .scope(|ui| {
                 ui.style_mut().override_font_id = Some(compact_font(p, 13.0));
                 ui.visuals_mut().override_text_color = Some(p.text);
@@ -192,19 +197,21 @@ impl DdPdfApp {
                 widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, p.stroke_strong);
                 widgets.hovered.weak_bg_fill = p.page_field;
                 widgets.active.weak_bg_fill = p.page_field;
-                let width = if compact { 40.0 } else { 44.0 };
+                let width = if compact { 48.0 } else { 56.0 };
                 ui.add_sized(
                     [width, 26.0],
-                    egui::DragValue::new(&mut page_number)
-                        .range(1..=self.page_count.max(1))
-                        .speed(0.25),
+                    egui::TextEdit::singleline(&mut self.page_field)
+                        .id(field_id)
+                        .horizontal_align(egui::Align::Center),
                 )
-                .on_hover_text("Page number: type or drag")
-                .changed()
+                .on_hover_text("Page: type a number or a label such as iii or 12L, then Enter")
             })
             .inner;
-        if changed {
-            self.go_to_page(page_number.saturating_sub(1));
+        if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+            let text = self.page_field.clone();
+            if !self.go_to_label(&text) {
+                self.status = format!("No page \"{}\"", text.trim());
+            }
         }
         ui.label(
             egui::RichText::new(format!("/ {}", self.page_count))
