@@ -84,13 +84,7 @@ impl DdPdfApp {
                 )
                 .map(|item| (item.label.clone(), item.page as usize, item.bounds))
         };
-        let spot_info = |spot: Spot| match spot {
-            Spot::Item(loc) => item_info(loc),
-            Spot::Equation { page, index } => state
-                .references(path, page)
-                .and_then(|found| found.equations.get(index))
-                .map(|label| (format!("Equation ({})", label.number), page, label.bounds)),
-        };
+        let spot_info = |spot: Spot| state.spot_info(path, spot);
         let mut links = Vec::new();
         let mut push = |group, (title, page, bounds): (String, usize, [f32; 4]), status, note| {
             links.push(Link {
@@ -150,8 +144,18 @@ impl DdPdfApp {
                         push(
                             Group::Cites,
                             (format!("{} → {label}", mention.text), page, bounds),
-                            Status::Plain,
-                            context,
+                            if citation.by_context {
+                                Status::Inferred
+                            } else {
+                                Status::Plain
+                            },
+                            if citation.by_context {
+                                format!(
+                                    "The number is used more than once; this is the only one in the same section or chapter. {context}"
+                                )
+                            } else {
+                                context
+                            },
                         );
                     }
                 }
@@ -196,7 +200,11 @@ impl DdPdfApp {
             push(
                 Group::CitedBy,
                 (title, citation.page, mention.bounds),
-                Status::Plain,
+                if citation.by_context {
+                    Status::Inferred
+                } else {
+                    Status::Plain
+                },
                 format!("…{}…", mention.context.trim()),
             );
         }

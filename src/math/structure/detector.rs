@@ -12,6 +12,8 @@ use crate::math::{ExtractedPage, TextBlock, TextLine};
 
 /// A heading is at least this many times the size of the body text.
 const HEADING_SIZE: f32 = 1.15;
+/// This many headings on one page make it a page of contents.
+const CONTENTS_HEADINGS: usize = 5;
 const MAX_HEADING_CHARS: usize = 100;
 const EVIDENCE_CHARS: usize = 120;
 /// How far a parenthesised title or "Proof of ..." may reach.
@@ -50,6 +52,8 @@ pub fn has_text(page: &ExtractedPage) -> bool {
 pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
     let body = body_size(page);
     let mut items = Vec::new();
+    // Headings whose text ends in a page number, as in a table of contents.
+    let mut listed = 0_usize;
     for (block_index, block) in page.blocks.iter().enumerate() {
         let texts: Vec<String> = block.lines.iter().map(TextLine::text).collect();
         // Where statements begin: the first line, or a later line only when
@@ -113,11 +117,35 @@ pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
         }
         if starts.is_empty() {
             if let Some(item) = heading(page, block, &texts, body) {
+                if texts.iter().any(|text| ends_in_page_number(text)) {
+                    listed += 1;
+                }
                 items.push(item);
             }
         }
     }
+    // Many headings on one page, or several of them ending in a page number,
+    // are the entries of a contents list: they point at the sections and are
+    // not sections themselves.
+    let headings = items
+        .iter()
+        .filter(|item| item.kind == Kind::Section)
+        .count();
+    if headings >= CONTENTS_HEADINGS || (headings >= 3 && listed >= 2) {
+        items.retain(|item| item.kind != Kind::Section);
+    }
     items
+}
+
+/// "1.2 Round-off errors 17": a title followed by its page number.
+fn ends_in_page_number(text: &str) -> bool {
+    let mut words = text.split_whitespace().rev();
+    let last = words.next().unwrap_or("");
+    last.len() <= 4
+        && last.chars().all(|c| c.is_ascii_digit())
+        && words
+            .next()
+            .is_some_and(|before| before.chars().any(char::is_alphabetic))
 }
 
 /// Whether `next` continues `line` on the same baseline, to its right, not
@@ -674,6 +702,48 @@ mod tests {
             ("2.3 Subgroups and cosets", 10.0),
         ]);
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn the_entries_of_a_contents_list_are_not_sections() {
+        let body = (
+            "body text that sets the size of the page and then some more",
+            10.0,
+        );
+        let contents = items(&[
+            body,
+            body,
+            body,
+            body,
+            ("1 Preliminaries and notation 1", 14.0),
+            ("2 Solutions of equations 47", 14.0),
+            ("3 Interpolation of functions 105", 14.0),
+        ]);
+        assert!(contents.is_empty(), "{contents:?}");
+        // Two such lines are not a list: the headings stay.
+        let few = items(&[
+            body,
+            body,
+            body,
+            body,
+            ("1 Preliminaries and notation 1", 14.0),
+            ("2 Solutions of equations 47", 14.0),
+        ]);
+        assert_eq!(few.len(), 2);
+        // Five headings on a page, whether or not they show page numbers.
+        let many: Vec<(&str, f32)> = std::iter::repeat_n(body, 4)
+            .chain(
+                [
+                    "1.1 Elliptic problems",
+                    "1.2 Parabolic problems",
+                    "1.3 Hyperbolic problems",
+                    "1.4 Finite elements",
+                    "1.5 Software and methods",
+                ]
+                .map(|title| (title, 14.0)),
+            )
+            .collect();
+        assert!(items(&many).is_empty());
     }
 
     #[test]

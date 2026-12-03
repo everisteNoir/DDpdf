@@ -8,6 +8,7 @@ pub(in crate::app) mod icons;
 mod notes_view;
 mod panels;
 mod reading_settings;
+mod references_view;
 mod relations_view;
 mod settings_panel;
 mod sidebar;

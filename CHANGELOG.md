@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — Reading aids
+
+- **References are links.** A mention that names one object (*Theorem 2.3*, *Section 4*, *Equation (2.7)*) is underlined on the page. Rest the pointer on it and a picture of what it names appears (the statement as it is printed, in the page's colours); click to go there (Alt+← comes back); right-click to *Pin on screen*. A link chosen by position rather than by the text (see below) is underlined with dashes. Ambiguous and unresolved mentions are not underlined; the Relations panel still lists them.
+- **Pin a statement** (right-click a link, or an item in Structure → *Pin on screen*): it stays in a small window while you read the proof on another page; click the picture to go to it, close it with ×. Up to four per document, kept until the document is closed.
+- **Numbers that restart** (*Example 3* in every chapter) are resolved when only one of them lies in the same section, or failing that the same chapter, as the mention. The link is marked *inferred* with the reason; when two or more share the section it stays ambiguous.
+- **Contents pages no longer fill the Structure list**: a page with five or more headings, or three with page numbers at their ends, is a contents list and yields no sections. Numbered exercise lines read as headings in some books are gone too.
+- Setting *Mathematics → Show references as links* (on by default). The pages are read in the background for it, nearest to the reading position first, about 3 ms a page, and kept in a small file per document; turn it off to read pages only while the Structure view is open. The stored index has a new format, so a document is read once more.
+
 ## Unreleased — References
 
 - **Relations** in the Structure view: click an item and a panel under the list shows what it is related to — the section it is in, the statement a proof belongs to (or the proofs of a statement), what it mentions and what mentions it. Click an entry to go to it, or to the place where it is mentioned. *Map* opens a small map of the item and its neighbours; click a box to go there.

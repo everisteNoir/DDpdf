@@ -14,6 +14,7 @@ enum RowAction {
     ToggleConfirmed,
     ToggleHidden,
     AddNote,
+    Pin,
 }
 
 /// One visible row, copied out so the list can change the state while drawing.
@@ -116,6 +117,10 @@ impl DdPdfApp {
                                 }
                             }
                             ui.separator();
+                            if ui.button("Pin on screen").clicked() {
+                                chosen = Some((row.at, RowAction::Pin));
+                                ui.close_menu();
+                            }
                             if ui.button("Add note").clicked() {
                                 chosen = Some((row.at, RowAction::AddNote));
                                 ui.close_menu();
@@ -172,6 +177,10 @@ impl DdPdfApp {
                     self.add_note_to_structure(&item, item.bounds);
                     return;
                 }
+                if matches!(action, RowAction::Pin) {
+                    self.pin_statement(&item.label, item.page as usize, item.bounds);
+                    return;
+                }
                 self.structure.correct(&path, &item, |entry| match action {
                     RowAction::Retype(kind) => {
                         entry.kind = (kind != item.kind).then_some(kind);
@@ -179,7 +188,7 @@ impl DdPdfApp {
                     }
                     RowAction::ToggleConfirmed => entry.confirmed = !entry.confirmed,
                     RowAction::ToggleHidden => entry.hidden = !entry.hidden,
-                    RowAction::AddNote => {}
+                    RowAction::AddNote | RowAction::Pin => {}
                 });
             }
         }

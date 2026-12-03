@@ -90,6 +90,9 @@ pub struct AppSettings {
     pub gutter_spacing: Option<f32>,
     /// Reads the columns of a two-column page as pages of their own (5L, 5R).
     pub split_columns: bool,
+    /// Mentions such as "Theorem 2.3" are links to what they name, with a
+    /// preview; the pages are read in the background to find them.
+    pub reference_links: bool,
     /// How fast the mouse wheel and the touchpad scroll the document (1 = the usual speed).
     pub scroll_speed: f32,
     /// Appearance and margin choices that belong to single documents.
@@ -276,6 +279,7 @@ impl Default for AppSettings {
             page_spacing: None,
             gutter_spacing: None,
             split_columns: false,
+            reference_links: true,
             scroll_speed: 1.0,
             document_profiles: Vec::new(),
             base_profile: None,
