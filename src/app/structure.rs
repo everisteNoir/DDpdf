@@ -1,0 +1,509 @@
+//! The mathematical structure of the open documents (sections, definitions,
+//! theorems, proofs ...): which pages have been read, what was found, the
+//! reader's corrections, and the scheduling of the reading.
+//!
+//! Pages are read only while the Structure view is open, nearest to the
+//! reading position first, so ordinary reading pays nothing for it.
+
+use crate::app::structure_store::{self, Correction, Corrections, StoredPage};
+use crate::app::*;
+use crate::math::structure::{Confidence, Kind, MathItem};
+use std::collections::HashSet;
+use std::path::Path;
+
+/// Pages asked for per frame at most; the worker's background queue is small.
+const PAGES_PER_FRAME: usize = 2;
+/// Pages outstanding at once.
+const MAX_OUTSTANDING: usize = 3;
+/// A section label on this many pages is a running head.
+const RUNNING_HEAD_PAGES: usize = 3;
+/// Results are written at most this often while pages are read.
+const SAVE_EVERY: Duration = Duration::from_secs(3);
+
+#[derive(Debug, Clone, PartialEq)]
+enum PageStructure {
+    Unknown,
+    Requested,
+    /// A scan or a damaged page: nothing to read.
+    Unreadable,
+    Items(Vec<MathItem>),
+}
+
+#[derive(Debug, Default)]
+struct DocumentStructure {
+    pages: Vec<PageStructure>,
+    corrections: Corrections,
+    /// The stored index and corrections were looked for.
+    restored: bool,
+    /// Pages read since the last write.
+    unsaved: bool,
+    saved_at: Option<Instant>,
+}
+
+impl DocumentStructure {
+    fn stored(&self) -> Vec<StoredPage> {
+        self.pages
+            .iter()
+            .map(|page| match page {
+                PageStructure::Items(items) => StoredPage::Items(items.clone()),
+                PageStructure::Unreadable => StoredPage::Unreadable,
+                PageStructure::Unknown | PageStructure::Requested => StoredPage::Unknown,
+            })
+            .collect()
+    }
+
+    fn flush(&mut self, path: &Path) {
+        if self.unsaved {
+            structure_store::save_index(path, &self.stored());
+            self.unsaved = false;
+            self.saved_at = Some(Instant::now());
+        }
+    }
+
+    /// Section labels that come back on several pages: running heads, which
+    /// the page-by-page detector cannot tell from a section.
+    fn running_heads(&self) -> HashSet<&str> {
+        let mut pages_of: HashMap<&str, usize> = HashMap::new();
+        for page in &self.pages {
+            if let PageStructure::Items(items) = page {
+                for item in items.iter().filter(|item| item.kind == Kind::Section) {
+                    *pages_of.entry(item.label.as_str()).or_default() += 1;
+                }
+            }
+        }
+        pages_of
+            .into_iter()
+            .filter(|(_, count)| *count >= RUNNING_HEAD_PAGES)
+            .map(|(label, _)| label)
+            .collect()
+    }
+
+    /// Pages not read yet, or being read.
+    fn pending(&self) -> bool {
+        self.pages
+            .iter()
+            .any(|page| matches!(page, PageStructure::Unknown | PageStructure::Requested))
+    }
+}
+
+/// What the Structure list shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) struct StructureFilter {
+    /// Only this kind (by the reader's correction when there is one).
+    pub kind: Option<Kind>,
+    /// Weak matches (Low confidence) are listed too.
+    pub candidates: bool,
+    /// Items the reader hid are listed too.
+    pub hidden: bool,
+}
+
+impl Default for StructureFilter {
+    fn default() -> Self {
+        Self {
+            kind: None,
+            candidates: true,
+            hidden: false,
+        }
+    }
+}
+
+/// Where an item is in a document's pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) struct ItemRef {
+    pub page: usize,
+    pub index: usize,
+}
+
+#[derive(Default)]
+pub(in crate::app) struct StructureState {
+    documents: HashMap<PathBuf, DocumentStructure>,
+    pub filter: StructureFilter,
+    /// The item last chosen in the list, drawn on its page: page and bounds.
+    pub highlight: Option<(usize, [f32; 4])>,
+}
+
+impl StructureState {
+    /// Forgets requests that were never answered (the document was reopened).
+    pub(in crate::app) fn forget_outstanding(&mut self, path: &Path) {
+        if let Some(document) = self.documents.get_mut(path) {
+            for page in &mut document.pages {
+                if *page == PageStructure::Requested {
+                    *page = PageStructure::Unknown;
+                }
+            }
+        }
+    }
+
+    pub(in crate::app) fn flush_all(&mut self) {
+        for (path, document) in &mut self.documents {
+            document.flush(path);
+        }
+    }
+
+    pub(in crate::app) fn forget_document(&mut self, path: &Path) {
+        if let Some(document) = self.documents.get_mut(path) {
+            document.flush(path);
+        }
+        self.documents.remove(path);
+        self.highlight = None;
+    }
+
+    pub(in crate::app) fn record(
+        &mut self,
+        path: &Path,
+        page_index: usize,
+        items: Option<Vec<MathItem>>,
+    ) {
+        let Some(document) = self.documents.get_mut(path) else {
+            return;
+        };
+        let Some(page) = document.pages.get_mut(page_index) else {
+            return;
+        };
+        *page = match items {
+            Some(items) => PageStructure::Items(items),
+            None => PageStructure::Unreadable,
+        };
+        document.unsaved = true;
+    }
+
+    /// The items of `path` that pass the filter, in reading order.
+    pub(in crate::app) fn visible(&self, path: &Path) -> Vec<ItemRef> {
+        let Some(document) = self.documents.get(path) else {
+            return Vec::new();
+        };
+        let running = document.running_heads();
+        let mut started = HashSet::new();
+        let mut found = Vec::new();
+        for (page, entry) in document.pages.iter().enumerate() {
+            let PageStructure::Items(items) = entry else {
+                continue;
+            };
+            for (index, item) in items.iter().enumerate() {
+                let correction = document.corrections.get(&item.id());
+                let kind = correction.and_then(|c| c.kind).unwrap_or(item.kind);
+                let hidden = correction.is_some_and(|c| c.hidden);
+                let confirmed = correction.is_some_and(|c| c.confirmed);
+                let candidate = item.confidence == Confidence::Low && !confirmed;
+                // The first page with such a label is where the section starts.
+                if item.kind == Kind::Section
+                    && !confirmed
+                    && running.contains(item.label.as_str())
+                    && !started.insert(item.label.as_str())
+                {
+                    continue;
+                }
+                if (hidden && !self.filter.hidden)
+                    || (candidate && !self.filter.candidates)
+                    || self.filter.kind.is_some_and(|wanted| wanted != kind)
+                {
+                    continue;
+                }
+                found.push(ItemRef { page, index });
+            }
+        }
+        found
+    }
+
+    pub(in crate::app) fn item(&self, path: &Path, at: ItemRef) -> Option<&MathItem> {
+        match self.documents.get(path)?.pages.get(at.page)? {
+            PageStructure::Items(items) => items.get(at.index),
+            _ => None,
+        }
+    }
+
+    pub(in crate::app) fn correction(&self, path: &Path, item: &MathItem) -> Correction {
+        self.documents
+            .get(path)
+            .and_then(|document| document.corrections.get(&item.id()))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Changes the reader's decision about `item` and stores it at once:
+    /// corrections are the reader's work, and rare.
+    pub(in crate::app) fn correct(
+        &mut self,
+        path: &Path,
+        item: &MathItem,
+        change: impl FnOnce(&mut Correction),
+    ) {
+        let Some(document) = self.documents.get_mut(path) else {
+            return;
+        };
+        let entry = document.corrections.entry(item.id()).or_default();
+        change(entry);
+        if *entry == Correction::default() {
+            document.corrections.remove(&item.id());
+        }
+        structure_store::save_corrections(path, &document.corrections);
+    }
+
+    /// Pages read and pages to read, for the list's footer.
+    pub(in crate::app) fn progress(&self, path: &Path) -> (usize, usize) {
+        self.documents.get(path).map_or((0, 0), |document| {
+            let done = document
+                .pages
+                .iter()
+                .filter(|page| matches!(page, PageStructure::Items(_) | PageStructure::Unreadable))
+                .count();
+            (done, document.pages.len())
+        })
+    }
+
+    pub(in crate::app) fn unreadable_pages(&self, path: &Path) -> usize {
+        self.documents.get(path).map_or(0, |document| {
+            document
+                .pages
+                .iter()
+                .filter(|page| **page == PageStructure::Unreadable)
+                .count()
+        })
+    }
+}
+
+impl DdPdfApp {
+    /// The Structure view is on screen, so pages are worth reading.
+    fn reading_structure(&self) -> bool {
+        self.settings.show_sidebar
+            && !self.settings.sidebar_collapsed
+            && self.settings.sidebar_mode == SidebarMode::Structure
+            && self.document_ready
+            && self.page_count > 0
+    }
+
+    /// Asks the worker to read pages near the reading position first.
+    pub(in crate::app) fn drive_structure_analysis(&mut self) {
+        if !self.reading_structure() {
+            return;
+        }
+        let (Some(path), Some(worker)) = (self.document_path.clone(), self.worker.as_ref()) else {
+            return;
+        };
+        let page_count = self.page_count;
+        let current = self.page_index.min(page_count - 1);
+        let generation = self.generation;
+        let document = self.structure.documents.entry(path.clone()).or_default();
+        if !document.restored {
+            document.restored = true;
+            document.corrections = structure_store::load_corrections(&path);
+            if let Some(stored) = structure_store::load_index(&path, page_count) {
+                document.pages = stored
+                    .into_iter()
+                    .map(|page| match page {
+                        StoredPage::Items(items) => PageStructure::Items(items),
+                        StoredPage::Unreadable => PageStructure::Unreadable,
+                        StoredPage::Unknown => PageStructure::Unknown,
+                    })
+                    .collect();
+            }
+        }
+        if document.pages.len() != page_count {
+            document.pages.resize(page_count, PageStructure::Unknown);
+        }
+        if document.unsaved
+            && document
+                .saved_at
+                .is_none_or(|at| at.elapsed() >= SAVE_EVERY)
+        {
+            document.flush(&path);
+        }
+        let outstanding = document
+            .pages
+            .iter()
+            .filter(|page| **page == PageStructure::Requested)
+            .count();
+        let mut budget = PAGES_PER_FRAME.min(MAX_OUTSTANDING.saturating_sub(outstanding));
+        // Outwards from the reading position: the page, the next, the previous, ...
+        for distance in 0..page_count {
+            if budget == 0 {
+                break;
+            }
+            for page in [current + distance, current.wrapping_sub(distance)] {
+                if budget == 0 || page >= page_count || (distance == 0 && page != current) {
+                    continue;
+                }
+                if document.pages[page] != PageStructure::Unknown {
+                    continue;
+                }
+                if worker.extract_structure(generation, page).is_err() {
+                    // The background queue is full; try again next frame.
+                    return;
+                }
+                document.pages[page] = PageStructure::Requested;
+                budget -= 1;
+            }
+        }
+        if !document.pending() {
+            document.flush(&path);
+        }
+    }
+
+    /// True while pages remain to be read (keeps the UI repainting).
+    pub(in crate::app) fn structure_in_progress(&self) -> bool {
+        self.reading_structure()
+            && self
+                .document_path
+                .as_ref()
+                .and_then(|path| self.structure.documents.get(path))
+                .is_none_or(DocumentStructure::pending)
+    }
+
+    pub(in crate::app) fn record_structure(
+        &mut self,
+        page_index: usize,
+        items: Option<Vec<MathItem>>,
+    ) {
+        if let Some(path) = self.document_path.clone() {
+            self.structure.record(&path, page_index, items);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::structure::Method;
+
+    fn item(kind: Kind, page: u32, y: f32, confidence: Confidence) -> MathItem {
+        MathItem {
+            kind,
+            label: format!("{} {page}", kind.label()),
+            number: Some(page.to_string()),
+            title: None,
+            page,
+            bounds: [0.1, y, 0.9, y + 0.05],
+            confidence,
+            method: Method::ExplicitLabel,
+            evidence: String::new(),
+            depth: 0,
+        }
+    }
+
+    fn state_with(path: &Path, pages: Vec<PageStructure>) -> StructureState {
+        let mut state = StructureState::default();
+        state.documents.insert(
+            path.to_path_buf(),
+            DocumentStructure {
+                pages,
+                ..DocumentStructure::default()
+            },
+        );
+        state
+    }
+
+    #[test]
+    fn the_filter_selects_by_kind_and_hides_weak_matches() {
+        let path = Path::new("book.pdf");
+        let mut state = state_with(
+            path,
+            vec![
+                PageStructure::Items(vec![
+                    item(Kind::Theorem, 0, 0.1, Confidence::High),
+                    item(Kind::Proof, 0, 0.4, Confidence::Low),
+                ]),
+                PageStructure::Unknown,
+                PageStructure::Unreadable,
+                PageStructure::Items(vec![item(Kind::Lemma, 3, 0.2, Confidence::Medium)]),
+            ],
+        );
+        assert_eq!(state.visible(path).len(), 3);
+        state.filter.candidates = false;
+        assert_eq!(state.visible(path).len(), 2);
+        state.filter.kind = Some(Kind::Lemma);
+        assert_eq!(state.visible(path), vec![ItemRef { page: 3, index: 0 }]);
+        assert_eq!(state.progress(path), (3, 4));
+        assert_eq!(state.unreadable_pages(path), 1);
+    }
+
+    #[test]
+    fn corrections_change_what_is_listed_and_a_confirmed_item_is_no_candidate() {
+        let path = Path::new("book.pdf");
+        let weak = item(Kind::Proof, 0, 0.4, Confidence::Low);
+        let mut state = state_with(
+            path,
+            vec![PageStructure::Items(vec![
+                item(Kind::Theorem, 0, 0.1, Confidence::High),
+                weak.clone(),
+            ])],
+        );
+        // Corrections are stored beside the document; keep the test off the disk.
+        state
+            .documents
+            .get_mut(path)
+            .expect("document")
+            .corrections
+            .insert(
+                weak.id(),
+                Correction {
+                    kind: Some(Kind::Remark),
+                    hidden: false,
+                    confirmed: true,
+                },
+            );
+        state.filter.candidates = false;
+        // Confirmed, so it stays although its confidence is low, now as a remark.
+        state.filter.kind = Some(Kind::Remark);
+        assert_eq!(state.visible(path), vec![ItemRef { page: 0, index: 1 }]);
+        state.filter.kind = Some(Kind::Proof);
+        assert!(state.visible(path).is_empty());
+        // Hidden items are listed only when asked for.
+        state.filter.kind = None;
+        state
+            .documents
+            .get_mut(path)
+            .expect("document")
+            .corrections
+            .get_mut(&weak.id())
+            .expect("correction")
+            .hidden = true;
+        assert_eq!(state.visible(path).len(), 1);
+        state.filter.hidden = true;
+        assert_eq!(state.visible(path).len(), 2);
+    }
+
+    #[test]
+    fn a_section_label_on_many_pages_is_a_running_head() {
+        let path = Path::new("book.pdf");
+        let head = |page| item(Kind::Section, page, 0.02, Confidence::High);
+        let mut pages: Vec<PageStructure> = (0..4)
+            .map(|page| {
+                PageStructure::Items(vec![MathItem {
+                    label: "CHAPTER 1".to_owned(),
+                    ..head(page)
+                }])
+            })
+            .collect();
+        pages.push(PageStructure::Items(vec![MathItem {
+            label: "2.1 Groups".to_owned(),
+            ..head(4)
+        }]));
+        let state = state_with(path, pages);
+        // The first page keeps the label, the repeats go.
+        assert_eq!(
+            state.visible(path),
+            vec![ItemRef { page: 0, index: 0 }, ItemRef { page: 4, index: 0 }]
+        );
+    }
+
+    #[test]
+    fn results_are_recorded_per_page_and_unanswered_requests_are_forgotten() {
+        let path = Path::new("book.pdf");
+        let mut state = state_with(
+            path,
+            vec![PageStructure::Requested, PageStructure::Requested],
+        );
+        state.record(
+            path,
+            1,
+            Some(vec![item(Kind::Section, 1, 0.1, Confidence::High)]),
+        );
+        state.record(path, 0, None);
+        assert_eq!(state.progress(path), (2, 2));
+        // A result for a page outside the document is ignored.
+        state.record(path, 9, None);
+        state.documents.get_mut(path).expect("document").pages[0] = PageStructure::Requested;
+        state.forget_outstanding(path);
+        assert_eq!(state.documents[path].pages[0], PageStructure::Unknown);
+    }
+}

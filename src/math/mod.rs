@@ -6,6 +6,9 @@
 
 mod extract;
 mod model;
+pub mod structure;
 
 pub use self::extract::build_page;
-pub use self::model::{ExtractedPage, ExtractionStatus, FontInfo, GlyphText, RawGlyph};
+pub use self::model::{
+    ExtractedPage, ExtractionStatus, FontInfo, GlyphText, RawGlyph, TextBlock, TextLine,
+};

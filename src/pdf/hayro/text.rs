@@ -17,7 +17,7 @@ use hayro::hayro_interpret::{
     interpret_page, BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image,
     ImageDrawProps, RenderContent, SoftMask,
 };
-use hayro::kurbo::{BezPath, Point, Rect};
+use hayro::kurbo::{Affine, BezPath, Point, Rect};
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -27,6 +27,8 @@ const GLYPH_BOTTOM: f64 = -200.0;
 const GLYPH_TOP: f64 = 800.0;
 /// Advance used when a font does not report one.
 const DEFAULT_ADVANCE: f64 = 500.0;
+/// The smallest text size a Type3 font is taken to have, in points.
+const MIN_TEXT_SIZE: f64 = 4.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct PageGlyph {
@@ -80,11 +82,18 @@ fn glyph_box(
     .filter(|advance| advance.is_finite() && *advance > 0.0)
     .unwrap_or(DEFAULT_ADVANCE);
     let transform = props.transform * positioned.transform();
+    // Outline fonts are scaled to 1000 units to the em; a Type3 font draws in
+    // whatever units its font matrix undoes (often 100000 to the em).
+    let em = match glyph {
+        Glyph::Outline(_) => 1000.0,
+        Glyph::Type3(_) => type3_em(&transform),
+    };
+    let (bottom, top) = (GLYPH_BOTTOM * em / 1000.0, GLYPH_TOP * em / 1000.0);
     let corners = [
-        Point::new(0.0, GLYPH_BOTTOM),
-        Point::new(advance, GLYPH_BOTTOM),
-        Point::new(0.0, GLYPH_TOP),
-        Point::new(advance, GLYPH_TOP),
+        Point::new(0.0, bottom),
+        Point::new(advance, bottom),
+        Point::new(0.0, top),
+        Point::new(advance, top),
     ]
     .map(|corner| transform * corner);
     let bounds = corners
@@ -96,10 +105,21 @@ fn glyph_box(
     if !bounds.is_finite() || bounds.width() <= 0.0 || bounds.height() <= 0.0 {
         return None;
     }
-    // One em is 1000 glyph units, so the length of the em's vertical edge is
-    // the size in points.
-    let size = ((transform * Point::new(0.0, 1000.0)) - (transform * Point::ZERO)).hypot() as f32;
+    // The length of the em's vertical edge is the size in points.
+    let size = ((transform * Point::new(0.0, em)) - (transform * Point::ZERO)).hypot() as f32;
     Some((text, bounds, size))
+}
+
+/// Glyph units to the em of a Type3 font. Its font matrix is not visible, but
+/// it is almost always a power of ten, and a text size is between 4 and 40
+/// points, which leaves one power of ten.
+fn type3_em(transform: &Affine) -> f64 {
+    let points_per_unit =
+        ((*transform * Point::new(0.0, 1.0)) - (*transform * Point::ZERO)).hypot();
+    if !points_per_unit.is_finite() || points_per_unit <= 0.0 {
+        return 1000.0;
+    }
+    10_f64.powf((MIN_TEXT_SIZE / points_per_unit).log10().ceil())
 }
 
 fn box_array(bounds: Rect) -> [f32; 4] {

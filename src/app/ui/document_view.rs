@@ -528,6 +528,40 @@ impl DdPdfApp {
                 }
             }
 
+            // The item chosen in the Structure view, while that view is open.
+            if let Some((page, bounds)) = self.structure.highlight {
+                if page == page_index
+                    && self.settings.sidebar_mode == SidebarMode::Structure
+                    && self.view_shows(view, bounds)
+                {
+                    let [x0, y0, x1, y1] = self.transform_pdf_bounds(view, bounds);
+                    let area = Rect::from_min_max(
+                        egui::pos2(
+                            image_rect.left() + x0 * image_rect.width(),
+                            image_rect.top() + y0 * image_rect.height(),
+                        ),
+                        egui::pos2(
+                            image_rect.left() + x1 * image_rect.width(),
+                            image_rect.top() + y1 * image_rect.height(),
+                        ),
+                    );
+                    let rounding = if palette.classic { 0.0 } else { 2.0 };
+                    ui.painter().rect_filled(
+                        area,
+                        rounding,
+                        Color32::from_rgba_unmultiplied(90, 160, 255, 36),
+                    );
+                    ui.painter().rect_stroke(
+                        area,
+                        rounding,
+                        egui::Stroke::new(
+                            1.5_f32,
+                            Color32::from_rgba_unmultiplied(70, 140, 245, 200),
+                        ),
+                    );
+                }
+            }
+
             let (
                 right_dragging,
                 primary_down,

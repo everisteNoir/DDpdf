@@ -29,6 +29,7 @@ pub(in crate::app) enum Icon {
     Paperclip,
     Signature,
     Info,
+    Structure,
 }
 
 /// Paints `icon` centred in `rect` with a stroke of `color`.
@@ -86,6 +87,14 @@ pub(in crate::app) fn paint_icon(
             line((8.0, 12.0), (20.0, 12.0));
             line((8.0, 18.0), (20.0, 18.0));
         }
+        // A summation sign: the sign of mathematics.
+        Icon::Structure => poly(&[
+            (18.0, 5.0),
+            (6.0, 5.0),
+            (12.0, 12.0),
+            (6.0, 19.0),
+            (18.0, 19.0),
+        ]),
         Icon::Shrink => {
             poly(&[(4.0, 14.0), (10.0, 14.0), (10.0, 20.0)]);
             poly(&[(20.0, 10.0), (14.0, 10.0), (14.0, 4.0)]);
@@ -289,6 +298,13 @@ fn paint_classic_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Co
                 );
             }
         }
+        Icon::Structure => poly(&[
+            (18.0, 5.0),
+            (6.0, 5.0),
+            (12.0, 12.0),
+            (6.0, 19.0),
+            (18.0, 19.0),
+        ]),
         Icon::Grow => {
             poly(&[(15.0, 3.0), (21.0, 3.0), (21.0, 9.0)]);
             poly(&[(9.0, 21.0), (3.0, 21.0), (3.0, 15.0)]);

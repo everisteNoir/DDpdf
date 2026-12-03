@@ -16,6 +16,8 @@ mod search;
 mod session;
 mod shortcuts;
 mod smart_margin;
+mod structure;
+mod structure_store;
 mod tabs;
 #[cfg(test)]
 mod tests;
@@ -248,6 +250,7 @@ pub struct DdPdfApp {
     ui_shot: Option<ui_bench::UiShot>,
     // Smart Margin: analysis results, crops and the margin preview.
     margins: margins::MarginState,
+    structure: structure::StructureState,
     applied_margin_epoch: u64,
     // Smart prefetch follows the direction of reading.
     prefetch_row: usize,
@@ -412,6 +415,7 @@ impl DdPdfApp {
             ui_bench: ui_bench::UiBench::from_environment(),
             ui_shot: ui_bench::UiShot::from_environment(),
             margins: margins::MarginState::default(),
+            structure: structure::StructureState::default(),
             applied_margin_epoch: 0,
             prefetch_row: 0,
             prefetch_direction: 1,
@@ -516,7 +520,8 @@ impl eframe::App for DdPdfApp {
             let drawn = self.page_count > 0
                 && self.pending.is_empty()
                 && self.tile_pending.is_empty()
-                && !self.content_analysis_in_progress();
+                && !self.content_analysis_in_progress()
+                && !self.structure_in_progress();
             if let Some(shot) = self.ui_shot.as_mut() {
                 shot.frame(ctx, drawn);
             }
@@ -551,6 +556,7 @@ impl eframe::App for DdPdfApp {
         self.keep_reading_position_after_crop_change();
         self.document_area(ctx);
         self.drive_content_analysis();
+        self.drive_structure_analysis();
         self.prefetch_next_row();
         self.request_document_details_if_needed();
         self.command_palette(ctx);
@@ -589,6 +595,7 @@ impl eframe::App for DdPdfApp {
             || self.pending_attachment_saves > 0
             || self.pending_text_export
             || self.content_analysis_in_progress()
+            || self.structure_in_progress()
         {
             ctx.request_repaint_after(Duration::from_millis(35));
         }
@@ -601,6 +608,7 @@ impl eframe::App for DdPdfApp {
 impl Drop for DdPdfApp {
     fn drop(&mut self) {
         self.margins.flush_all();
+        self.structure.flush_all();
         if self.page_count > 0 {
             self.save_active_page();
         }

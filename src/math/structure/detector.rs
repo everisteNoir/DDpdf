@@ -1,0 +1,748 @@
+//! Finds sections and labelled statements in an extracted page.
+//!
+//! A statement is recognised where a line begins with its label ("Theorem
+//! 2.1.", "Định nghĩa 3", "Proof."). Text that merely mentions a result in
+//! running text ("Theorem 2.1 of [3] shows ...") is not a label: after the
+//! number there must be a terminator or a capital letter, not a lower-case
+//! word. A heading is a short numbered line in a larger type size.
+
+use super::labels::{fold_with_origin, keyword_at_start, HEADING_WORDS};
+use super::{Confidence, Kind, MathItem, Method};
+use crate::math::{ExtractedPage, TextBlock, TextLine};
+
+/// A heading is at least this many times the size of the body text.
+const HEADING_SIZE: f32 = 1.15;
+const MAX_HEADING_CHARS: usize = 100;
+const EVIDENCE_CHARS: usize = 120;
+/// How far a parenthesised title or "Proof of ..." may reach.
+const TITLE_REACH: usize = 80;
+/// Headings this close to the top or bottom edge of a page (as a share of
+/// its height) are running heads and feet.
+const RUNNING_EDGE: f32 = 0.06;
+
+struct Statement {
+    kind: Kind,
+    label: String,
+    number: Option<String>,
+    title: Option<String>,
+    confidence: Confidence,
+    /// Recognised by a full stop or nothing after the number; prose says
+    /// "... by Theorem 2.1. The next ..." the same way.
+    weak_stop: bool,
+}
+
+/// Fewer characters than this make a page a picture with a page number, not
+/// text to read: a scan with no text layer of its own.
+const MIN_TEXT_CHARS: usize = 40;
+
+/// Whether the page has text worth reading (not a scan, not a blank page).
+pub fn has_text(page: &ExtractedPage) -> bool {
+    page.blocks
+        .iter()
+        .flat_map(|block| &block.lines)
+        .flat_map(|line| &line.spans)
+        .map(|span| span.text.chars().count())
+        .sum::<usize>()
+        >= MIN_TEXT_CHARS
+}
+
+/// Every section and statement of a page, top to bottom in reading order.
+pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
+    let body = body_size(page);
+    let mut items = Vec::new();
+    for (block_index, block) in page.blocks.iter().enumerate() {
+        let texts: Vec<String> = block.lines.iter().map(TextLine::text).collect();
+        // Where statements begin: the first line, or a later line only when
+        // the label is unmistakable (a lower-confidence one is likely a
+        // reference that happens to start a line).
+        let mut starts: Vec<(usize, Statement)> = texts
+            .iter()
+            .enumerate()
+            .filter_map(|(index, text)| Some((index, parse_statement(text)?)))
+            .filter(|(index, statement)| *index == 0 || statement.confidence == Confidence::High)
+            .collect();
+        // A paragraph that continues from the previous column can start with
+        // "Theorem 4." as a sentence; a real statement starts a paragraph,
+        // which is indented, unlike a continuation.
+        if let (Some((0, first)), [line, next, ..]) = (starts.first_mut(), block.lines.as_slice()) {
+            let flush = (line.bounds[0] - next.bounds[0]).abs() < 0.5 * body.max(1.0);
+            // The block before it, in reading order, ends in the middle of a
+            // sentence (or there is none on this page): this one continues it.
+            let continues = block_index == 0
+                || page.blocks[block_index - 1]
+                    .lines
+                    .last()
+                    .is_some_and(|last| !ends_sentence(&last.text()));
+            if first.weak_stop && flush && continues {
+                first.confidence = first.confidence.min(Confidence::Medium);
+            }
+        }
+        // A label set apart from its text on the same line ("Theorem", then a
+        // wide space, then "The ring ...") reads as a block of its own.
+        let beside = match (starts.first_mut(), block.lines.as_slice()) {
+            (Some((0, first)), [line]) => page
+                .blocks
+                .get(block_index + 1)
+                .and_then(|next| next.lines.first())
+                .filter(|next| is_beside(line, next, body))
+                .and_then(|next| join_label(first, next)),
+            _ => None,
+        };
+        for (position, (index, statement)) in starts.iter().enumerate() {
+            let end = starts
+                .get(position + 1)
+                .map_or(block.lines.len(), |next| next.0);
+            let mut bounds = union(block.lines[*index..end].iter().map(|line| line.bounds));
+            let mut text = texts[*index].clone();
+            if let (0, Some((side_text, side_bounds))) = (*index, &beside) {
+                text = format!("{} {side_text}", texts[0].trim_end());
+                bounds = union([bounds, *side_bounds].into_iter());
+            }
+            items.push(MathItem {
+                kind: statement.kind,
+                label: statement.label.clone(),
+                number: statement.number.clone(),
+                title: statement.title.clone(),
+                page: page.page_index,
+                bounds: normalised(bounds, page),
+                confidence: statement.confidence,
+                method: Method::ExplicitLabel,
+                evidence: evidence(&text),
+                depth: 0,
+            });
+        }
+        if starts.is_empty() {
+            if let Some(item) = heading(page, block, &texts, body) {
+                items.push(item);
+            }
+        }
+    }
+    items
+}
+
+/// Whether `next` continues `line` on the same baseline, to its right, not
+/// further than a few em away.
+fn is_beside(line: &TextLine, next: &TextLine, body: f32) -> bool {
+    let height = (line.bounds[3] - line.bounds[1]).max(1.0);
+    let reach = 4.0 * body.max(height);
+    (line.bounds[1] - next.bounds[1]).abs() < 0.5 * height
+        && next.bounds[0] >= line.bounds[2]
+        && next.bounds[0] - line.bounds[2] < reach
+}
+
+/// A bare label ("Theorem") followed on its line by text: the label with its
+/// number when the text starts with one, and the text to show. Such a label
+/// is a statement: it stands alone at the start of a paragraph.
+fn join_label(label: &mut Statement, next: &TextLine) -> Option<(String, [f32; 4])> {
+    let alone = label.number.is_none() && label.title.is_none();
+    let text = next.text();
+    let chars: Vec<char> = text.trim_start().chars().collect();
+    let first = *chars.first()?;
+    if !alone
+        || label.confidence != Confidence::Medium
+        || !(first.is_uppercase() || first.is_ascii_digit())
+    {
+        return None;
+    }
+    if let Some((number, _)) = parse_number(&chars) {
+        label.label = format!("{} {number}", label.label);
+        label.number = Some(number);
+    }
+    label.confidence = Confidence::High;
+    Some((text, next.bounds))
+}
+
+fn evidence(text: &str) -> String {
+    text.trim().chars().take(EVIDENCE_CHARS).collect()
+}
+
+fn union(boxes: impl Iterator<Item = [f32; 4]>) -> [f32; 4] {
+    boxes.fold(
+        [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
+        |[x0, y0, x1, y1], [a0, b0, a1, b1]| [x0.min(a0), y0.min(b0), x1.max(a1), y1.max(b1)],
+    )
+}
+
+fn normalised(bounds: [f32; 4], page: &ExtractedPage) -> [f32; 4] {
+    let [x0, y0, x1, y1] = bounds;
+    let (width, height) = (page.page_width.max(1.0), page.page_height.max(1.0));
+    [
+        (x0 / width).clamp(0.0, 1.0),
+        (y0 / height).clamp(0.0, 1.0),
+        (x1 / width).clamp(0.0, 1.0),
+        (y1 / height).clamp(0.0, 1.0),
+    ]
+}
+
+/// The type size most characters of the page are set in; 0 for no text.
+fn body_size(page: &ExtractedPage) -> f32 {
+    let mut sizes: Vec<(f32, usize)> = page
+        .blocks
+        .iter()
+        .flat_map(|block| &block.lines)
+        .flat_map(|line| &line.spans)
+        .map(|span| (span.font_size, span.text.chars().count()))
+        .collect();
+    let total: usize = sizes.iter().map(|(_, count)| count).sum();
+    sizes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut seen = 0;
+    for (size, count) in sizes {
+        seen += count;
+        if seen * 2 >= total {
+            return size;
+        }
+    }
+    0.0
+}
+
+// ---------------------------------------------------------------------------
+// Statements
+// ---------------------------------------------------------------------------
+
+fn parse_statement(text: &str) -> Option<Statement> {
+    let chars: Vec<char> = text.chars().collect();
+    let (folded, origin) = fold_with_origin(text);
+    let (kind, keyword_length) = keyword_at_start(&folded)?;
+    // Only white space may come before the label.
+    let first = *origin.first()?;
+    if chars[..first].iter().any(|c| !c.is_whitespace()) {
+        return None;
+    }
+    let keyword_end = origin.get(keyword_length).copied().unwrap_or(chars.len());
+    let keyword: String = chars[first..keyword_end].iter().collect();
+    let keyword = keyword.trim_end().to_owned();
+    // A label is capitalised; a lower-case word at the start of a line is a
+    // sentence broken across lines.
+    if !keyword.chars().next().is_some_and(char::is_uppercase) {
+        return None;
+    }
+    let rest = &chars[keyword_end..];
+    if has_leader_dots(rest) {
+        return None;
+    }
+    let after_space = skip_spaces(rest);
+    let gap = after_space.len() != rest.len();
+
+    // "Proposition (1.6)." puts the number in brackets.
+    let bracketed = after_space.first() == Some(&'(');
+    let number_part = if bracketed {
+        &after_space[1..]
+    } else {
+        after_space
+    };
+    let numbered = parse_number(number_part)
+        .filter(|(_, consumed)| !bracketed || number_part.get(*consumed) == Some(&')'));
+    if let Some((number, consumed)) = numbered {
+        let consumed = if bracketed { consumed + 2 } else { consumed };
+        let tail = &after_space[consumed..];
+        let (confidence, title) = after_number(tail)?;
+        // Only "Theorem 4." can be the end of a sentence from the previous column.
+        let weak_stop = title.is_none() && tail.first() == Some(&'.');
+        return Some(Statement {
+            kind,
+            label: format!("{keyword} {number}"),
+            number: Some(number),
+            title,
+            confidence,
+            weak_stop,
+        });
+    }
+    // No number: "Proof.", "Remark:", "Proof of Theorem 2.1."
+    let terminated = after_space.first().is_some_and(|c| is_terminator(*c));
+    // "Định lý Leibniz: ..." names the statement instead of numbering it.
+    let named =
+        if gap && kind != Kind::Proof && after_space.first().is_some_and(|c| c.is_uppercase()) {
+            named_statement(after_space)
+        } else {
+            None
+        };
+    let confidence = match after_space.first() {
+        _ if named.is_some() => Some(Confidence::Medium),
+        None => Some(Confidence::Medium),
+        Some(_) if terminated => Some(Confidence::High),
+        Some('(') => Some(Confidence::Medium),
+        Some(_) if kind == Kind::Proof && gap => proof_of(after_space),
+        _ => None,
+    }?;
+    // Vietnamese "Chứng minh" with no punctuation at all stays a candidate.
+    Some(Statement {
+        kind,
+        label: keyword,
+        number: None,
+        title: named,
+        confidence,
+        weak_stop: false,
+    })
+}
+
+/// Whether `text` ends the way a finished sentence or formula line does.
+fn ends_sentence(text: &str) -> bool {
+    text.trim_end()
+        .chars()
+        .last()
+        .is_some_and(|c| matches!(c, '.' | ':' | '?' | '!' | ')' | ']' | '}' | '□' | '∎'))
+}
+
+fn is_terminator(c: char) -> bool {
+    matches!(c, '.' | ':' | '—' | '–')
+}
+
+fn skip_spaces(chars: &[char]) -> &[char] {
+    let start = chars.iter().position(|c| !c.is_whitespace());
+    start.map_or(&[], |start| &chars[start..])
+}
+
+/// A table of contents or index line: "Theorem 2.1 . . . . 15".
+fn has_leader_dots(chars: &[char]) -> bool {
+    let text: String = chars.iter().collect();
+    text.contains(". .") || text.contains("...") || text.contains('…')
+}
+
+/// "of Theorem 2.1." or "của Định lý 2." after "Proof": a candidate when a
+/// full stop closes it soon.
+/// The name in "Leibniz: ..." or "Menelaus (đảo): ...": a few words, the
+/// first capitalised, closed by a colon before any other punctuation.
+fn named_statement(chars: &[char]) -> Option<String> {
+    let colon = chars.iter().take(TITLE_REACH).position(|c| *c == ':')?;
+    let name: String = chars[..colon].iter().collect();
+    let name = name.trim();
+    let plain = name.chars().all(|c| {
+        c.is_alphanumeric() || c.is_whitespace() || matches!(c, '-' | '\'' | '’' | '(' | ')')
+    });
+    (plain && !name.is_empty() && name.split_whitespace().count() <= 6).then(|| name.to_owned())
+}
+
+fn proof_of(chars: &[char]) -> Option<Confidence> {
+    let (folded, _) = fold_with_origin(&chars.iter().collect::<String>());
+    let of = folded.starts_with("of ") || folded.starts_with("cua ");
+    let head: String = chars.iter().take(TITLE_REACH).collect();
+    (of && head.contains('.')).then_some(Confidence::Medium)
+}
+
+/// A number such as `2.1`, `3`, `1.2a` or `A.4`, and how many characters it
+/// takes. A full stop after it is not part of it.
+fn parse_number(chars: &[char]) -> Option<(String, usize)> {
+    let first = *chars.first()?;
+    let appendix_letter = first.is_ascii_uppercase() && chars.get(1) == Some(&'.');
+    if !(first.is_ascii_digit() || appendix_letter) {
+        return None;
+    }
+    let mut end = 0;
+    while end < chars.len() {
+        let c = chars[end];
+        let part_of_number = c.is_ascii_alphanumeric()
+            || (c == '.' && chars.get(end + 1).is_some_and(|next| next.is_ascii_digit()));
+        if !part_of_number {
+            break;
+        }
+        end += 1;
+    }
+    let number: String = chars[..end].iter().collect();
+    number
+        .chars()
+        .any(|c| c.is_ascii_digit())
+        .then_some((number, end))
+}
+
+/// What follows a number decides whether this is a label.
+fn after_number(tail: &[char]) -> Option<(Confidence, Option<String>)> {
+    let Some(&next) = tail.first() else {
+        return Some((Confidence::High, None));
+    };
+    if is_terminator(next) {
+        return Some((Confidence::High, None));
+    }
+    let after_space = skip_spaces(tail);
+    let Some(&after) = after_space.first() else {
+        return Some((Confidence::High, None));
+    };
+    if after == '(' {
+        let inner: String = after_space[1..]
+            .iter()
+            .take(TITLE_REACH)
+            .take_while(|c| **c != ')')
+            .collect();
+        if inner.chars().any(char::is_alphabetic) {
+            return Some((Confidence::High, Some(inner.trim().to_owned())));
+        }
+        // "(5)": an equation number, so this is a mention.
+        return None;
+    }
+    if is_terminator(after) {
+        return Some((Confidence::High, None));
+    }
+    // "Theorem 2.1 For any ...": a run-in heading without punctuation. A
+    // lower-case word is a mention ("Theorem 2.1 of [3]").
+    after.is_uppercase().then_some((Confidence::High, None))
+}
+
+// ---------------------------------------------------------------------------
+// Headings
+// ---------------------------------------------------------------------------
+
+fn heading(
+    page: &ExtractedPage,
+    block: &TextBlock,
+    texts: &[String],
+    body: f32,
+) -> Option<MathItem> {
+    if block.lines.len() > 3 {
+        return None;
+    }
+    let line = block.lines.first()?;
+    let text = texts.first()?.trim();
+    if text.chars().count() > MAX_HEADING_CHARS {
+        return None;
+    }
+    // A running head or foot repeats on every page; it is not a section.
+    let [_, top, _, bottom] = normalised(line.bounds, page);
+    if top < RUNNING_EDGE || bottom > 1.0 - RUNNING_EDGE {
+        return None;
+    }
+    let size = line
+        .spans
+        .iter()
+        .map(|span| span.font_size)
+        .fold(0.0, f32::max);
+    let big = body > 0.0 && size >= HEADING_SIZE * body;
+    let (folded, _) = fold_with_origin(text);
+    let chapter = HEADING_WORDS.iter().any(|word| {
+        folded.strip_prefix(word).is_some_and(|rest| {
+            rest.starts_with(' ') && rest.trim().chars().any(char::is_alphanumeric)
+        })
+    });
+    let (number, depth, rest, numbered_arabic) = if chapter {
+        let number = text.split_whitespace().nth(1).unwrap_or("").to_owned();
+        (Some(number), 0, text, false)
+    } else {
+        let (number, depth, rest, arabic) = split_heading_number(text)?;
+        (Some(number), depth, rest, arabic)
+    };
+    let letters = rest.chars().filter(|c| c.is_alphabetic()).count();
+    if letters < 3 || text.ends_with(',') {
+        return None;
+    }
+    let shouting = {
+        let alphabetic: Vec<char> = rest.chars().filter(|c| c.is_alphabetic()).collect();
+        alphabetic.len() >= 4 && alphabetic.iter().all(|c| c.is_uppercase())
+    };
+    let confidence = match (big, numbered_arabic || chapter, shouting) {
+        (true, true, _) => Confidence::High,
+        (true, false, _) | (false, _, true) => Confidence::Medium,
+        _ => return None,
+    };
+    Some(MathItem {
+        kind: Kind::Section,
+        label: text.to_owned(),
+        number,
+        title: None,
+        page: page.page_index,
+        bounds: normalised(block.bounds, page),
+        confidence,
+        method: Method::NumberedHeading,
+        evidence: evidence(text),
+        depth,
+    })
+}
+
+/// "2.3 Groups", "4. Results", "II. METHOD", "B. Proofs": the number, its
+/// depth, the text after it, and whether it is an arabic number.
+fn split_heading_number(text: &str) -> Option<(String, u8, &str, bool)> {
+    let end = text
+        .char_indices()
+        .find(|(_, c)| c.is_whitespace())
+        .map_or(text.len(), |(index, _)| index);
+    let token = &text[..end];
+    let rest = text[end..].trim_start();
+    if !rest.chars().next()?.is_alphabetic() {
+        return None;
+    }
+    let bare = token.trim_end_matches('.');
+    let arabic = !bare.is_empty()
+        && bare
+            .split('.')
+            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()));
+    if arabic {
+        return Some((bare.to_owned(), bare.split('.').count() as u8, rest, true));
+    }
+    let roman = !bare.is_empty() && bare.len() <= 4 && bare.chars().all(|c| "IVXL".contains(c));
+    let letter = bare.len() == 1 && bare.chars().all(|c| c.is_ascii_uppercase());
+    if token.ends_with('.') && (roman || letter) {
+        return Some((bare.to_owned(), if roman { 1 } else { 2 }, rest, false));
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::{build_page, GlyphText, RawGlyph};
+
+    fn line(text: &str, x: f32, y: f32, size: f32) -> Vec<RawGlyph> {
+        let mut glyphs = Vec::new();
+        let mut at = x;
+        for character in text.chars() {
+            let right = at + size * 0.5;
+            if character != ' ' {
+                glyphs.push(RawGlyph {
+                    text: GlyphText::Char(character),
+                    bounds: [at, y, right, y + size],
+                    size,
+                    font: None,
+                });
+            }
+            at = right;
+        }
+        glyphs
+    }
+
+    fn items(lines: &[(&str, f32)]) -> Vec<MathItem> {
+        let mut glyphs = Vec::new();
+        let mut y = 40.0;
+        for (text, size) in lines {
+            glyphs.extend(line(text, 50.0, y, *size));
+            // A blank band between lines so each is its own block.
+            y += size * 3.0;
+        }
+        detect_page(&build_page(4, 600.0, 800.0, glyphs, Vec::new()))
+    }
+
+    fn one(text: &str) -> Option<MathItem> {
+        let mut found = items(&[("body text of the page here", 10.0), (text, 10.0)]);
+        found.pop()
+    }
+
+    #[test]
+    fn labels_with_numbers_are_high_confidence() {
+        let item = one("Theorem 2.1. Every group of prime order is cyclic.").expect("item");
+        assert_eq!(item.kind, Kind::Theorem);
+        assert_eq!(item.label, "Theorem 2.1");
+        assert_eq!(item.number.as_deref(), Some("2.1"));
+        assert_eq!(item.confidence, Confidence::High);
+        assert_eq!(item.page, 4);
+        assert!(item.evidence.starts_with("Theorem 2.1."));
+        let item = one("Lemma 3: If a divides b then a divides bc.").expect("item");
+        assert_eq!(
+            (item.kind, item.confidence),
+            (Kind::Lemma, Confidence::High)
+        );
+    }
+
+    #[test]
+    fn a_title_in_brackets_is_kept() {
+        let item = one("Theorem 4.2 (Lagrange). The order of a subgroup divides.").expect("item");
+        assert_eq!(item.title.as_deref(), Some("Lagrange"));
+        assert_eq!(item.confidence, Confidence::High);
+    }
+
+    #[test]
+    fn a_mention_in_running_text_is_not_a_label() {
+        assert!(one("Theorem 2.1 of [3] shows that the group is finite.").is_none());
+        assert!(one("Theorem 2.1, see also Lemma 3.").is_none());
+        assert!(one("Theorems follow from definitions.").is_none());
+        assert!(one("Definition 2.1 (5) is used here").is_none());
+    }
+
+    #[test]
+    fn a_table_of_contents_line_is_not_a_label() {
+        assert!(one("Theorem 2.1 . . . . . . . . 15").is_none());
+        assert!(one("Definition 3.2 ........ 40").is_none());
+    }
+
+    #[test]
+    fn a_run_in_label_without_punctuation_is_found() {
+        let item = one("Theorem 2.1 For any group G the order divides.").expect("item");
+        assert_eq!(
+            (item.label.as_str(), item.confidence),
+            ("Theorem 2.1", Confidence::High)
+        );
+    }
+
+    #[test]
+    fn a_number_in_brackets_is_the_number() {
+        let item = one("Proposition (1.6). \u{2014} Let R be a ring, P the polynomial ring.")
+            .expect("item");
+        assert_eq!(
+            (item.label.as_str(), item.number.as_deref()),
+            ("Proposition 1.6", Some("1.6"))
+        );
+        assert_eq!(item.confidence, Confidence::High);
+        let item =
+            one("Exercise (1.21) (Chinese Remainder Theorem) . \u{2014} Let R be").expect("item");
+        assert_eq!(item.label, "Exercise 1.21");
+        assert_eq!(item.title.as_deref(), Some("Chinese Remainder Theorem"));
+    }
+
+    #[test]
+    fn proofs_without_numbers() {
+        let item = one("Proof. Let G be a group of prime order.").expect("item");
+        assert_eq!(
+            (item.kind, item.confidence),
+            (Kind::Proof, Confidence::High)
+        );
+        assert_eq!(item.label, "Proof");
+        let item = one("Proof").expect("item");
+        assert_eq!(item.confidence, Confidence::Medium);
+        let item = one("Proof of Theorem 2.1. We argue by induction.").expect("item");
+        assert_eq!(item.kind, Kind::Proof);
+        assert!(one("Proofs of these are easy").is_none());
+        assert!(one("Proof that follows is short").is_none());
+    }
+
+    #[test]
+    fn vietnamese_labels_in_any_accent_encoding() {
+        let item = one("Định lý 2.1. Mọi nhóm cấp nguyên tố là nhóm cyclic.").expect("item");
+        assert_eq!(
+            (item.kind, item.label.as_str()),
+            (Kind::Theorem, "Định lý 2.1")
+        );
+        let item = one("Đi\u{0323}nh nghi\u{0303}a 1.3. Mot nhom la").expect("item");
+        assert_eq!(item.kind, Kind::Definition);
+        let item = one("Chứng minh. Giả sử G là nhóm.").expect("item");
+        assert_eq!(item.kind, Kind::Proof);
+        let item = one("Bổ đề 3. Nếu a chia hết b.").expect("item");
+        assert_eq!(item.kind, Kind::Lemma);
+    }
+
+    #[test]
+    fn a_label_set_apart_from_its_text_on_the_same_line_is_joined_to_it() {
+        let found = |label: &str, text: &str| {
+            let mut glyphs = line("body text of the page here", 50.0, 40.0, 10.0);
+            glyphs.extend(line(label, 50.0, 100.0, 10.0));
+            // A wide space after the label: its own segment.
+            glyphs.extend(line(
+                text,
+                50.0 + label.len() as f32 * 5.0 + 24.0,
+                100.0,
+                10.0,
+            ));
+            detect_page(&build_page(4, 600.0, 800.0, glyphs, Vec::new()))
+        };
+        let items = found("Theorem", "The ring T is a free module");
+        let item = items.last().expect("item");
+        assert_eq!(
+            (item.kind, item.confidence),
+            (Kind::Theorem, Confidence::High)
+        );
+        assert!(item.evidence.starts_with("Theorem The ring"));
+        // The bounds cover the text too.
+        assert!(item.bounds[2] > 0.3);
+        let items = found("Lemma", "2.1 Every group is cyclic");
+        let item = items.last().expect("item");
+        assert_eq!(item.label, "Lemma 2.1");
+        assert_eq!(item.confidence, Confidence::High);
+        // Lower-case text beside it is a sentence about the word, not a statement.
+        let items = found("Theorem", "is used here");
+        assert!(items.iter().all(|item| item.confidence != Confidence::High));
+    }
+
+    #[test]
+    fn a_page_with_only_a_page_number_has_no_text() {
+        let page = |glyphs| build_page(0, 600.0, 800.0, glyphs, Vec::new());
+        assert!(!has_text(&page(Vec::new())));
+        assert!(!has_text(&page(line("123", 300.0, 760.0, 10.0))));
+        let text = "A page of ordinary text, long enough to be read as such.";
+        assert!(has_text(&page(line(text, 50.0, 100.0, 10.0))));
+    }
+
+    #[test]
+    fn a_named_statement_without_a_number_is_a_medium_match() {
+        let item = one("Định lý Leibniz: Gọi G là trọng tâm tam giác ABC.").expect("item");
+        assert_eq!(item.kind, Kind::Theorem);
+        assert_eq!(item.title.as_deref(), Some("Leibniz"));
+        assert_eq!(item.confidence, Confidence::Medium);
+        // A sentence that merely starts with the word is not one.
+        assert!(one("Định lý đảo của định lý Desargues được phát biểu như sau: Cho").is_none());
+        assert!(one("Theorem Let G be a group, then the order of a subgroup: divides").is_none());
+    }
+
+    #[test]
+    fn a_numbered_heading_in_a_larger_size_is_a_section() {
+        let found = items(&[
+            ("some body text that sets the body size", 10.0),
+            ("more body text of the paragraph here", 10.0),
+            ("2.3 Subgroups and cosets", 14.0),
+        ]);
+        let section = found.last().expect("section");
+        assert_eq!(section.kind, Kind::Section);
+        assert_eq!(section.depth, 2);
+        assert_eq!(section.number.as_deref(), Some("2.3"));
+        assert_eq!(section.confidence, Confidence::High);
+        // The same line at body size is just text.
+        let none = items(&[
+            ("more body text of the paragraph here", 10.0),
+            ("2.3 Subgroups and cosets", 10.0),
+        ]);
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn upper_case_roman_headings_are_medium() {
+        let found = items(&[
+            ("body text of the paragraph here", 10.0),
+            ("I. INTRODUCTION AND OVERVIEW", 10.0),
+        ]);
+        let section = found.last().expect("section");
+        assert_eq!(
+            (section.kind, section.confidence),
+            (Kind::Section, Confidence::Medium)
+        );
+    }
+
+    #[test]
+    fn a_statement_inside_a_paragraph_block_is_found_with_its_lines() {
+        // "Theorem 1:" starts the second line of one block.
+        let mut glyphs = line("3) Channel polarization:", 50.0, 100.0, 10.0);
+        glyphs.extend(line(
+            "Theorem 1: For any B-DMC W, the channels",
+            50.0,
+            112.0,
+            10.0,
+        ));
+        glyphs.extend(line(
+            "polarize in the sense that, for any fixed",
+            50.0,
+            124.0,
+            10.0,
+        ));
+        let found = detect_page(&build_page(0, 600.0, 800.0, glyphs, Vec::new()));
+        let theorem = found
+            .iter()
+            .find(|item| item.kind == Kind::Theorem)
+            .expect("theorem");
+        assert_eq!(theorem.confidence, Confidence::High);
+        // The region starts at the label's line, not the heading above it.
+        assert!(theorem.bounds[1] > 100.0 / 800.0);
+    }
+
+    #[test]
+    fn a_flush_left_sentence_that_continues_a_paragraph_is_only_medium() {
+        let find = |indent: f32| {
+            let mut glyphs = line(
+                "Theorem 4. Sect. VII gives an analysis of it.",
+                50.0 + indent,
+                100.0,
+                10.0,
+            );
+            glyphs.extend(line(
+                "of the encoder mapping and its cost here.",
+                50.0,
+                112.0,
+                10.0,
+            ));
+            let found = detect_page(&build_page(0, 600.0, 800.0, glyphs, Vec::new()));
+            found.first().map(|item| item.confidence)
+        };
+        assert_eq!(find(0.0), Some(Confidence::Medium));
+        // An indented line starts a paragraph: a real statement.
+        assert_eq!(find(12.0), Some(Confidence::High));
+    }
+
+    #[test]
+    fn ids_are_stable_for_the_same_place() {
+        let a = one("Theorem 2.1. Text of the statement here.").expect("item");
+        let b = one("Theorem 2.1. Text of the statement here.").expect("item");
+        assert_eq!(a.id(), b.id());
+        assert!(a.id().starts_with("Theorem 2.1|4|"));
+    }
+}
