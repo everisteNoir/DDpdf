@@ -45,7 +45,8 @@ use self::views::{Analysed, PageView, PageViews};
 use crate::color::{ColorMode, ColorOptions};
 use crate::pdf::{
     safe_attachment_filename, AttachmentInfo, ColorOptionsKey, CropKey, OutlineEntry, PdfEvent,
-    PdfLinkArea, PdfLinkTarget, PdfRenderRequest, PdfTileSpec, PdfWorker, SearchHit, SignatureInfo,
+    PdfLinkArea, PdfLinkTarget, PdfRenderRequest, PdfTileSpec, PdfWorker, SearchHit, SearchScope,
+    SignatureInfo,
 };
 use crate::settings::{
     any_session_window_in_use, claim_session_window, load_session_window, load_session_windows,
@@ -203,6 +204,7 @@ pub struct DdPdfApp {
     last_search_query: String,
     search_match_case: bool,
     search_whole_word: bool,
+    search_scope: SearchScope,
     search_hits: Vec<SearchHit>,
     active_search_hit: Option<usize>,
     search_id: u64,
@@ -378,6 +380,7 @@ impl DdPdfApp {
             last_search_query: String::new(),
             search_match_case: false,
             search_whole_word: false,
+            search_scope: SearchScope::default(),
             search_hits: Vec::new(),
             active_search_hit: None,
             search_id: 0,

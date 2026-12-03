@@ -203,7 +203,7 @@ fn extracts_and_searches_text() {
     with_sample(|document| {
         let text = document.page_text(0, None).expect("page text");
         assert!(text.contains("Hello Dragon"), "extracted {text:?}");
-        let hits = document.search("dragon", false, true);
+        let hits = document.search("dragon", false, true, SearchScope::All);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].page_index, 0);
         let [x0, y0, x1, y1] = hits[0].bounds[0];
@@ -286,8 +286,8 @@ fn bounded_cache_evicts_oldest_pages_within_its_budget() {
 #[test]
 fn repeated_searches_reuse_cached_text() {
     with_sample(|document| {
-        let first = document.search("hello", false, false);
-        let second = document.search("hello", false, false);
+        let first = document.search("hello", false, false, SearchScope::All);
+        let second = document.search("hello", false, false, SearchScope::All);
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].bounds, second[0].bounds);
         assert_eq!(
@@ -430,7 +430,7 @@ fn parallel_search_finds_the_same_hits_as_sequential_search() {
     let document = HayroDocument::new(&pdf);
     // More pages than SEARCH_PARALLEL_MIN_PAGES, so the first search prefills
     // the cache on several threads.
-    let hits = document.search("marker 37 end", false, false);
+    let hits = document.search("marker 37 end", false, false, SearchScope::All);
     assert_eq!(hits.len(), 1, "{hits:?}");
     assert_eq!(hits[0].page_index, 36);
     assert!(
@@ -438,11 +438,11 @@ fn parallel_search_finds_the_same_hits_as_sequential_search() {
         "the whole document's text should now be cached"
     );
     // Every page reports its own number once, in page order.
-    let all = document.search("marker", false, false);
+    let all = document.search("marker", false, false, SearchScope::All);
     assert_eq!(all.len(), 60);
     assert!(all.iter().enumerate().all(|(i, hit)| hit.page_index == i));
     // A later search is answered from the cache with the same boxes.
-    let again = document.search("marker 37 end", false, false);
+    let again = document.search("marker 37 end", false, false, SearchScope::All);
     assert_eq!(again[0].bounds, hits[0].bounds);
 }
 

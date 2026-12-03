@@ -637,7 +637,11 @@ impl DdPdfApp {
         egui::ScrollArea::vertical().show(ui, |ui| {
             for (index, hit) in self.search_hits.clone().into_iter().enumerate() {
                 let selected = self.active_search_hit == Some(index);
-                let label = format!("p. {}  ·  {}", hit.page_index + 1, hit.preview);
+                let label = format!(
+                    "p. {}  ·  {}",
+                    hit.page_index + 1,
+                    crate::math::formula::readable(&hit.preview)
+                );
                 if ui
                     .add(egui::Button::new(label).selected(selected).wrap())
                     .clicked()

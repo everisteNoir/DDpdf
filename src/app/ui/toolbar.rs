@@ -549,6 +549,30 @@ impl DdPdfApp {
                 if case.clicked() {
                     self.search_match_case = !self.search_match_case;
                 }
+                let (scope_label, scope_tip) = match self.search_scope {
+                    SearchScope::All => ("All", "Searching all the text. Click: formulas only"),
+                    SearchScope::Formulas => (
+                        "Σ",
+                        "Searching formulas only, by their symbols (ϵ = ε = \\varepsilon, x² = x^2, spaces ignored). Click: text only",
+                    ),
+                    SearchScope::Text => ("Text", "Searching text outside formulas. Click: all"),
+                };
+                let scope = ui
+                    .add(egui::SelectableLabel::new(
+                        self.search_scope != SearchScope::All,
+                        egui::RichText::new(scope_label).font(compact_font(p, 12.0)),
+                    ))
+                    .on_hover_text(scope_tip);
+                if scope.clicked() {
+                    self.search_scope = match self.search_scope {
+                        SearchScope::All => SearchScope::Formulas,
+                        SearchScope::Formulas => SearchScope::Text,
+                        SearchScope::Text => SearchScope::All,
+                    };
+                    if !self.search_query.trim().is_empty() {
+                        self.run_search();
+                    }
+                }
                 if self.search_pending {
                     ui.spinner();
                 } else if !self.search_hits.is_empty() {
@@ -564,7 +588,10 @@ impl DdPdfApp {
                     egui::TextEdit::singleline(&mut self.search_query)
                         .frame(false)
                         .desired_width(ui.available_width())
-                        .hint_text("Find in document"),
+                        .hint_text(match self.search_scope {
+                            SearchScope::Formulas => "Find a formula: x^2 + y^2, ε > 0 …",
+                            SearchScope::Text | SearchScope::All => "Find in document",
+                        }),
                 );
                 if focus {
                     response.request_focus();

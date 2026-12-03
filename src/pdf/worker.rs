@@ -36,6 +36,7 @@ pub(super) enum Request {
         query: String,
         match_case: bool,
         whole_word: bool,
+        scope: SearchScope,
     },
     ExtractText {
         generation: u64,
@@ -219,6 +220,7 @@ impl PdfWorker {
         query: String,
         match_case: bool,
         whole_word: bool,
+        scope: SearchScope,
     ) -> Result<(), String> {
         match self.request_tx.try_send(Request::Search {
             generation,
@@ -226,6 +228,7 @@ impl PdfWorker {
             query,
             match_case,
             whole_word,
+            scope,
         }) {
             Ok(()) => {
                 self.ring();
@@ -512,8 +515,9 @@ impl WorkerQueues {
                 query,
                 match_case,
                 whole_word,
+                scope,
             } => {
-                let hits = document.search(&query, match_case, whole_word);
+                let hits = document.search(&query, match_case, whole_word, scope);
                 let _ = event_tx.send(PdfEvent::SearchCompleted {
                     generation,
                     search_id,

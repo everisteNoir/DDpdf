@@ -8,7 +8,7 @@
 
 use super::{
     AttachmentInfo, ContentBounds, OutlineEntry, PdfLinkArea, PdfRenderRequest, SearchHit,
-    SignatureInfo,
+    SearchScope, SignatureInfo,
 };
 use eframe::egui::ColorImage;
 use std::path::Path;
@@ -35,7 +35,13 @@ pub(super) trait PdfDocumentBackend {
     fn render(&self, request: PdfRenderRequest) -> Result<RenderedPage, String>;
     /// Where a page's content is (for Smart Margin); `None` for a blank or unreadable page.
     fn analyze_content(&self, page_index: usize) -> Option<ContentBounds>;
-    fn search(&self, query: &str, match_case: bool, whole_word: bool) -> Vec<SearchHit>;
+    fn search(
+        &self,
+        query: &str,
+        match_case: bool,
+        whole_word: bool,
+        scope: SearchScope,
+    ) -> Vec<SearchHit>;
     /// Text of one page, or only of the part inside a normalized top-left rectangle.
     /// `None` when the page cannot be read.
     fn page_text(&self, page_index: usize, normalized_rect: Option<[f32; 4]>) -> Option<String>;

@@ -3,6 +3,7 @@
 
 use crate::app::structure::ItemRef;
 use crate::app::*;
+use crate::math::formula;
 use crate::math::structure::{Confidence, Kind, MathItem};
 
 const ROW_HEIGHT: f32 = 40.0;
@@ -231,7 +232,7 @@ fn structure_row(
         &painter,
         egui::pos2(left, rect.top() + 28.0),
         (right - left).max(20.0),
-        &format!("{tags}{}", readable(snippet(&row.item))),
+        &format!("{tags}{}", formula::readable(snippet(&row.item))),
         text_font(p, 11.0),
         muted,
     );
@@ -279,30 +280,4 @@ fn snippet(item: &MathItem) -> &str {
         .strip_prefix(item.label.as_str())
         .unwrap_or(&item.evidence)
         .trim_start_matches(['.', ':', ' '])
-}
-
-/// Text for display: mathematical alphanumerics (italic and bold letters,
-/// which the interface font lacks) become the plain letters they stand for.
-fn readable(text: &str) -> String {
-    text.chars()
-        .map(|c| match c as u32 {
-            0x1D400..=0x1D6A3 => {
-                let index = (c as u32 - 0x1D400) % 52;
-                char::from_u32(if index < 26 {
-                    'A' as u32 + index
-                } else {
-                    'a' as u32 + index - 26
-                })
-                .unwrap_or(c)
-            }
-            0x210E => 'h',
-            0x2102 => 'C',
-            0x2115 => 'N',
-            0x2119 => 'P',
-            0x211A => 'Q',
-            0x211D => 'R',
-            0x2124 => 'Z',
-            _ => c,
-        })
-        .collect()
 }

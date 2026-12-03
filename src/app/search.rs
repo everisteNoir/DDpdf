@@ -38,6 +38,7 @@ impl DdPdfApp {
                 query,
                 self.search_match_case,
                 self.search_whole_word,
+                self.search_scope,
             ) {
                 self.search_pending = false;
                 self.last_error = Some(error);

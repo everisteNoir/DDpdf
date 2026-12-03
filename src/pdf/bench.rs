@@ -11,7 +11,7 @@
 //! Windows, so redirect its output: `ddpdf.exe --bench a.pdf | Out-File r.txt`.
 
 use super::backend::{create_engine, PdfDocumentBackend};
-use super::{ColorOptionsKey, PdfRenderRequest, PdfTileSpec};
+use super::{ColorOptionsKey, PdfRenderRequest, PdfTileSpec, SearchScope};
 use crate::color::ColorMode;
 use eframe::egui::ColorImage;
 use std::ffi::OsString;
@@ -26,6 +26,8 @@ struct BenchOptions {
     width: i32,
     max_pages: Option<usize>,
     search: Option<String>,
+    /// What `--search` looks through: all, text or formulas.
+    scope: SearchScope,
     out_dir: Option<PathBuf>,
     /// Also render the first pages as 512×512 tiles, as the viewer does when zoomed in.
     tiles: bool,
@@ -37,7 +39,7 @@ struct BenchOptions {
     color_mode: ColorMode,
 }
 
-const USAGE: &str = "usage: ddpdf --bench <file.pdf> [--width PX] [--pages N] [--search TEXT] [--out DIR] [--tiles] [--margins] [--math-extract] [--color MODE]";
+const USAGE: &str = "usage: ddpdf --bench <file.pdf> [--width PX] [--pages N] [--search TEXT [--scope all|text|formulas]] [--out DIR] [--tiles] [--margins] [--math-extract] [--color MODE]";
 
 fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOptions, String> {
     let mut args = args.into_iter();
@@ -45,6 +47,7 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOption
     let mut width = 1200;
     let mut max_pages = None;
     let mut search = None;
+    let mut scope = SearchScope::All;
     let mut out_dir = None;
     let mut tiles = false;
     let mut margins = false;
@@ -72,6 +75,14 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOption
                 );
             }
             Some("--search") => search = Some(value(&mut args, "--search")?),
+            Some("--scope") => {
+                scope = match value(&mut args, "--scope")?.as_str() {
+                    "all" => SearchScope::All,
+                    "text" => SearchScope::Text,
+                    "formulas" => SearchScope::Formulas,
+                    _ => return Err("--scope must be all, text or formulas".to_owned()),
+                }
+            }
             Some("--out") => out_dir = Some(PathBuf::from(value(&mut args, "--out")?)),
             Some("--tiles") => tiles = true,
             Some("--margins") => margins = true,
@@ -96,6 +107,7 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOption
         width,
         max_pages,
         search,
+        scope,
         out_dir,
         tiles,
         margins,
@@ -230,15 +242,18 @@ fn bench_document(
 
     if let Some(query) = &options.search {
         let search_started = Instant::now();
-        let hits = document.search(query, false, false);
+        let hits = document.search(query, false, false, options.scope);
         println!(
             "search_ms={:.2} search_hits={}",
             millis(search_started.elapsed()),
             hits.len()
         );
+        for hit in hits.iter().take(5) {
+            println!("hit page={} {}", hit.page_index + 1, hit.preview);
+        }
         // The same search again: shows what the engine keeps between searches.
         let repeat_started = Instant::now();
-        let repeat_hits = document.search(query, false, false).len();
+        let repeat_hits = document.search(query, false, false, options.scope).len();
         println!(
             "search_repeat_ms={:.2} search_repeat_hits={repeat_hits}",
             millis(repeat_started.elapsed())

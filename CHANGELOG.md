@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — Formula search
+
+- **Find in formulas**: the Find bar has a new scope button beside Aa and ab. It cycles *All* (as before), **Σ** (formulas only) and *Text* (outside formulas). Formula search matches symbols, not spellings: `ϵ`, `ε` and `\varepsilon` are one symbol, `x²`, `x^2` and the PDF's `x2` are one text, italic and bold letters match plain ones, minus signs and primes are folded, and spaces do not matter. TeX names work in the query (`\in`, `\leq`, `\mathbb{R}`, `\partial` ...). It matches spellings only, never equivalent formulas, and the results list shows the text as the document has it. A match counts as a formula when it contains a mathematical symbol or lies on a line made of symbols (a display equation); a letter in a sentence is text. Search results show italic and double-struck letters as plain ones.
+
+- Developer: `ddpdf --bench file.pdf --search TEXT --scope all|text|formulas` prints the first hits.
+
 ## Unreleased — Split columns and page labels
 
 - **Structure** (a new Σ view in the sidebar): lists the sections and the labelled statements of the document — Definition, Axiom, Theorem, Lemma, Proposition, Corollary, Proof, Example, Remark, Exercise — in reading order, in English and Vietnamese (Định lý, Bổ đề, Chứng minh ...), with the page label and the first words of each. Click one to go to it; it is outlined on the page. Right-click to change its type, confirm it or hide it; weak matches are marked "candidate" and can be left out ("Weak"). Pages are read in the background only while the view is open, nearest to the reading position first (about 1.5 ms a page), and the result is kept in a small file per document in the configuration folder; your corrections are kept in a separate file so a better detector never loses them. Ordinary reading pays nothing for it.
