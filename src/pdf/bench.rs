@@ -422,6 +422,23 @@ fn report_references(
         per_page[citation.page].1.mentions[citation.mention].target
             == crate::math::structure::Target::Citation
     };
+    let printed: Vec<&[crate::math::structure::PrintedNumber]> = per_page
+        .iter()
+        .map(|(_, references)| references.numbers.as_slice())
+        .collect();
+    let labels = crate::math::structure::infer_labels(&printed);
+    let named = labels.iter().filter(|label| label.is_some()).count();
+    let sample: Vec<String> = labels
+        .iter()
+        .enumerate()
+        .step_by((labels.len() / 12).max(1))
+        .map(|(page, label)| format!("{}={}", page + 1, label.as_deref().unwrap_or("-")))
+        .collect();
+    println!(
+        "printed_page_numbers named={named}/{} {}",
+        labels.len(),
+        sample.join(" ")
+    );
     let entries: usize = per_page
         .iter()
         .map(|(_, references)| references.entries.len())

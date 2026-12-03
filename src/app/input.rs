@@ -339,7 +339,7 @@ impl DdPdfApp {
         }
         if go_to {
             self.goto_page_input = if self.page_count > 0 {
-                (self.page_index + 1).to_string()
+                self.page_label(self.page_index)
             } else {
                 String::new()
             };

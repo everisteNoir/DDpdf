@@ -612,6 +612,26 @@ impl StructureState {
         }
     }
 
+    /// The labels the numbers printed on the pages read so far make.
+    pub(in crate::app) fn printed_labels(
+        &self,
+        path: &Path,
+        page_count: usize,
+    ) -> Vec<Option<String>> {
+        let Some(document) = self.documents.get(path) else {
+            return vec![None; page_count];
+        };
+        let numbers: Vec<&[crate::math::structure::PrintedNumber]> = (0..page_count)
+            .map(|page| {
+                document
+                    .references
+                    .get(page)
+                    .map_or(&[][..], |found| found.numbers.as_slice())
+            })
+            .collect();
+        crate::math::structure::infer_labels(&numbers)
+    }
+
     pub(in crate::app) fn references(&self, path: &Path, page: usize) -> Option<&PageReferences> {
         self.documents.get(path)?.references.get(page)
     }
@@ -670,7 +690,7 @@ impl DdPdfApp {
     /// The Structure view is on screen, or references are shown as links on the
     /// pages: either way the pages are worth reading.
     fn reading_structure(&self) -> bool {
-        (self.structure_view_open() || self.settings.reference_links)
+        (self.structure_view_open() || self.settings.reference_links || self.lacks_page_labels())
             && self.document_ready
             && self.page_count > 0
     }
@@ -685,11 +705,30 @@ impl DdPdfApp {
                     && self.details_loaded_mask & DETAILS_OUTLINE != 0))
     }
 
+    /// The PDF names no pages, so what each page prints is read from the text
+    /// (while idle, for the whole document).
+    fn lacks_page_labels(&self) -> bool {
+        self.document_ready && self.page_count > 0 && !self.pdf_names_pages
+    }
+
+    /// The number printed on each page of the open document, from the pages
+    /// read so far.
+    pub(in crate::app) fn refresh_printed_labels(&mut self) {
+        self.printed_labels = match self.document_path.as_ref() {
+            Some(path) if self.lacks_page_labels() => {
+                self.structure.printed_labels(path, self.page_count)
+            }
+            _ => Vec::new(),
+        };
+    }
+
     /// How many pages each side of the reading position are read now: all of
     /// them for the Structure view, or while idle if the reader asked for that,
     /// else only the near ones.
     fn structure_reach(&self) -> usize {
-        if self.structure_view_open() || (self.settings.background_reading && self.structure.idle())
+        if self.structure_view_open()
+            || ((self.settings.background_reading || self.lacks_page_labels())
+                && self.structure.idle())
         {
             self.page_count
         } else {
@@ -704,10 +743,13 @@ impl DdPdfApp {
         }
         if ctx.input(|input| !input.events.is_empty() || input.smooth_scroll_delta != Vec2::ZERO) {
             self.structure.last_activity = Some(Instant::now());
-            if self.settings.background_reading {
+            if self.settings.background_reading || self.lacks_page_labels() {
                 // Wake up again when the reader has been still long enough.
                 ctx.request_repaint_after(IDLE_AFTER);
             }
+        }
+        if self.printed_labels.len() != self.page_count && self.lacks_page_labels() {
+            self.refresh_printed_labels();
         }
         let reach = self.structure_reach();
         let (Some(path), Some(worker)) = (self.document_path.clone(), self.worker.as_ref()) else {
@@ -722,6 +764,8 @@ impl DdPdfApp {
             document.corrections = structure_store::load_corrections(&path);
             if let Some((stored, references)) = structure_store::load_index(&path, page_count) {
                 document.references = references;
+                // The numbers printed on the pages were stored with them.
+                self.printed_labels.clear();
                 document.pages = stored
                     .into_iter()
                     .map(|page| match page {
@@ -796,6 +840,7 @@ impl DdPdfApp {
     ) {
         if let Some(path) = self.document_path.clone() {
             self.structure.record(&path, page_index, items, references);
+            self.refresh_printed_labels();
         }
     }
 }
@@ -1049,5 +1094,40 @@ mod tests {
         state.documents.get_mut(path).expect("document").pages[0] = PageStructure::Requested;
         state.forget_outstanding(path);
         assert_eq!(state.documents[path].pages[0], PageStructure::Unknown);
+    }
+
+    #[test]
+    fn the_numbers_printed_on_the_pages_read_name_all_the_pages() {
+        use crate::math::structure::{NumberKind, PrintedNumber};
+        let path = Path::new("book.pdf");
+        let mut state = state_with(path, vec![PageStructure::Unknown; 10]);
+        state
+            .documents
+            .get_mut(path)
+            .expect("document")
+            .references
+            .resize(10, PageReferences::default());
+        // Pages 3, 4, 5 and 7 print 1, 2, 3 and 5; the rest were not read.
+        for (page, value) in [(2, 1), (3, 2), (4, 3), (6, 5)] {
+            state.record(
+                path,
+                page,
+                Some(Vec::new()),
+                PageReferences {
+                    numbers: vec![PrintedNumber {
+                        kind: NumberKind::Arabic,
+                        value,
+                    }],
+                    ..PageReferences::default()
+                },
+            );
+        }
+        let labels = state.printed_labels(path, 10);
+        assert_eq!(labels[2].as_deref(), Some("1"));
+        // A page not read is named by the numbering around it.
+        assert_eq!(labels[5].as_deref(), Some("4"));
+        assert_eq!(labels[9].as_deref(), Some("8"));
+        // The pages before the first number would be 0 and below: unnamed.
+        assert_eq!(labels[0], None);
     }
 }

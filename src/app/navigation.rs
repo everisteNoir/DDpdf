@@ -158,7 +158,11 @@ impl DdPdfApp {
             self.settings.favorites.push(FavoritePage {
                 path: path_string,
                 page_index: self.page_index,
-                label: format!("{} · page {}", self.document_name, self.page_index + 1),
+                label: format!(
+                    "{} · page {}",
+                    self.document_name,
+                    self.page_label(self.page_index)
+                ),
             });
             self.status = "Page added to favorites".to_owned();
         }

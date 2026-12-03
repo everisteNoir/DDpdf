@@ -153,7 +153,7 @@ impl DdPdfApp {
                 ui.painter().text(
                     egui::pos2(rect.center().x, rect.top() + 15.0),
                     egui::Align2::CENTER_CENTER,
-                    format!("{}", self.page_index + 1),
+                    self.page_label(self.page_index),
                     compact_font(p, 13.0),
                     p.text,
                 );
@@ -421,7 +421,7 @@ impl DdPdfApp {
                             + 1.0,
                     ),
                     egui::Align2::CENTER_CENTER,
-                    format!("{}", page_index + 1),
+                    self.page_label(page_index),
                     compact_font(&p, 11.0),
                     if selected { p.accent } else { p.text_muted },
                 );
@@ -677,7 +677,7 @@ impl DdPdfApp {
                 let selected = self.active_search_hit == Some(index);
                 let label = format!(
                     "p. {}  ·  {}",
-                    hit.page_index + 1,
+                    self.page_label(hit.page_index),
                     crate::math::formula::readable(&hit.preview)
                 );
                 if ui

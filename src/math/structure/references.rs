@@ -64,6 +64,9 @@ pub struct PageReferences {
     pub equations: Vec<EquationLabel>,
     #[serde(default)]
     pub entries: Vec<BibEntry>,
+    /// The numbers the page prints at its head and foot.
+    #[serde(default)]
+    pub numbers: Vec<super::PrintedNumber>,
 }
 
 /// Words that introduce a section or a chapter, besides the headings' own.
@@ -153,6 +156,7 @@ pub fn find_references(page: &ExtractedPage, items: &[MathItem]) -> PageReferenc
     let mut found = PageReferences::default();
     let all_lines: Vec<&TextLine> = page.blocks.iter().flat_map(|block| &block.lines).collect();
     found.entries = bibliography_entries(page, &all_lines);
+    found.numbers = super::printed_numbers(page);
     let columns = Columns::of(page, &all_lines);
     for block in &page.blocks {
         for line in &block.lines {
@@ -609,7 +613,7 @@ fn has_leader_dots(text: &str) -> bool {
     text.contains(". .") || text.contains("...") || text.contains('…')
 }
 
-fn normalise(bounds: [f32; 4], page: &ExtractedPage) -> [f32; 4] {
+pub(super) fn normalise(bounds: [f32; 4], page: &ExtractedPage) -> [f32; 4] {
     let (width, height) = (page.page_width.max(1.0), page.page_height.max(1.0));
     [
         (bounds[0] / width).clamp(0.0, 1.0),
