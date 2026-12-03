@@ -26,9 +26,66 @@ const GLYPH_TOP: f64 = 800.0;
 /// Advance used when a font does not report one.
 const DEFAULT_ADVANCE: f64 = 500.0;
 
+/// The Unicode text of one glyph. Nearly every glyph is a single character,
+/// which is kept inline: a page of text has tens of thousands of glyphs, and
+/// a heap string for each cost time to make and memory to cache.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum GlyphText {
+    Char(char),
+    Text(Box<str>),
+}
+
+impl GlyphText {
+    fn new(text: String) -> Option<Self> {
+        let mut chars = text.chars();
+        match (chars.next(), chars.next()) {
+            (None, _) => None,
+            (Some(only), None) => Some(Self::Char(only)),
+            _ => Some(Self::Text(text.into_boxed_str())),
+        }
+    }
+
+    pub(super) fn chars(&self) -> GlyphChars<'_> {
+        match self {
+            Self::Char(character) => GlyphChars::One(Some(*character)),
+            Self::Text(text) => GlyphChars::Many(text.chars()),
+        }
+    }
+
+    pub(super) fn starts_with_whitespace(&self) -> bool {
+        self.chars().next().is_some_and(char::is_whitespace)
+    }
+
+    pub(super) fn is_blank(&self) -> bool {
+        self.chars().all(char::is_whitespace)
+    }
+}
+
+impl From<&str> for GlyphText {
+    fn from(text: &str) -> Self {
+        Self::new(text.to_owned()).unwrap_or(Self::Char(' '))
+    }
+}
+
+pub(super) enum GlyphChars<'a> {
+    One(Option<char>),
+    Many(std::str::Chars<'a>),
+}
+
+impl Iterator for GlyphChars<'_> {
+    type Item = char;
+
+    fn next(&mut self) -> Option<char> {
+        match self {
+            Self::One(character) => character.take(),
+            Self::Many(chars) => chars.next(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct PageGlyph {
-    pub text: String,
+    pub text: GlyphText,
     /// `[left, top, right, bottom]` in displayed page points.
     pub bounds: [f32; 4],
 }
@@ -66,12 +123,12 @@ fn collect_run(run: &GlyphRun<'_, '_>, props: &DrawProps<'_>) -> Vec<PageGlyph> 
             continue;
         };
         let text = match unicode {
-            BfString::Char(character) => character.to_string(),
-            BfString::String(text) => text,
+            BfString::Char(character) => Some(GlyphText::Char(character)),
+            BfString::String(text) => GlyphText::new(text),
         };
-        if text.is_empty() {
+        let Some(text) = text else {
             continue;
-        }
+        };
         let glyph: &Glyph<'_> = positioned;
         let advance = match glyph {
             Glyph::Outline(outline) => outline.advance_width(),
@@ -216,7 +273,7 @@ pub(super) fn layout(glyphs: &[PageGlyph]) -> Vec<(char, Option<[f32; 4]>)> {
             let ends_with_space = output
                 .last()
                 .is_some_and(|(character, _)| character.is_whitespace());
-            let starts_with_space = glyph.text.starts_with(char::is_whitespace);
+            let starts_with_space = glyph.text.starts_with_whitespace();
             if vertical_shift > line_height * 0.5 {
                 while output
                     .last()
@@ -251,7 +308,7 @@ mod tests {
 
     fn glyph(text: &str, x: f32, y: f32, width: f32) -> PageGlyph {
         PageGlyph {
-            text: text.to_owned(),
+            text: text.into(),
             bounds: [x, y, x + width, y + 10.0],
         }
     }

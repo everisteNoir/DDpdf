@@ -271,7 +271,7 @@ impl<'p> HayroDocument<'p> {
             .map(|glyphs| {
                 glyphs
                     .iter()
-                    .filter(|glyph| !glyph.text.trim().is_empty())
+                    .filter(|glyph| !glyph.text.is_blank())
                     .map(|glyph| {
                         let [x0, y0, x1, y1] = glyph.bounds;
                         [
