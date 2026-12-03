@@ -59,11 +59,15 @@ pages with a prefix. Go To takes a label or a plain page number.
 
 Set in the Appearance menu or the command palette ("Cycle PDF color mode").
 
-- **Math Dark** — light text on a dark surface; dark graph lines and coloured
-  terms are lifted until they read, bright fills are dimmed.
-- **Math Paper** — dark text on warm paper; colours kept.
+- **Smart Dark** — light text on a dark surface; dark graph lines and coloured
+  terms are lifted until they read, bright fills are dimmed. (It absorbed the
+  former Math Dark.)
+- **Warm Paper** — dark text on warm paper; colours kept. (It absorbed the
+  former Math Paper.)
 - **Adaptive Inversion** — flips lightness only, so red stays red.
-- Original, Smart Dark, Warm Paper, Full Invert and Custom as before.
+- Original, Full Invert and Custom as before.
+
+Settings saved with Math Dark or Math Paper load as Smart Dark or Warm Paper.
 
 ## Per-document settings
 

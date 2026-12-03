@@ -77,8 +77,6 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOption
                     "smart-dark" => ColorMode::SmartDark,
                     "warm-paper" => ColorMode::WarmPaper,
                     "full-invert" => ColorMode::FullInvert,
-                    "math-dark" => ColorMode::MathDark,
-                    "math-paper" => ColorMode::MathPaper,
                     "adaptive-invert" => ColorMode::AdaptiveInvert,
                     other => return Err(format!("unknown color mode {other:?}")),
                 };

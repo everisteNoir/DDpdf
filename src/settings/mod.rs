@@ -483,13 +483,13 @@ mod tests {
         let mut settings = AppSettings::default();
         assert_eq!(settings.color_mode, ColorMode::Original);
         settings.set_document_profile("a.pdf", true);
-        settings.color_mode = ColorMode::MathDark;
+        settings.color_mode = ColorMode::SmartDark;
         settings.sync_document_profile("a.pdf");
         // Another document without a profile gets the global appearance back.
         assert!(settings.switch_document_profile("b.pdf"));
         assert_eq!(settings.color_mode, ColorMode::Original);
         assert!(settings.switch_document_profile("a.pdf"));
-        assert_eq!(settings.color_mode, ColorMode::MathDark);
+        assert_eq!(settings.color_mode, ColorMode::SmartDark);
         // Giving the profile up restores the global appearance too.
         settings.set_document_profile("a.pdf", false);
         assert_eq!(settings.color_mode, ColorMode::Original);
