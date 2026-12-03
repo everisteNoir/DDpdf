@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased — Bibliography and contents
+## 1.2.0 — References, notes and contents
+
+### Bibliography and contents
 
 - **Citations are links.** A bracketed number in the text (`[12]`, `[3, 5, 7]`, `[4–6]`; each number of a list is its own link) gets a box around it when it names an entry of the list of references, and works like the other references: rest on it to see the entry as printed, click to go there, right-click to pin. Entries are recognised as lines that begin `[12]`, or `12.` (also when the number stands apart from the text, as in some journals) with the lines that go on from them. A numbered list counts as a list of references when it is under a heading such as *References* or its entries carry years, so lists of exercises are not taken for one. Brackets of two numbers (`[1, 2]`) are links too, unless what stands before them says they are an interval (a sign such as `=` or `∈`, "interval", "over", or a variable and "in": "t in [1, 2]"); `[0, 1]` and indices such as `x[1]` are left alone. When a book has a list of references for each chapter, a number links to the next list after the mention (dashed box). References of the kinds above (*Theorem 2.3* and so on) are boxed instead of underlined from now on.
 - **Contents for documents without an outline.** The Outline view of a PDF that has no bookmarks shows the sections found in the text instead (the same ones as in Structure), with the page of each; click to go there. All pages are read for it, as for the Structure view, and a counter shows how far. When a section such as 2.3 is found but no heading for chapter 2, a "Chapter 2" entry is added at that section so the sections are grouped under it.
@@ -27,15 +29,15 @@
 - **Sections numbered in Roman** ("Sect. IV", "Section VII", "Sect. IV-B") and the abbreviation *Sect.* are links. "IV-B" goes to the subsection B inside section IV, or to section IV when the text has no heading for B.
 - The stored index has a new format, so a document is read once more.
 
-## Unreleased — Magnifier
+### Magnifier
 
 - **Magnifier.** A third tool beside *Select text* and *Hand* (or press `M`): hold the mouse button on a page and a lens around the pointer enlarges what is under it; let go and it goes away. The lens shows a fresh render of that part of the page, so small print and formulas are sharp, not stretched pixels. Ctrl + mouse wheel (or a pinch) changes the enlargement while the lens is held. Settings → *Magnifier*: lens size, enlargement (3× by default) and round or rectangular.
 
-## Unreleased — Idle reading
+### Idle reading
 
 - **Pages far from the one you read are no longer read in the background by default.** With *Show references as links* on, only the twelve pages each side of the reading position are read (the Structure view still reads the whole document). New setting *Mathematics → Read the whole document when idle* (off by default): once nothing has been scrolled, typed or moved for about a second and a half, the rest is read, and it stops as soon as you act. Links to places far from where you are need those pages read first.
 
-## Unreleased — Reading aids
+### Reading aids
 
 - **References are links.** A mention that names one object (*Theorem 2.3*, *Section 4*, *Equation (2.7)*) is underlined on the page. Rest the pointer on it and a picture of what it names appears (the statement as it is printed, in the page's colours); click to go there (Alt+← comes back); right-click to *Pin on screen*. A link chosen by position rather than by the text (see below) is underlined with dashes. Ambiguous and unresolved mentions are not underlined; the Relations panel still lists them.
 - **Pin a statement** (right-click a link, or an item in Structure → *Pin on screen*): it stays in a small window while you read the proof on another page; click the picture to go to it, close it with ×. Up to four per document, kept until the document is closed.
@@ -43,7 +45,7 @@
 - **Contents pages no longer fill the Structure list**: a page with five or more headings, or three with page numbers at their ends, is a contents list and yields no sections. Numbered exercise lines read as headings in some books are gone too.
 - Setting *Mathematics → Show references as links* (on by default). The pages are read in the background for it, nearest to the reading position first, about 3 ms a page, and kept in a small file per document; turn it off to read pages only while the Structure view is open. The stored index has a new format, so a document is read once more.
 
-## Unreleased — References
+### References
 
 - **Relations** in the Structure view: click an item and a panel under the list shows what it is related to — the section it is in, the statement a proof belongs to (or the proofs of a statement), what it mentions and what mentions it. Click an entry to go to it, or to the place where it is mentioned. *Map* opens a small map of the item and its neighbours; click a box to go there.
 - Only what the text says is linked. A mention is a keyword and a number: *Theorem 2.3*, *Lemma 1.4 and 1.5*, *Section 4*, *Chapter 2*, *Equation (2.7)* (also Vietnamese: *Định lý 2.3*, *mục 4*, *phương trình (5)*). It is resolved only when exactly one object carries that number; when several do (numbering that restarts in every chapter) it is marked **ambiguous**, and when none does, **not found** (the page may not be read yet or the object not recognised). A proof is tied to its statement when it says so (*Proof of Theorem 2.3*, "stated") and otherwise when it directly follows a theorem, lemma, proposition or corollary ("inferred", drawn dashed on the map; hover for the reason). Nothing is linked by guessing from the meaning of a sentence.
@@ -51,19 +53,19 @@
 - The pages are read once more (the stored index has a new format), about 0.7 ms a page more; relations are built from what is read and cost nothing while reading.
 - Developer: `ddpdf --bench file.pdf --math-extract` also reports mentions (resolved, ambiguous, unresolved), equation labels and proof links, and lists a sample of the mentions that did not resolve.
 
-## Unreleased — Notes
+### Notes
 
 - **Notes** (a new speech-bubble view in the sidebar): attach a note to a page, a rectangle, a passage or formula, or a recognised theorem or section. Right-click a page for *Add note here*; select a rectangle first and right-click it for *Add note to selection* (the text in it is read and kept with the note); right-click an item in Structure for *Add note*. A small tag marks each note on its page (hover to read, click to open it); the note chosen in the list is outlined. Notes have free text, tags (Important, Question, Check, Exam or your own), a pin, and are listed pinned first, then in reading order; the list can be searched (formulas in any spelling: `x^2` finds `x²`), filtered by tag, or limited to the current page.
 - Notes are stored outside the PDF, one small file per document in the `notes` folder of the configuration folder, named after the document's content (size and both ends), so a moved or renamed copy keeps its notes. A file that cannot be read is set aside, never overwritten. Edits are stored a moment after typing stops.
 - Each text note keeps the text it was made on and checks, when the document opens, that the text is still inside its rectangle. If it is not (the PDF was replaced by another edition), the note is marked **detached** in the list and on the page; it is never moved by itself. *Re-anchor* moves it to the rectangle you select and reads the text again.
 
-## Unreleased — Formula search
+### Formula search
 
 - **Find in formulas**: the Find bar has a new scope button beside Aa and ab. It cycles *All* (as before), **Σ** (formulas only) and *Text* (outside formulas). Formula search matches symbols, not spellings: `ϵ`, `ε` and `\varepsilon` are one symbol, `x²`, `x^2` and the PDF's `x2` are one text, italic and bold letters match plain ones, minus signs and primes are folded, and spaces do not matter. TeX names work in the query (`\in`, `\leq`, `\mathbb{R}`, `\partial` ...). It matches spellings only, never equivalent formulas, and the results list shows the text as the document has it. A match counts as a formula when it contains a mathematical symbol or lies on a line made of symbols (a display equation); a letter in a sentence is text. Search results show italic and double-struck letters as plain ones.
 
 - Developer: `ddpdf --bench file.pdf --search TEXT --scope all|text|formulas` prints the first hits.
 
-## Unreleased — Split columns and page labels
+### Split columns and page labels
 
 - **Structure** (a new Σ view in the sidebar): lists the sections and the labelled statements of the document — Definition, Axiom, Theorem, Lemma, Proposition, Corollary, Proof, Example, Remark, Exercise — in reading order, in English and Vietnamese (Định lý, Bổ đề, Chứng minh ...), with the page label and the first words of each. Click one to go to it; it is outlined on the page. Right-click to change its type, confirm it or hide it; weak matches are marked "candidate" and can be left out ("Weak"). Pages are read in the background only while the view is open, nearest to the reading position first (about 1.5 ms a page), and the result is kept in a small file per document in the configuration folder; your corrections are kept in a separate file so a better detector never loses them. Ordinary reading pays nothing for it.
 - Developer: `src/math/` turns a page's glyphs into lines and blocks in reading order (columns, headings, equation numbers) and `src/math/structure` recognises sections and statements from them; `ddpdf --bench file.pdf --math-extract [--out DIR]` reports the cost, the items found and writes pages with the boxes drawn on them.
@@ -73,7 +75,7 @@
 - **Colour modes merged**: Math Dark is now Smart Dark (graph lines and coloured terms are lifted on the dark surface) and Math Paper is Warm Paper; Adaptive Inversion stays. The Appearance list has six modes; settings saved with the old names still load.
 - Test PDFs `two-column.pdf` and `page-labels.pdf` in `examples/make_corpus.rs`; a `pdf-test/` folder (ignored by git) holds sample PDFs for local testing.
 
-## Unreleased — Linux and macOS releases
+### Linux and macOS releases
 
 - Version tags now also publish a Linux x86-64 tarball and a macOS universal `DDpdf.app` (Apple Silicon and Intel, ad-hoc signed) beside the Windows files, with checksum files; see `.github/workflows/release-unix.yml` and `scripts/package-unix.sh`.
 
