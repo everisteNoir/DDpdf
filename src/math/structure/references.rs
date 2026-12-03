@@ -474,6 +474,25 @@ fn reads_as_interval(chars: &[char], at: usize) -> bool {
     }
 }
 
+/// Signs after which a bracket is part of a formula, not a citation: "A =
+/// [1]", "x ∈ [3]", "a ⊗ [2]".
+const OPERATORS: &str = "=≠≈≡≜∆≤≥<>∈∉⊂⊆⊃⊇∪∩∧∨+−×·⊗⊕∗*/^~→←↔↦|";
+
+/// Whether the bracket at `begin..=close` is an element of a formula (an
+/// element of an algebra written "[1]"): a sign stands before it, or a
+/// superscript, subscript or power follows it.
+fn reads_as_element(chars: &[char], begin: usize, close: usize) -> bool {
+    let sign_before = chars[..begin]
+        .iter()
+        .rev()
+        .find(|c| !c.is_whitespace())
+        .is_some_and(|c| OPERATORS.contains(*c));
+    let math_after = chars
+        .get(close + 1)
+        .is_some_and(|c| c.is_alphanumeric() || matches!(c, '^' | '_' | '⊗' | '∗'));
+    sign_before || math_after
+}
+
 /// The numbers of a bracket's content: "12", "3, 5, 7", "4-6", and whether it
 /// is a list of exactly two numbers ("[1, 2]": an interval as often as two
 /// citations). Each is a number, where it starts and where it ends in `chars`.
@@ -556,7 +575,7 @@ fn citations(
         let Some((numbers, pair)) = citation_numbers(&chars, begin + 1, close) else {
             continue;
         };
-        if pair && reads_as_interval(&chars, begin) {
+        if (pair && reads_as_interval(&chars, begin)) || reads_as_element(&chars, begin, close) {
             continue;
         }
         let single = numbers.len() == 1;
@@ -1428,6 +1447,25 @@ mod tests {
             "{:?}",
             refs.equations
         );
+    }
+
+    #[test]
+    fn a_bracket_in_a_formula_is_an_element_not_a_citation() {
+        let cites = |text: &str| -> Vec<String> {
+            let page = page_of(&[(text, 50.0, 200.0)]);
+            let mut out = Vec::new();
+            citations(&page, &page.blocks[0].lines[0], text, &[], &mut out);
+            out.into_iter().map(|c| c.number).collect()
+        };
+        // After a sign: the algebra element [1].
+        assert!(cites("with the convention that A⊗0 =∆ [1].").is_empty());
+        assert!(cites("then x ∈ [3] and so on").is_empty());
+        // Followed by a power or an index.
+        assert!(cites("the element [1]2 of the algebra").is_empty());
+        // Still citations.
+        assert_eq!(cites("as shown in [1]. Explicit"), vec!["1"]);
+        assert_eq!(cites("see [3], [4]. Indeed"), vec!["3", "4"]);
+        assert_eq!(cites("results ([12])."), vec!["12"]);
     }
 
     #[test]

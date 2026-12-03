@@ -17,6 +17,8 @@
 - **Equation numbers after dots** ("k = 0, 1, 2, . . . , (1.17)") and numbers of display equations that run close to the right edge are found as labels. The take-a-peek of a PDF's own link to a bibliography entry no longer shows the whole page when the entry numbers stand in a column of their own.
 - **Sidebar:** Outline and Structure are now side by side.
 - **Two-column pages.** The number of a display equation is looked for at the right edge of its own column (the middle of the page for the left one), so (17) beside a left column is a label like any other. Equations tall with limits or fractions, and labels on the last line of a column, are found too; a line of prose ending in a number ("… relations (6)") is still not a label.
+- **Every link has a box.** The links a PDF has of its own (citations, contents entries, URLs) were drawn by nobody, so a PDF that names no colour or draws no border showed no sign of them. They now get a hollow box like the links found in the text: yellow for a link to the list of references, red for any other (Settings → Mathematics → colours, and an option to use the colour the PDF gives its own links, as hyperref does). The boxes found in the text use the same colours.
+- **Brackets in a formula are not citations.** `A =∆ [1]` (an element of an algebra), `x ∈ [3]` and `[1]2` are no longer taken for a citation: a sign before the bracket, or a power or index after it, makes it part of the formula.
 - **Sections numbered in Roman** ("Sect. IV", "Section VII", "Sect. IV-B") and the abbreviation *Sect.* are links. "IV-B" goes to the subsection B inside section IV, or to section IV when the text has no heading for B.
 - The stored index has a new format, so a document is read once more.
 

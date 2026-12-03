@@ -862,6 +862,12 @@ impl DdPdfApp {
                     egui::Id::new(("pdf_link", self.generation, slot, link_index)),
                     egui::Sense::click(),
                 );
+                // The reader sees where the links are, whatever the PDF draws.
+                if self.settings.reference_links {
+                    let citation = self.pdf_link_is_citation(page_index, link.bounds);
+                    let ink = self.link_ink(citation, link.color);
+                    super::references_view::link_box(ui, link_rect, ink, false, response.hovered());
+                }
                 if response.hovered() && !self.hand_tool {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 } else if response.hovered() {

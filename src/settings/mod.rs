@@ -93,6 +93,12 @@ pub struct AppSettings {
     /// Mentions such as "Theorem 2.3" are links to what they name, with a
     /// preview; the pages are read in the background to find them.
     pub reference_links: bool,
+    /// The colour of the box around a link to the list of references, and of
+    /// the box around any other link; and whether a link that has a colour of
+    /// its own in the PDF keeps it.
+    pub link_color_citation: [u8; 3],
+    pub link_color_other: [u8; 3],
+    pub link_use_pdf_colors: bool,
     /// The magnifier lens: its width in points, how much it enlarges, and
     /// whether it is round or a rectangle.
     pub magnifier_size: f32,
@@ -288,6 +294,9 @@ impl Default for AppSettings {
             gutter_spacing: None,
             split_columns: false,
             reference_links: true,
+            link_color_citation: [235, 185, 30],
+            link_color_other: [225, 60, 50],
+            link_use_pdf_colors: false,
             magnifier_size: 260.0,
             magnifier_zoom: 3.0,
             magnifier_round: true,

@@ -182,6 +182,29 @@ impl DdPdfApp {
                 "Draws a box around mentions that name one object and shows it when you rest on one. Links the PDF already has are left as they are; resting on them shows where they go.                  Pages near the one you are reading are read in the background (about 3 ms each, then kept in a small file).",
             )
             .changed();
+        ui.horizontal(|ui| {
+            changed |= egui::color_picker::color_edit_button_srgb(
+                ui,
+                &mut self.settings.link_color_citation,
+            )
+            .changed();
+            ui.label("Box around a link to the list of references");
+        });
+        ui.horizontal(|ui| {
+            changed |=
+                egui::color_picker::color_edit_button_srgb(ui, &mut self.settings.link_color_other)
+                    .changed();
+            ui.label("Box around any other link");
+        });
+        changed |= ui
+            .checkbox(
+                &mut self.settings.link_use_pdf_colors,
+                "Use the colour the PDF gives its own links",
+            )
+            .on_hover_text(
+                "A PDF made with hyperref names a colour for each link (red, green for citations). Every link gets a box either way, so you can see where the links are.",
+            )
+            .changed();
         changed |= ui
             .checkbox(
                 &mut self.settings.background_reading,

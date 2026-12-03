@@ -170,6 +170,8 @@ pub struct PdfLinkArea {
     /// For an internal link: where the target starts on its page, as a share
     /// of the page from the top, when the link says so.
     pub top: Option<f32>,
+    /// The colour of the border the PDF gives the link, when it has one.
+    pub color: Option<[u8; 3]>,
 }
 
 #[derive(Debug)]

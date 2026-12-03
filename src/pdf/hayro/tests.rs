@@ -48,7 +48,7 @@ pub(crate) fn sample_pdf() -> Vec<u8> {
         b"<< /Type /Outlines /First 7 0 R /Last 7 0 R /Count 1 >>",
         b"<< /Title (Chapter 2) /Parent 6 0 R /Dest [10 0 R /Fit] >>",
         b"<< /Type /Filespec /F (note.txt) /UF (note.txt) /EF << /F 12 0 R >> >>",
-        b"<< /Type /Annot /Subtype /Link /Rect [20 40 120 70] /A << /S /URI /URI (https://example.com) >> >>",
+        b"<< /Type /Annot /Subtype /Link /C [1 0 0] /BS << /W 1 >> /Rect [20 40 120 70] /A << /S /URI /URI (https://example.com) >> >>",
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Rotate 90 >>",
         b"<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /Dest [10 0 R /Fit] >>",
         b"<< /Type /EmbeddedFile /Length 5 >>\nstream\nhello\nendstream",
@@ -229,6 +229,9 @@ fn reads_links_outline_metadata_and_attachments() {
         assert!((x0 - 0.1).abs() < 1e-4 && (x1 - 0.6).abs() < 1e-4);
         assert!((y0 - 0.3).abs() < 1e-4 && (y1 - 0.6).abs() < 1e-4);
         assert!(matches!(links[1].target, PdfLinkTarget::InternalPage(1)));
+        // The border colour is kept when the border is drawn.
+        assert_eq!(links[0].color, Some([255, 0, 0]));
+        assert_eq!(links[1].color, None);
 
         let outline = document.outline();
         assert_eq!(outline.len(), 1);

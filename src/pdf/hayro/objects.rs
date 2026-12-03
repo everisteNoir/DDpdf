@@ -198,6 +198,7 @@ impl<'p> HayroDocument<'p> {
                     bounds,
                     target,
                     top,
+                    color: link_color(&annotation),
                 });
             }
         }
@@ -750,5 +751,28 @@ mod label_tests {
         assert_eq!(roman(4, false), "iv");
         assert_eq!(roman(1994, true), "MCMXCIV");
         assert_eq!(roman(0, true), "0");
+    }
+}
+
+/// The colour of the border of a link annotation (`/C`) when the border is
+/// drawn: a width other than zero in `/BS` or `/Border`.
+fn link_color(annotation: &Dict<'_>) -> Option<[u8; 3]> {
+    let width = annotation
+        .get::<Dict<'_>>(b"BS")
+        .and_then(|style| style.get::<f32>(b"W"))
+        .or_else(|| {
+            let border = annotation.get::<Array<'_>>(b"Border")?;
+            border.iter::<f32>().nth(2)
+        })
+        .unwrap_or(1.0);
+    if width <= 0.0 {
+        return None;
+    }
+    let parts: Vec<f32> = annotation.get::<Array<'_>>(b"C")?.iter::<f32>().collect();
+    let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    match parts.as_slice() {
+        [gray] => Some([byte(*gray); 3]),
+        [red, green, blue] => Some([byte(*red), byte(*green), byte(*blue)]),
+        _ => None,
     }
 }

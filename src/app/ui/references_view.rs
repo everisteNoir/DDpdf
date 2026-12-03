@@ -54,6 +54,36 @@ fn overlaps_any(others: &[[f32; 4]], bounds: [f32; 4]) -> bool {
     })
 }
 
+/// A hollow box around a link, tinted while the pointer rests on it; dashed
+/// for a link chosen by position.
+pub(in crate::app) fn link_box(
+    ui: &egui::Ui,
+    rect: Rect,
+    ink: Color32,
+    dashed: bool,
+    hovered: bool,
+) {
+    let frame = rect.expand2(Vec2::new(1.5, 1.0));
+    let stroke = egui::Stroke::new(1.0_f32, ink.gamma_multiply(0.9));
+    if dashed {
+        let outline = [
+            frame.left_top(),
+            frame.right_top(),
+            frame.right_bottom(),
+            frame.left_bottom(),
+            frame.left_top(),
+        ];
+        ui.painter()
+            .extend(egui::Shape::dashed_line(&outline, stroke, 3.0, 2.0));
+    } else {
+        ui.painter().rect_stroke(frame, 2.0, stroke);
+    }
+    if hovered {
+        ui.painter()
+            .rect_filled(rect, 2.0, ink.gamma_multiply(0.14));
+    }
+}
+
 /// What a mention points at, ready to draw.
 struct Shown {
     rect: Rect,
@@ -61,9 +91,39 @@ struct Shown {
     page: usize,
     bounds: [f32; 4],
     by_context: bool,
+    /// Names an entry of the list of references.
+    citation: bool,
 }
 
 impl DdPdfApp {
+    /// The colour of a link's box: the one the PDF gives the link when the
+    /// setting says so, else the colour for links to the list of references
+    /// or for any other.
+    pub(in crate::app) fn link_ink(&self, citation: bool, pdf: Option<[u8; 3]>) -> Color32 {
+        let [red, green, blue] = match pdf {
+            Some(own) if self.settings.link_use_pdf_colors => own,
+            _ if citation => self.settings.link_color_citation,
+            _ => self.settings.link_color_other,
+        };
+        Color32::from_rgb(red, green, blue)
+    }
+
+    /// Whether a link of the PDF stands on a bracketed number that names an
+    /// entry of the list of references.
+    pub(in crate::app) fn pdf_link_is_citation(&self, page_index: usize, bounds: [f32; 4]) -> bool {
+        let Some(path) = self.document_path.as_ref() else {
+            return false;
+        };
+        self.structure
+            .references(path, page_index)
+            .is_some_and(|found| {
+                found.mentions.iter().any(|mention| {
+                    mention.target == crate::math::structure::Target::Citation
+                        && overlaps_any(&[bounds], mention.bounds)
+                })
+            })
+    }
+
     /// A picture of a place in the open document, or `None` until it has been
     /// drawn (it is asked for, and the next frame shows it).
     fn peek_texture(&mut self, page: usize, bounds: [f32; 4]) -> Option<egui::TextureHandle> {
@@ -146,39 +206,20 @@ impl DdPdfApp {
                     page,
                     bounds,
                     by_context: citation.by_context,
+                    citation: mention.target == crate::math::structure::Target::Citation,
                 });
             }
         }
-        let ink = Color32::from_rgb(70, 140, 245);
         for (index, target) in shown.into_iter().enumerate() {
             let response = ui.interact(
                 target.rect,
                 egui::Id::new(("reference_link", self.generation, slot, index)),
                 egui::Sense::click(),
             );
-            // A hollow box around the mention.
-            let frame = target.rect.expand2(Vec2::new(1.5, 1.0));
-            let stroke = egui::Stroke::new(1.0_f32, ink.gamma_multiply(0.85));
+            let ink = self.link_ink(target.citation, None);
             // A link chosen by position, not by the text, has a dashed box.
-            if target.by_context {
-                let outline = [
-                    frame.left_top(),
-                    frame.right_top(),
-                    frame.right_bottom(),
-                    frame.left_bottom(),
-                    frame.left_top(),
-                ];
-                ui.painter()
-                    .extend(egui::Shape::dashed_line(&outline, stroke, 3.0, 2.0));
-            } else {
-                ui.painter().rect_stroke(frame, 2.0, stroke);
-            }
+            link_box(ui, target.rect, ink, target.by_context, response.hovered());
             if response.hovered() {
-                ui.painter().rect_filled(
-                    target.rect,
-                    2.0,
-                    Color32::from_rgba_unmultiplied(70, 140, 245, 34),
-                );
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
             let response = response.on_hover_ui_at_pointer(|ui| self.peek_ui(ui, &target));
