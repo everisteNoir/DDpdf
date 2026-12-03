@@ -2,6 +2,7 @@
 //! rendering quality. They are part of the Reading page of the settings and
 //! of the View menu; there is no separate mode.
 
+use super::magnifier::{MAX_SIZE, MAX_ZOOM, MIN_SIZE, MIN_ZOOM};
 use crate::app::*;
 
 impl DdPdfApp {
@@ -180,6 +181,27 @@ impl DdPdfApp {
             .on_hover_text(
                 "Underlines mentions that name one object and shows it when you rest on one.                  Pages are read in the background (about 3 ms each, then kept in a small file).",
             )
+            .changed();
+
+        ui.separator();
+        ui.heading("Magnifier");
+        changed |= ui
+            .add(
+                egui::Slider::new(&mut self.settings.magnifier_size, MIN_SIZE..=MAX_SIZE)
+                    .suffix(" pt")
+                    .text("Lens size"),
+            )
+            .changed();
+        changed |= ui
+            .add(
+                egui::Slider::new(&mut self.settings.magnifier_zoom, MIN_ZOOM..=MAX_ZOOM)
+                    .suffix("×")
+                    .text("Enlargement"),
+            )
+            .on_hover_text("While holding the lens: Ctrl + mouse wheel changes it.")
+            .changed();
+        changed |= ui
+            .checkbox(&mut self.settings.magnifier_round, "Round lens")
             .changed();
 
         ui.separator();

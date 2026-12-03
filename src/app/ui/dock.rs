@@ -143,12 +143,13 @@ impl DdPdfApp {
         }
     }
 
-    /// Pointer tools as a two-way switch: select text, or drag to pan.
+    /// Pointer tools as a switch: select text, drag to pan, or hold to magnify.
     fn dock_tools(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let hand_hint = shortcut_hint(&self.settings.shortcuts, ShortcutAction::ToggleHandTool);
+        let lens_hint = shortcut_hint(&self.settings.shortcuts, ShortcutAction::ToggleMagnifier);
         let size = Vec2::new(32.0, 30.0);
         let (tray, _) =
-            ui.allocate_exact_size(Vec2::new(size.x * 2.0 + 8.0, 36.0), egui::Sense::hover());
+            ui.allocate_exact_size(Vec2::new(size.x * 3.0 + 10.0, 36.0), egui::Sense::hover());
         ui.painter().rect(
             tray,
             if p.classic { p.control_rounding } else { 12.0 },
@@ -158,13 +159,23 @@ impl DdPdfApp {
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(tray.shrink(3.0)), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.horizontal_centered(|ui| {
-                if icon_button(ui, p, Icon::Pointer, size, !self.hand_tool, "Select text").clicked()
-                {
+                let selecting = !self.hand_tool && !self.magnifier_tool;
+                if icon_button(ui, p, Icon::Pointer, size, selecting, "Select text").clicked() {
                     self.hand_tool = false;
+                    self.magnifier_tool = false;
                 }
                 let hand_tip = format!("Hand: drag to pan · {hand_hint}, or hold Space");
                 if icon_button(ui, p, Icon::Hand, size, self.hand_tool, &hand_tip).clicked() {
                     self.hand_tool = true;
+                    self.magnifier_tool = false;
+                }
+                let lens_tip =
+                    format!("Magnifier: hold the mouse button on the page · {lens_hint}");
+                if icon_button(ui, p, Icon::Magnifier, size, self.magnifier_tool, &lens_tip)
+                    .clicked()
+                {
+                    self.magnifier_tool = true;
+                    self.hand_tool = false;
                 }
             });
         });

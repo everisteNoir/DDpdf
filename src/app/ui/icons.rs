@@ -12,6 +12,7 @@ pub(in crate::app) enum Icon {
     Outline,
     Grow,
     Hand,
+    Magnifier,
     Search,
     Settings,
     Plus,
@@ -146,6 +147,13 @@ pub(in crate::app) fn paint_icon(
         Icon::Search => {
             painter.circle_stroke(p(11.0, 11.0), 6.5 * s, stroke);
             line((16.0, 16.0), (20.0, 20.0));
+        }
+        // A lens with a plus: the search glyph that enlarges.
+        Icon::Magnifier => {
+            painter.circle_stroke(p(10.0, 10.0), 6.5 * s, stroke);
+            line((15.0, 15.0), (20.0, 20.0));
+            line((7.5, 10.0), (12.5, 10.0));
+            line((10.0, 7.5), (10.0, 12.5));
         }
         Icon::Settings => {
             // A small circle inside a rounded hexagon.
@@ -360,6 +368,12 @@ fn paint_classic_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Co
         Icon::Search => {
             outline((5.0, 5.0), (15.0, 15.0));
             line((14.0, 14.0), (20.0, 20.0));
+        }
+        Icon::Magnifier => {
+            outline((4.0, 4.0), (15.0, 15.0));
+            line((14.0, 14.0), (20.0, 20.0));
+            line((7.0, 9.5), (12.0, 9.5));
+            line((9.5, 7.0), (9.5, 12.0));
         }
         Icon::Settings => {
             // Eight-tooth mechanical gear drawn as a polygon, not a rounded hexagon.

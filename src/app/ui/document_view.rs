@@ -588,10 +588,11 @@ impl DdPdfApp {
             // Page-level drag is reserved for rectangular selection. Hand panning is
             // handled by one viewport-wide response in document_area(), so it keeps
             // working when the pointer crosses page edges or gaps between pages.
+            let magnifier = self.magnifier_active();
             let page_response = ui.interact(
                 image_rect,
                 egui::Id::new(("pdf_page_selection", self.generation, slot)),
-                if pan_mode {
+                if pan_mode || magnifier {
                     egui::Sense::click()
                 } else {
                     egui::Sense::click_and_drag()
@@ -659,9 +660,19 @@ impl DdPdfApp {
                 }
             }
 
+            if magnifier && page_response.is_pointer_button_down_on() {
+                if let Some(position) = pointer_position {
+                    self.draw_magnifier(ui, view, page_index, image_rect, position);
+                }
+            }
+
             if page_response.hovered() {
                 if right_dragging {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                } else if magnifier {
+                    if !page_response.is_pointer_button_down_on() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::ZoomIn);
+                    }
                 } else if pan_mode {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                 } else {

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — Magnifier
+
+- **Magnifier.** A third tool beside *Select text* and *Hand* (or press `M`): hold the mouse button on a page and a lens around the pointer enlarges what is under it; let go and it goes away. The lens shows a fresh render of that part of the page, so small print and formulas are sharp, not stretched pixels. Ctrl + mouse wheel (or a pinch) changes the enlargement while the lens is held. Settings → *Magnifier*: lens size, enlargement (3× by default) and round or rectangular.
+
 ## Unreleased — Reading aids
 
 - **References are links.** A mention that names one object (*Theorem 2.3*, *Section 4*, *Equation (2.7)*) is underlined on the page. Rest the pointer on it and a picture of what it names appears (the statement as it is printed, in the page's colours); click to go there (Alt+← comes back); right-click to *Pin on screen*. A link chosen by position rather than by the text (see below) is underlined with dashes. Ambiguous and unresolved mentions are not underlined; the Relations panel still lists them.

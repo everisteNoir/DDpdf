@@ -47,6 +47,7 @@ pub enum ShortcutAction {
     SplitColumns,
     CommandPalette,
     ToggleHandTool,
+    ToggleMagnifier,
     QuickFullscreen,
     HistoryBack,
     HistoryForward,
@@ -55,7 +56,7 @@ pub enum ShortcutAction {
 }
 
 impl ShortcutAction {
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 44] = [
         Self::Open,
         Self::NewTab,
         Self::NewWindow,
@@ -94,6 +95,7 @@ impl ShortcutAction {
         Self::SplitColumns,
         Self::CommandPalette,
         Self::ToggleHandTool,
+        Self::ToggleMagnifier,
         Self::QuickFullscreen,
         Self::HistoryBack,
         Self::HistoryForward,
@@ -141,6 +143,7 @@ impl ShortcutAction {
             Self::SplitColumns => "Split two-column pages into left and right pages",
             Self::CommandPalette => "Command palette",
             Self::ToggleHandTool => "Toggle hand tool",
+            Self::ToggleMagnifier => "Toggle magnifier",
             Self::QuickFullscreen => "Quick fullscreen",
             Self::HistoryBack => "Back in page history",
             Self::HistoryForward => "Forward in page history",
@@ -381,6 +384,7 @@ impl ShortcutBinding {
             Self::new(A::SplitColumns, K::V, false, false, false),
             Self::new(A::CommandPalette, K::K, true, false, false),
             Self::new(A::ToggleHandTool, K::H, false, false, false),
+            Self::new(A::ToggleMagnifier, K::M, false, false, false),
             Self::new(A::QuickFullscreen, K::F, false, false, false),
             Self::new(A::HistoryBack, K::ArrowLeft, false, false, true),
             Self::new(A::HistoryForward, K::ArrowRight, false, false, true),
