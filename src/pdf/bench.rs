@@ -2,8 +2,8 @@
 //!
 //! ```text
 //! ddpdf --bench <file.pdf> [--width PX] [--pages N] [--search TEXT]
-//!       [--out DIR] [--tiles] [--margins]
-//!       [--color original|smart-dark|warm-paper|full-invert|math-dark|math-paper|adaptive-invert]
+//!       [--out DIR] [--tiles] [--margins] [--math-extract]
+//!       [--color original|smart-dark|warm-paper|full-invert|adaptive-invert]
 //! ```
 //!
 //! Results go to stdout as `key=value` lines so runs can be diffed and
@@ -31,10 +31,13 @@ struct BenchOptions {
     tiles: bool,
     /// Check Smart Margin analysis against the rendered ink of every page.
     margins: bool,
+    /// Extract the structure (blocks, lines, spans) of every page; with
+    /// `--out`, also write the first pages with the boxes drawn on them.
+    math_extract: bool,
     color_mode: ColorMode,
 }
 
-const USAGE: &str = "usage: ddpdf --bench <file.pdf> [--width PX] [--pages N] [--search TEXT] [--out DIR] [--tiles] [--margins] [--color MODE]";
+const USAGE: &str = "usage: ddpdf --bench <file.pdf> [--width PX] [--pages N] [--search TEXT] [--out DIR] [--tiles] [--margins] [--math-extract] [--color MODE]";
 
 fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOptions, String> {
     let mut args = args.into_iter();
@@ -45,6 +48,7 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOption
     let mut out_dir = None;
     let mut tiles = false;
     let mut margins = false;
+    let mut math_extract = false;
     let mut color_mode = ColorMode::Original;
     let value = |args: &mut dyn Iterator<Item = OsString>, flag: &str| {
         args.next()
@@ -71,6 +75,7 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOption
             Some("--out") => out_dir = Some(PathBuf::from(value(&mut args, "--out")?)),
             Some("--tiles") => tiles = true,
             Some("--margins") => margins = true,
+            Some("--math-extract") => math_extract = true,
             Some("--color") => {
                 color_mode = match value(&mut args, "--color")?.as_str() {
                     "original" => ColorMode::Original,
@@ -94,6 +99,7 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOption
         out_dir,
         tiles,
         margins,
+        math_extract,
         color_mode,
     })
 }
@@ -204,6 +210,9 @@ fn bench_document(
     if options.margins {
         bench_margins(document, options, pages);
     }
+    if options.math_extract {
+        bench_math_extract(document, options, pages)?;
+    }
 
     let text_started = Instant::now();
     let characters: usize = (0..pages)
@@ -239,6 +248,111 @@ fn bench_document(
         println!("rss_mb={rss:.1}");
     }
     Ok(())
+}
+
+/// Extracts the structure of every page and reports the cost and what was
+/// found. With `--out`, the first pages are written with blocks (red) and
+/// lines (blue) drawn on the rendered page, to check the reading order by eye.
+fn bench_math_extract(
+    document: &dyn PdfDocumentBackend,
+    options: &BenchOptions,
+    pages: usize,
+) -> Result<(), String> {
+    use crate::math::ExtractionStatus;
+    const OVERLAY_PAGES: usize = 6;
+    let mut times = Vec::new();
+    let (mut blocks, mut lines, mut spans, mut no_text, mut failed) = (0_usize, 0, 0, 0, 0);
+    let (mut fonts, mut spans_with_font) = (0_usize, 0_usize);
+    for page_index in 0..pages {
+        let started = Instant::now();
+        let page = document.extract_page(page_index);
+        times.push(started.elapsed());
+        let Some(page) = page else {
+            failed += 1;
+            continue;
+        };
+        no_text += usize::from(page.status == ExtractionStatus::NoText);
+        blocks += page.blocks.len();
+        fonts += page.fonts.len();
+        for block in &page.blocks {
+            lines += block.lines.len();
+            for line in &block.lines {
+                spans += line.spans.len();
+                spans_with_font += line.spans.iter().filter(|span| span.font.is_some()).count();
+            }
+        }
+        if let (Some(directory), true) = (&options.out_dir, page_index < OVERLAY_PAGES) {
+            if let Ok(rendered) = document.render(render_request(
+                page_index,
+                options.width,
+                ColorMode::Original,
+            )) {
+                save_overlay(directory, page_index, &rendered.image, &page)?;
+            }
+        }
+    }
+    let total: Duration = times.iter().sum();
+    times.sort();
+    println!(
+        "math_pages={pages} math_failed={failed} math_no_text={no_text} math_blocks={blocks} math_lines={lines} math_spans={spans} math_fonts={fonts} math_spans_with_font={spans_with_font}"
+    );
+    println!(
+        "math_total_ms={:.2} math_p50_ms={:.2} math_p95_ms={:.2} math_max_ms={:.2}",
+        millis(total),
+        millis(percentile(&times, 0.50)),
+        millis(percentile(&times, 0.95)),
+        millis(times.last().copied().unwrap_or_default()),
+    );
+    Ok(())
+}
+
+fn save_overlay(
+    directory: &Path,
+    page_index: usize,
+    image: &ColorImage,
+    page: &crate::math::ExtractedPage,
+) -> Result<(), String> {
+    std::fs::create_dir_all(directory)
+        .map_err(|error| format!("could not create {}: {error}", directory.display()))?;
+    let bytes: Vec<u8> = image
+        .pixels
+        .iter()
+        .flat_map(|pixel| pixel.to_array())
+        .collect();
+    let mut buffer = image::RgbaImage::from_raw(image.size[0] as u32, image.size[1] as u32, bytes)
+        .ok_or("rendered image has an invalid size")?;
+    let scale = image.size[0] as f32 / page.page_width.max(1.0);
+    let mut outline = |bounds: [f32; 4], colour: [u8; 4]| {
+        let [x0, y0, x1, y1] = bounds.map(|value| (value * scale).round() as i64);
+        for x in x0..=x1 {
+            for y in [y0, y1] {
+                put(&mut buffer, x, y, colour);
+            }
+        }
+        for y in y0..=y1 {
+            for x in [x0, x1] {
+                put(&mut buffer, x, y, colour);
+            }
+        }
+    };
+    for block in &page.blocks {
+        for line in &block.lines {
+            outline(line.bounds, [30, 80, 255, 255]);
+        }
+        outline(block.bounds, [255, 0, 0, 255]);
+    }
+    let path = directory.join(format!("structure-{:04}.png", page_index + 1));
+    buffer
+        .save(&path)
+        .map_err(|error| format!("could not write {}: {error}", path.display()))
+}
+
+fn put(image: &mut image::RgbaImage, x: i64, y: i64, colour: [u8; 4]) {
+    if let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y)) {
+        if x < image.width() && y < image.height() {
+            image.put_pixel(x, y, image::Rgba(colour));
+        }
+    }
 }
 
 /// Where a page's content is, per the analysis, against the ink of the

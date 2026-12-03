@@ -10,6 +10,7 @@ mod windows_touchpad;
 
 mod app;
 mod color;
+mod math;
 mod pdf;
 mod settings;
 
