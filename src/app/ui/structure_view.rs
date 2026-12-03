@@ -54,7 +54,16 @@ impl DdPdfApp {
         let (done, total) = self.structure.progress(&path);
         let unreadable = self.structure.unreadable_pages(&path);
         let footer_height = 22.0;
-        let list_height = (ui.available_height() - footer_height).max(60.0);
+        let selected = self
+            .structure
+            .selected
+            .filter(|at| self.structure.item(&path, *at).is_some());
+        let panel_height = if selected.is_some() {
+            super::relations_view::PANEL_HEIGHT
+        } else {
+            0.0
+        };
+        let list_height = (ui.available_height() - footer_height - panel_height).max(60.0);
         let mut chosen: Option<(ItemRef, RowAction)> = None;
         let mut jump: Option<ItemRef> = None;
         if visible.is_empty() {
@@ -129,6 +138,10 @@ impl DdPdfApp {
                     }
                 });
         }
+        let mut related_jump = None;
+        if let Some(at) = selected {
+            related_jump = self.relations_panel(ui, &path, at);
+        }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if done < total || total == 0 {
@@ -146,11 +159,12 @@ impl DdPdfApp {
 
         if let Some(at) = jump {
             if let Some(item) = self.structure.item(&path, at).cloned() {
-                let page = item.page as usize;
-                let [x0, y0, x1, _] = item.bounds;
-                self.structure.highlight = Some((page, item.bounds));
-                self.go_to_page_at(page, (x0 + x1) * 0.5, y0);
+                self.structure.selected = Some(at);
+                self.jump_to_bounds(item.page as usize, item.bounds);
             }
+        }
+        if let Some((page, bounds)) = related_jump {
+            self.jump_to_bounds(page, bounds);
         }
         if let Some((at, action)) = chosen {
             if let Some(item) = self.structure.item(&path, at).cloned() {

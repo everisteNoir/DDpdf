@@ -569,6 +569,7 @@ impl eframe::App for DdPdfApp {
         self.request_document_details_if_needed();
         self.command_palette(ctx);
         self.goto_dialog(ctx);
+        self.relations_map(ctx);
         self.properties_window(ctx);
 
         // A short checkpoint interval protects the current tab/page position

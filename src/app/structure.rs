@@ -7,7 +7,7 @@
 
 use crate::app::structure_store::{self, Correction, Corrections, StoredPage};
 use crate::app::*;
-use crate::math::structure::{Confidence, Kind, MathItem};
+use crate::math::structure::{Confidence, Graph, Kind, MathItem, PageReferences, PageView};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -32,6 +32,10 @@ enum PageStructure {
 #[derive(Debug, Default)]
 struct DocumentStructure {
     pages: Vec<PageStructure>,
+    /// What each page refers to, parallel to `pages`.
+    references: Vec<PageReferences>,
+    /// The relations of the pages read so far; dropped when a page is added.
+    graph: Option<std::rc::Rc<Graph>>,
     corrections: Corrections,
     /// The stored index and corrections were looked for.
     restored: bool,
@@ -54,7 +58,7 @@ impl DocumentStructure {
 
     fn flush(&mut self, path: &Path) {
         if self.unsaved {
-            structure_store::save_index(path, &self.stored());
+            structure_store::save_index(path, &self.stored(), &self.references);
             self.unsaved = false;
             self.saved_at = Some(Instant::now());
         }
@@ -120,6 +124,10 @@ pub(in crate::app) struct StructureState {
     pub filter: StructureFilter,
     /// The item last chosen in the list, drawn on its page: page and bounds.
     pub highlight: Option<(usize, [f32; 4])>,
+    /// The item whose relations are shown.
+    pub selected: Option<ItemRef>,
+    /// The local map of the selected item is open.
+    pub map_open: bool,
 }
 
 impl StructureState {
@@ -146,6 +154,8 @@ impl StructureState {
         }
         self.documents.remove(path);
         self.highlight = None;
+        self.selected = None;
+        self.map_open = false;
     }
 
     pub(in crate::app) fn record(
@@ -153,6 +163,7 @@ impl StructureState {
         path: &Path,
         page_index: usize,
         items: Option<Vec<MathItem>>,
+        references: PageReferences,
     ) {
         let Some(document) = self.documents.get_mut(path) else {
             return;
@@ -160,6 +171,10 @@ impl StructureState {
         let Some(page) = document.pages.get_mut(page_index) else {
             return;
         };
+        if let Some(slot) = document.references.get_mut(page_index) {
+            *slot = references;
+        }
+        document.graph = None;
         *page = match items {
             Some(items) => PageStructure::Items(items),
             None => PageStructure::Unreadable,
@@ -210,6 +225,33 @@ impl StructureState {
             PageStructure::Items(items) => items.get(at.index),
             _ => None,
         }
+    }
+
+    /// The relations between the objects read so far, built when asked for and
+    /// kept until another page is read.
+    pub(in crate::app) fn graph(&mut self, path: &Path) -> Option<std::rc::Rc<Graph>> {
+        let document = self.documents.get_mut(path)?;
+        if document.graph.is_none() {
+            let empty = PageReferences::default();
+            let views: Vec<PageView<'_>> = document
+                .pages
+                .iter()
+                .enumerate()
+                .map(|(page, entry)| PageView {
+                    items: match entry {
+                        PageStructure::Items(items) => items,
+                        _ => &[],
+                    },
+                    references: document.references.get(page).unwrap_or(&empty),
+                })
+                .collect();
+            document.graph = Some(std::rc::Rc::new(Graph::new(&views)));
+        }
+        document.graph.clone()
+    }
+
+    pub(in crate::app) fn references(&self, path: &Path, page: usize) -> Option<&PageReferences> {
+        self.documents.get(path)?.references.get(page)
     }
 
     pub(in crate::app) fn correction(&self, path: &Path, item: &MathItem) -> Correction {
@@ -287,7 +329,8 @@ impl DdPdfApp {
         if !document.restored {
             document.restored = true;
             document.corrections = structure_store::load_corrections(&path);
-            if let Some(stored) = structure_store::load_index(&path, page_count) {
+            if let Some((stored, references)) = structure_store::load_index(&path, page_count) {
+                document.references = references;
                 document.pages = stored
                     .into_iter()
                     .map(|page| match page {
@@ -301,6 +344,9 @@ impl DdPdfApp {
         if document.pages.len() != page_count {
             document.pages.resize(page_count, PageStructure::Unknown);
         }
+        document
+            .references
+            .resize(page_count, PageReferences::default());
         if document.unsaved
             && document
                 .saved_at
@@ -353,9 +399,10 @@ impl DdPdfApp {
         &mut self,
         page_index: usize,
         items: Option<Vec<MathItem>>,
+        references: PageReferences,
     ) {
         if let Some(path) = self.document_path.clone() {
-            self.structure.record(&path, page_index, items);
+            self.structure.record(&path, page_index, items, references);
         }
     }
 }
@@ -497,11 +544,12 @@ mod tests {
             path,
             1,
             Some(vec![item(Kind::Section, 1, 0.1, Confidence::High)]),
+            PageReferences::default(),
         );
-        state.record(path, 0, None);
+        state.record(path, 0, None, PageReferences::default());
         assert_eq!(state.progress(path), (2, 2));
         // A result for a page outside the document is ignored.
-        state.record(path, 9, None);
+        state.record(path, 9, None, PageReferences::default());
         state.documents.get_mut(path).expect("document").pages[0] = PageStructure::Requested;
         state.forget_outstanding(path);
         assert_eq!(state.documents[path].pages[0], PageStructure::Unknown);

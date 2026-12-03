@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — References
+
+- **Relations** in the Structure view: click an item and a panel under the list shows what it is related to — the section it is in, the statement a proof belongs to (or the proofs of a statement), what it mentions and what mentions it. Click an entry to go to it, or to the place where it is mentioned. *Map* opens a small map of the item and its neighbours; click a box to go there.
+- Only what the text says is linked. A mention is a keyword and a number: *Theorem 2.3*, *Lemma 1.4 and 1.5*, *Section 4*, *Chapter 2*, *Equation (2.7)* (also Vietnamese: *Định lý 2.3*, *mục 4*, *phương trình (5)*). It is resolved only when exactly one object carries that number; when several do (numbering that restarts in every chapter) it is marked **ambiguous**, and when none does, **not found** (the page may not be read yet or the object not recognised). A proof is tied to its statement when it says so (*Proof of Theorem 2.3*, "stated") and otherwise when it directly follows a theorem, lemma, proposition or corollary ("inferred", drawn dashed on the map; hover for the reason). Nothing is linked by guessing from the meaning of a sentence.
+- Not recognised: plural keywords (*Lemmas 1 and 2*), a heading-like line that begins with *Section n* (taken for a heading or a contents entry), equations numbered anywhere but at the right edge, links you add or remove by hand.
+- The pages are read once more (the stored index has a new format), about 0.7 ms a page more; relations are built from what is read and cost nothing while reading.
+- Developer: `ddpdf --bench file.pdf --math-extract` also reports mentions (resolved, ambiguous, unresolved), equation labels and proof links, and lists a sample of the mentions that did not resolve.
+
 ## Unreleased — Notes
 
 - **Notes** (a new speech-bubble view in the sidebar): attach a note to a page, a rectangle, a passage or formula, or a recognised theorem or section. Right-click a page for *Add note here*; select a rectangle first and right-click it for *Add note to selection* (the text in it is read and kept with the note); right-click an item in Structure for *Add note*. A small tag marks each note on its page (hover to read, click to open it); the note chosen in the list is outlined. Notes have free text, tags (Important, Question, Check, Exam or your own), a pin, and are listed pinned first, then in reading order; the list can be searched (formulas in any spelling: `x^2` finds `x²`), filtered by tag, or limited to the current page.

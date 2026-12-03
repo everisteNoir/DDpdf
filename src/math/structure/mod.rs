@@ -6,9 +6,13 @@
 //! `Candidate`s that the reader can confirm, correct or hide.
 
 mod detector;
+mod graph;
 mod labels;
+mod references;
 
 pub use self::detector::{detect_page, has_text};
+pub use self::graph::{Basis, Graph, Loc, PageView, Resolution, Spot};
+pub use self::references::{find_references, PageReferences};
 
 use serde::{Deserialize, Serialize};
 

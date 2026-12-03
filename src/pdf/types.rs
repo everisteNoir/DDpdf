@@ -229,6 +229,8 @@ pub enum PdfEvent {
         generation: u64,
         page_index: usize,
         items: Option<Vec<crate::math::structure::MathItem>>,
+        /// What the page's text refers to; empty when `items` is `None`.
+        references: crate::math::structure::PageReferences,
     },
     SearchCompleted {
         generation: u64,

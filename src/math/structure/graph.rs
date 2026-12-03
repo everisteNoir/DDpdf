@@ -1,0 +1,515 @@
+//! The relations between the objects of a document: what each mention refers
+//! to, which proof belongs to which statement, which section holds what.
+//!
+//! A mention is resolved only when exactly one object fits; when several do it
+//! is `Ambiguous` and when none does, `Unresolved`. A proof is tied to its
+//! statement when the proof names it ("Proof of Theorem 2.3") and, failing
+//! that, when it directly follows a statement that can have a proof; the two
+//! are told apart by `Basis` so that a guess never looks like a written fact.
+
+use super::references::{is_chapter_label, PageReferences, Target};
+use super::{Confidence, Kind, MathItem};
+use std::collections::HashMap;
+
+/// An item: its page and its place in that page's list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Loc {
+    pub page: usize,
+    pub index: usize,
+}
+
+/// What a mention can point at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spot {
+    Item(Loc),
+    /// The `index`-th equation label of a page.
+    Equation {
+        page: usize,
+        index: usize,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Resolution {
+    Resolved(Spot),
+    /// Several objects carry this number (numbering that restarts, say).
+    Ambiguous(Vec<Spot>),
+    /// Nothing carries it, or the page of it was not read.
+    Unresolved,
+}
+
+/// One mention, with where it was made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Citation {
+    pub page: usize,
+    /// Index in the page's mentions.
+    pub mention: usize,
+    /// The nearest object above it on its page, when there is one.
+    pub source: Option<Loc>,
+    pub resolution: Resolution,
+}
+
+/// How a link was found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Basis {
+    /// The text says so.
+    Written,
+    /// Position only.
+    Inferred,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProofLink {
+    pub proof: Loc,
+    pub statement: Loc,
+    pub basis: Basis,
+    pub evidence: String,
+}
+
+/// Everything known about one item.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Relations {
+    pub section: Option<Loc>,
+    /// The statement this proof is of.
+    pub proves: Option<ProofLink>,
+    pub proved_by: Vec<ProofLink>,
+    /// Indices into `Graph::citations`: mentions made from this item.
+    pub cites: Vec<usize>,
+    /// Mentions that resolve to this item.
+    pub cited_by: Vec<usize>,
+}
+
+/// One page as the graph reads it.
+pub struct PageView<'a> {
+    pub items: &'a [MathItem],
+    pub references: &'a PageReferences,
+}
+
+#[derive(Debug, Default)]
+pub struct Graph {
+    pub citations: Vec<Citation>,
+    proofs: Vec<ProofLink>,
+    sections: HashMap<Loc, Loc>,
+    cites: HashMap<Loc, Vec<usize>>,
+    cited_by: HashMap<Loc, Vec<usize>>,
+}
+
+/// Statements that a proof can follow.
+fn has_proof(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Theorem | Kind::Lemma | Kind::Proposition | Kind::Corollary
+    )
+}
+
+/// The same line, within a hair.
+const SAME_LINE: f32 = 0.012;
+
+impl Graph {
+    pub fn new(pages: &[PageView<'_>]) -> Self {
+        let mut graph = Self::default();
+        let index = Index::new(pages);
+        graph.link_sections(pages);
+        for (page, view) in pages.iter().enumerate() {
+            for (mention, reference) in view.references.mentions.iter().enumerate() {
+                let resolution = index.resolve(reference.target, &reference.number);
+                let source = index.source_above(page, reference.bounds[1]);
+                let at = graph.citations.len();
+                if let Some(source) = source {
+                    graph.cites.entry(source).or_default().push(at);
+                }
+                if let Resolution::Resolved(Spot::Item(target)) = &resolution {
+                    graph.cited_by.entry(*target).or_default().push(at);
+                }
+                graph.citations.push(Citation {
+                    page,
+                    mention,
+                    source,
+                    resolution,
+                });
+            }
+        }
+        graph.link_proofs(pages, &index);
+        graph
+    }
+
+    fn link_sections(&mut self, pages: &[PageView<'_>]) {
+        let mut current: Option<Loc> = None;
+        for (page, view) in pages.iter().enumerate() {
+            for (index, item) in view.items.iter().enumerate() {
+                let here = Loc { page, index };
+                if item.kind == Kind::Section {
+                    current = Some(here);
+                } else if let Some(section) = current {
+                    self.sections.insert(here, section);
+                }
+            }
+        }
+    }
+
+    fn link_proofs(&mut self, pages: &[PageView<'_>], index: &Index<'_>) {
+        let mut previous: Option<Loc> = None;
+        for (page, view) in pages.iter().enumerate() {
+            for (at, item) in view.items.iter().enumerate() {
+                let here = Loc { page, index: at };
+                if item.kind == Kind::Proof {
+                    if let Some(link) = self.written_proof(pages, index, here) {
+                        self.proofs.push(link);
+                    } else if let Some(statement) = previous.filter(|statement| {
+                        has_proof(pages[statement.page].items[statement.index].kind)
+                    }) {
+                        let target = &pages[statement.page].items[statement.index];
+                        self.proofs.push(ProofLink {
+                            proof: here,
+                            statement,
+                            basis: Basis::Inferred,
+                            evidence: format!("follows {} with nothing in between", target.label),
+                        });
+                    }
+                }
+                previous = Some(here);
+            }
+        }
+    }
+
+    /// "Proof of Theorem 2.3": a statement named on the line of the proof.
+    fn written_proof(
+        &self,
+        pages: &[PageView<'_>],
+        index: &Index<'_>,
+        proof: Loc,
+    ) -> Option<ProofLink> {
+        let item = &pages[proof.page].items[proof.index];
+        pages[proof.page]
+            .references
+            .mentions
+            .iter()
+            .filter(|mention| {
+                matches!(mention.target, Target::Statement(kind) if kind != Kind::Proof)
+                    && (mention.bounds[1] - item.bounds[1]).abs() < SAME_LINE
+                    && mention.bounds[0] >= item.bounds[0]
+            })
+            .find_map(
+                |mention| match index.resolve(mention.target, &mention.number) {
+                    Resolution::Resolved(Spot::Item(statement)) if statement != proof => {
+                        Some(ProofLink {
+                            proof,
+                            statement,
+                            basis: Basis::Written,
+                            evidence: format!("the proof says \"{}\"", mention.text),
+                        })
+                    }
+                    _ => None,
+                },
+            )
+    }
+
+    pub fn relations(&self, item: Loc) -> Relations {
+        Relations {
+            section: self.sections.get(&item).copied(),
+            proves: self.proofs.iter().find(|link| link.proof == item).cloned(),
+            proved_by: self
+                .proofs
+                .iter()
+                .filter(|link| link.statement == item)
+                .cloned()
+                .collect(),
+            cites: self.cites.get(&item).cloned().unwrap_or_default(),
+            cited_by: self.cited_by.get(&item).cloned().unwrap_or_default(),
+        }
+    }
+}
+
+/// The numbered objects of the document, by what they are called.
+struct Index<'a> {
+    pages: &'a [PageView<'a>],
+    by_kind: HashMap<(Kind, &'a str), Vec<Loc>>,
+    chapters: HashMap<&'a str, Vec<Loc>>,
+    equations: HashMap<&'a str, Vec<Spot>>,
+}
+
+impl<'a> Index<'a> {
+    fn new(pages: &'a [PageView<'a>]) -> Self {
+        let mut index = Self {
+            pages,
+            by_kind: HashMap::new(),
+            chapters: HashMap::new(),
+            equations: HashMap::new(),
+        };
+        for (page, view) in pages.iter().enumerate() {
+            for (at, item) in view.items.iter().enumerate() {
+                let Some(number) = item.number.as_deref() else {
+                    continue;
+                };
+                let here = Loc { page, index: at };
+                index
+                    .by_kind
+                    .entry((item.kind, number))
+                    .or_default()
+                    .push(here);
+                if item.kind == Kind::Section && is_chapter_label(&item.label) {
+                    index.chapters.entry(number).or_default().push(here);
+                }
+            }
+            for (at, label) in view.references.equations.iter().enumerate() {
+                index
+                    .equations
+                    .entry(label.number.as_str())
+                    .or_default()
+                    .push(Spot::Equation { page, index: at });
+            }
+        }
+        index
+    }
+
+    fn resolve(&self, target: Target, number: &str) -> Resolution {
+        let items = |found: Option<&Vec<Loc>>| -> Vec<Spot> {
+            let found = found.map_or(&[][..], Vec::as_slice);
+            let mut spots: Vec<Loc> = found.to_vec();
+            // Weak matches count only when nothing better carries the number.
+            if spots
+                .iter()
+                .any(|at| self.item(*at).confidence > Confidence::Low)
+            {
+                spots.retain(|at| self.item(*at).confidence > Confidence::Low);
+            }
+            // A heading printed at the top of many pages is one section.
+            if matches!(target, Target::Section | Target::Chapter) {
+                let mut labels = Vec::new();
+                spots.retain(|at| {
+                    let label = self.item(*at).label.as_str();
+                    let new = !labels.contains(&label);
+                    labels.push(label);
+                    new
+                });
+            }
+            spots.into_iter().map(Spot::Item).collect()
+        };
+        let spots = match target {
+            Target::Statement(kind) => items(self.by_kind.get(&(kind, number))),
+            Target::Section => items(self.by_kind.get(&(Kind::Section, number))),
+            Target::Chapter => items(self.chapters.get(number)),
+            Target::Equation => self.equations.get(number).cloned().unwrap_or_default(),
+        };
+        match spots.as_slice() {
+            [] => Resolution::Unresolved,
+            [only] => Resolution::Resolved(*only),
+            _ => Resolution::Ambiguous(spots),
+        }
+    }
+
+    fn item(&self, at: Loc) -> &MathItem {
+        &self.pages[at.page].items[at.index]
+    }
+
+    /// The last item on `page` that starts at or above `top`.
+    fn source_above(&self, page: usize, top: f32) -> Option<Loc> {
+        self.pages[page]
+            .items
+            .iter()
+            .rposition(|item| item.bounds[1] <= top + SAME_LINE / 3.0)
+            .map(|index| Loc { page, index })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::structure::references::{EquationLabel, Reference};
+    use crate::math::structure::Method;
+
+    fn item(kind: Kind, number: &str, page: u32, top: f32) -> MathItem {
+        MathItem {
+            kind,
+            label: if kind == Kind::Proof {
+                "Proof".to_owned()
+            } else {
+                format!("{} {number}", kind.label())
+            },
+            number: (kind != Kind::Proof).then(|| number.to_owned()),
+            title: None,
+            page,
+            bounds: [0.1, top, 0.9, top + 0.03],
+            confidence: Confidence::High,
+            method: Method::ExplicitLabel,
+            evidence: String::new(),
+            depth: 0,
+        }
+    }
+
+    fn mention(target: Target, number: &str, page: u32, top: f32, left: f32) -> Reference {
+        Reference {
+            target,
+            number: number.to_owned(),
+            page,
+            bounds: [left, top, left + 0.1, top + 0.02],
+            text: format!("{target:?} {number}"),
+            context: String::new(),
+        }
+    }
+
+    fn page<'a>(items: &'a [MathItem], references: &'a PageReferences) -> PageView<'a> {
+        PageView { items, references }
+    }
+
+    #[test]
+    fn a_mention_resolves_only_when_one_object_fits() {
+        let none = PageReferences::default();
+        let first = vec![
+            item(Kind::Theorem, "1.1", 0, 0.1),
+            item(Kind::Lemma, "1.2", 0, 0.5),
+        ];
+        let second = vec![item(Kind::Theorem, "1.1", 1, 0.1)];
+        let cites = PageReferences {
+            mentions: vec![
+                mention(Target::Statement(Kind::Lemma), "1.2", 2, 0.3, 0.3),
+                mention(Target::Statement(Kind::Theorem), "1.1", 2, 0.4, 0.3),
+                mention(Target::Statement(Kind::Theorem), "9.9", 2, 0.5, 0.3),
+            ],
+            equations: Vec::new(),
+        };
+        let third = vec![item(Kind::Remark, "3", 2, 0.05)];
+        let pages = [
+            page(&first, &none),
+            page(&second, &none),
+            page(&third, &cites),
+        ];
+        let graph = Graph::new(&pages);
+        assert_eq!(
+            graph.citations[0].resolution,
+            Resolution::Resolved(Spot::Item(Loc { page: 0, index: 1 }))
+        );
+        // Two theorems carry the number 1.1.
+        assert!(matches!(
+            graph.citations[1].resolution,
+            Resolution::Ambiguous(ref spots) if spots.len() == 2
+        ));
+        assert_eq!(graph.citations[2].resolution, Resolution::Unresolved);
+        // The mentions were made in the remark above them.
+        assert_eq!(graph.citations[0].source, Some(Loc { page: 2, index: 0 }));
+        let lemma = graph.relations(Loc { page: 0, index: 1 });
+        assert_eq!(lemma.cited_by, vec![0]);
+        let remark = graph.relations(Loc { page: 2, index: 0 });
+        assert_eq!(remark.cites, vec![0, 1, 2]);
+        // An ambiguous mention is nobody's citation.
+        assert!(graph
+            .relations(Loc { page: 0, index: 0 })
+            .cited_by
+            .is_empty());
+    }
+
+    #[test]
+    fn sections_and_chapters_are_found_by_number() {
+        let mut chapter = item(Kind::Section, "2", 0, 0.05);
+        chapter.label = "CHAPTER 2".to_owned();
+        let mut section = item(Kind::Section, "2", 0, 0.4);
+        section.label = "2. Groups".to_owned();
+        let items = vec![chapter, section, item(Kind::Theorem, "2.1", 0, 0.6)];
+        let cites = PageReferences {
+            mentions: vec![
+                mention(Target::Chapter, "2", 0, 0.8, 0.3),
+                mention(Target::Section, "2", 0, 0.85, 0.3),
+            ],
+            equations: Vec::new(),
+        };
+        let pages = [PageView {
+            items: &items,
+            references: &cites,
+        }];
+        let graph = Graph::new(&pages);
+        assert_eq!(
+            graph.citations[0].resolution,
+            Resolution::Resolved(Spot::Item(Loc { page: 0, index: 0 }))
+        );
+        // "Section 2" fits both headings, which carry the number 2.
+        assert!(matches!(
+            graph.citations[1].resolution,
+            Resolution::Ambiguous(_)
+        ));
+        // The theorem belongs to the section above it.
+        assert_eq!(
+            graph.relations(Loc { page: 0, index: 2 }).section,
+            Some(Loc { page: 0, index: 1 })
+        );
+    }
+
+    #[test]
+    fn equations_resolve_by_their_number() {
+        let label = |number: &str, page: u32| EquationLabel {
+            number: number.to_owned(),
+            page,
+            bounds: [0.1, 0.5, 0.9, 0.52],
+            text: String::new(),
+        };
+        let equations = PageReferences {
+            mentions: Vec::new(),
+            equations: vec![label("2.7", 0), label("2.8", 0)],
+        };
+        let cites = PageReferences {
+            mentions: vec![mention(Target::Equation, "2.8", 1, 0.2, 0.3)],
+            equations: Vec::new(),
+        };
+        let no_items: Vec<MathItem> = Vec::new();
+        let pages = [page(&no_items, &equations), page(&no_items, &cites)];
+        let graph = Graph::new(&pages);
+        assert_eq!(
+            graph.citations[0].resolution,
+            Resolution::Resolved(Spot::Equation { page: 0, index: 1 })
+        );
+        assert_eq!(graph.citations[0].source, None);
+    }
+
+    #[test]
+    fn a_proof_is_tied_to_its_statement_by_the_text_or_by_position() {
+        let none = PageReferences::default();
+        let items = vec![
+            item(Kind::Theorem, "2.3", 0, 0.1),
+            item(Kind::Lemma, "2.4", 0, 0.3),
+            // Names the theorem although the lemma stands just above.
+            item(Kind::Proof, "", 0, 0.5),
+            item(Kind::Remark, "1", 0, 0.7),
+            // Follows a remark: nothing to tie it to.
+            item(Kind::Proof, "", 0, 0.8),
+        ];
+        let written = PageReferences {
+            mentions: vec![mention(
+                Target::Statement(Kind::Theorem),
+                "2.3",
+                0,
+                0.5,
+                0.3,
+            )],
+            equations: Vec::new(),
+        };
+        let pages = [PageView {
+            items: &items,
+            references: &written,
+        }];
+        let graph = Graph::new(&pages);
+        let proof = graph
+            .relations(Loc { page: 0, index: 2 })
+            .proves
+            .expect("link");
+        assert_eq!(proof.statement, Loc { page: 0, index: 0 });
+        assert_eq!(proof.basis, Basis::Written);
+        assert_eq!(graph.relations(Loc { page: 0, index: 4 }).proves, None);
+        assert_eq!(
+            graph.relations(Loc { page: 0, index: 0 }).proved_by.len(),
+            1
+        );
+
+        // Without a mention the proof follows the statement above it.
+        let pages = [PageView {
+            items: &items,
+            references: &none,
+        }];
+        let graph = Graph::new(&pages);
+        let proof = graph
+            .relations(Loc { page: 0, index: 2 })
+            .proves
+            .expect("link");
+        assert_eq!(proof.statement, Loc { page: 0, index: 1 });
+        assert_eq!(proof.basis, Basis::Inferred);
+        assert!(proof.evidence.contains("Lemma 2.4"));
+    }
+}

@@ -280,18 +280,29 @@ fn bench_math_extract(
     let (mut fonts, mut spans_with_font) = (0_usize, 0_usize);
     let mut found: Vec<crate::math::structure::MathItem> = Vec::new();
     let mut detect_time = Duration::ZERO;
+    let mut per_page: Vec<(
+        Vec<crate::math::structure::MathItem>,
+        crate::math::structure::PageReferences,
+    )> = Vec::new();
+    let mut reference_time = Duration::ZERO;
     for page_index in 0..pages {
         let started = Instant::now();
         let page = document.extract_page(page_index);
         times.push(started.elapsed());
         let Some(page) = page else {
             failed += 1;
+            per_page.push(Default::default());
             continue;
         };
         no_text += usize::from(page.status == ExtractionStatus::NoText);
         let detect_started = Instant::now();
-        found.extend(crate::math::structure::detect_page(&page));
+        let items = crate::math::structure::detect_page(&page);
         detect_time += detect_started.elapsed();
+        let reference_started = Instant::now();
+        let references = crate::math::structure::find_references(&page, &items);
+        reference_time += reference_started.elapsed();
+        found.extend(items.iter().cloned());
+        per_page.push((items, references));
         blocks += page.blocks.len();
         fonts += page.fonts.len();
         for block in &page.blocks {
@@ -339,6 +350,7 @@ fn bench_math_extract(
         kinds.join(" "),
         millis(detect_time)
     );
+    report_references(&per_page, reference_time);
     for item in found.iter().take(40) {
         println!(
             "item page={} {:?} {:?} {:?} {:?}",
@@ -350,6 +362,77 @@ fn bench_math_extract(
         );
     }
     Ok(())
+}
+
+fn report_references(
+    per_page: &[(
+        Vec<crate::math::structure::MathItem>,
+        crate::math::structure::PageReferences,
+    )],
+    reference_time: Duration,
+) {
+    use crate::math::structure::{Basis, Graph, PageView, Resolution};
+    let views: Vec<PageView<'_>> = per_page
+        .iter()
+        .map(|(items, references)| PageView { items, references })
+        .collect();
+    let started = Instant::now();
+    let graph = Graph::new(&views);
+    let graph_time = started.elapsed();
+    let count = |wanted: fn(&Resolution) -> bool| {
+        graph
+            .citations
+            .iter()
+            .filter(|citation| wanted(&citation.resolution))
+            .count()
+    };
+    let equations: usize = per_page
+        .iter()
+        .map(|(_, references)| references.equations.len())
+        .sum();
+    let (mut written, mut inferred, mut proofs) = (0, 0, 0);
+    for (page, (items, _)) in per_page.iter().enumerate() {
+        for (index, item) in items.iter().enumerate() {
+            let relations = graph.relations(crate::math::structure::Loc { page, index });
+            if item.kind == crate::math::structure::Kind::Proof {
+                proofs += 1;
+            }
+            match relations.proves.map(|link| link.basis) {
+                Some(Basis::Written) => written += 1,
+                Some(Basis::Inferred) => inferred += 1,
+                None => {}
+            }
+        }
+    }
+    println!(
+        "math_mentions={} resolved={} ambiguous={} unresolved={} equation_labels={equations} proofs={proofs} proof_written={written} proof_inferred={inferred} references_ms={:.2} graph_ms={:.2}",
+        graph.citations.len(),
+        count(|r| matches!(r, Resolution::Resolved(_))),
+        count(|r| matches!(r, Resolution::Ambiguous(_))),
+        count(|r| matches!(r, Resolution::Unresolved)),
+        millis(reference_time),
+        millis(graph_time),
+    );
+    // The mentions that did not resolve are the ones worth reading.
+    for citation in graph
+        .citations
+        .iter()
+        .filter(|citation| !matches!(citation.resolution, Resolution::Resolved(_)))
+        .step_by(5)
+        .take(20)
+    {
+        let mention = &per_page[citation.page].1.mentions[citation.mention];
+        println!(
+            "mention page={} {:?} -> {}",
+            citation.page + 1,
+            mention.text,
+            match &citation.resolution {
+                Resolution::Resolved(_) => "resolved".to_owned(),
+                Resolution::Ambiguous(spots) => format!("ambiguous({})", spots.len()),
+                Resolution::Unresolved => "unresolved".to_owned(),
+            }
+        );
+    }
 }
 
 fn save_overlay(
