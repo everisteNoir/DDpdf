@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — Notes
+
+- **Notes** (a new speech-bubble view in the sidebar): attach a note to a page, a rectangle, a passage or formula, or a recognised theorem or section. Right-click a page for *Add note here*; select a rectangle first and right-click it for *Add note to selection* (the text in it is read and kept with the note); right-click an item in Structure for *Add note*. A small tag marks each note on its page (hover to read, click to open it); the note chosen in the list is outlined. Notes have free text, tags (Important, Question, Check, Exam or your own), a pin, and are listed pinned first, then in reading order; the list can be searched (formulas in any spelling: `x^2` finds `x²`), filtered by tag, or limited to the current page.
+- Notes are stored outside the PDF, one small file per document in the `notes` folder of the configuration folder, named after the document's content (size and both ends), so a moved or renamed copy keeps its notes. A file that cannot be read is set aside, never overwritten. Edits are stored a moment after typing stops.
+- Each text note keeps the text it was made on and checks, when the document opens, that the text is still inside its rectangle. If it is not (the PDF was replaced by another edition), the note is marked **detached** in the list and on the page; it is never moved by itself. *Re-anchor* moves it to the rectangle you select and reads the text again.
+
 ## Unreleased — Formula search
 
 - **Find in formulas**: the Find bar has a new scope button beside Aa and ab. It cycles *All* (as before), **Σ** (formulas only) and *Text* (outside formulas). Formula search matches symbols, not spellings: `ϵ`, `ε` and `\varepsilon` are one symbol, `x²`, `x^2` and the PDF's `x2` are one text, italic and bold letters match plain ones, minus signs and primes are folded, and spaces do not matter. TeX names work in the query (`\in`, `\leq`, `\mathbb{R}`, `\partial` ...). It matches spellings only, never equivalent formulas, and the results list shows the text as the document has it. A match counts as a formula when it contains a mathematical symbol or lies on a line made of symbols (a display equation); a letter in a sentence is text. Search results show italic and double-struck letters as plain ones.

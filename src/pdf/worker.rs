@@ -29,6 +29,13 @@ pub(super) enum Request {
         generation: u64,
         page_index: usize,
     },
+    /// The text inside a note's anchor rectangle, to see whether it is still there.
+    CheckAnchor {
+        generation: u64,
+        note: u64,
+        page_index: usize,
+        normalized_rect: [f32; 4],
+    },
     Render(PdfRenderRequest),
     Search {
         generation: u64,
@@ -180,6 +187,22 @@ impl PdfWorker {
         self.queue_details_request(Request::AnalyzeContent {
             generation,
             page_index,
+        })
+    }
+
+    /// Asks for the text inside a note's anchor (background priority).
+    pub fn check_anchor(
+        &self,
+        generation: u64,
+        note: u64,
+        page_index: usize,
+        normalized_rect: [f32; 4],
+    ) -> Result<(), String> {
+        self.queue_details_request(Request::CheckAnchor {
+            generation,
+            note,
+            page_index,
+            normalized_rect,
         })
     }
 
@@ -474,6 +497,19 @@ impl WorkerQueues {
                     bounds,
                 });
             }
+            Request::CheckAnchor {
+                generation,
+                note,
+                page_index,
+                normalized_rect,
+            } => {
+                let text = document.page_text(page_index, Some(normalized_rect));
+                let _ = event_tx.send(PdfEvent::AnchorText {
+                    generation,
+                    note,
+                    text,
+                });
+            }
             Request::ExtractStructure {
                 generation,
                 page_index,
@@ -637,6 +673,7 @@ impl Request {
             | Request::LoadSignatures { generation }
             | Request::AnalyzeContent { generation, .. }
             | Request::ExtractStructure { generation, .. }
+            | Request::CheckAnchor { generation, .. }
             | Request::Search { generation, .. }
             | Request::ExtractText { generation, .. }
             | Request::ExportText { generation, .. }

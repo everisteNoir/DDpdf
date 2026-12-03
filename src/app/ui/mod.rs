@@ -5,6 +5,7 @@ mod dialogs;
 mod dock;
 mod document_view;
 pub(in crate::app) mod icons;
+mod notes_view;
 mod panels;
 mod reading_settings;
 mod settings_panel;

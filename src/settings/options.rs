@@ -62,6 +62,7 @@ pub enum SidebarMode {
     Attachments,
     Signatures,
     Structure,
+    Notes,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

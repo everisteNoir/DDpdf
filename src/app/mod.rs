@@ -11,6 +11,8 @@ mod margin_store;
 mod margins;
 mod memory;
 mod navigation;
+mod notes;
+mod notes_store;
 mod render_cache;
 mod search;
 mod session;
@@ -253,6 +255,7 @@ pub struct DdPdfApp {
     // Smart Margin: analysis results, crops and the margin preview.
     margins: margins::MarginState,
     structure: structure::StructureState,
+    notes: notes::NotesState,
     applied_margin_epoch: u64,
     // Smart prefetch follows the direction of reading.
     prefetch_row: usize,
@@ -419,6 +422,7 @@ impl DdPdfApp {
             ui_shot: ui_bench::UiShot::from_environment(),
             margins: margins::MarginState::default(),
             structure: structure::StructureState::default(),
+            notes: notes::NotesState::default(),
             applied_margin_epoch: 0,
             prefetch_row: 0,
             prefetch_direction: 1,
@@ -560,6 +564,7 @@ impl eframe::App for DdPdfApp {
         self.document_area(ctx);
         self.drive_content_analysis();
         self.drive_structure_analysis();
+        self.drive_note_checks();
         self.prefetch_next_row();
         self.request_document_details_if_needed();
         self.command_palette(ctx);
@@ -599,6 +604,7 @@ impl eframe::App for DdPdfApp {
             || self.pending_text_export
             || self.content_analysis_in_progress()
             || self.structure_in_progress()
+            || self.notes_in_progress()
         {
             ctx.request_repaint_after(Duration::from_millis(35));
         }
@@ -612,6 +618,7 @@ impl Drop for DdPdfApp {
     fn drop(&mut self) {
         self.margins.flush_all();
         self.structure.flush_all();
+        self.notes.flush(Duration::ZERO);
         if self.page_count > 0 {
             self.save_active_page();
         }

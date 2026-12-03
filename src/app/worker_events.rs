@@ -31,6 +31,7 @@ impl DdPdfApp {
                         self.structure.forget_outstanding(&path);
                     }
                     self.restore_margin_analysis();
+                    self.restore_notes();
                     if let Some(index) = self.active_tab {
                         if let Some(tab) = self.tabs.get_mut(index) {
                             tab.page_count = page_count;
@@ -242,6 +243,14 @@ impl DdPdfApp {
                     items,
                 } if generation == self.generation => {
                     self.record_structure(page_index, items);
+                    ctx.request_repaint();
+                }
+                PdfEvent::AnchorText {
+                    generation,
+                    note,
+                    text,
+                } if generation == self.generation => {
+                    self.record_anchor_text(note, text);
                     ctx.request_repaint();
                 }
                 PdfEvent::PageRenderFailed { request, message }

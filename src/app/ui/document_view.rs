@@ -562,6 +562,8 @@ impl DdPdfApp {
                 }
             }
 
+            self.draw_note_markers(ui, view, page_index, image_rect);
+
             let (
                 right_dragging,
                 primary_down,
@@ -767,7 +769,36 @@ impl DdPdfApp {
                     }
                 }
             }
+            if page_response.secondary_clicked() {
+                if let Some(position) = pointer_position {
+                    let point = [
+                        (position.x - image_rect.left()) / image_rect.width().max(1.0),
+                        (position.y - image_rect.top()) / image_rect.height().max(1.0),
+                    ];
+                    let [x, y, ..] = self
+                        .display_rect_to_pdf_rect(view, [point[0], point[1], point[0], point[1]]);
+                    self.notes.menu_point = Some((slot, [x.clamp(0.0, 0.97), y.clamp(0.0, 0.98)]));
+                }
+            }
             page_response.context_menu(|ui| {
+                if self
+                    .text_selection
+                    .is_some_and(|selection| selection.slot == slot)
+                {
+                    if ui.button("Add note to selection").clicked() {
+                        self.add_note_to_selection();
+                        ui.close_menu();
+                    }
+                } else if ui.button("Add note here").clicked() {
+                    let point = self
+                        .notes
+                        .menu_point
+                        .filter(|(menu_slot, _)| *menu_slot == slot)
+                        .map_or([0.05, 0.05], |(_, point)| point);
+                    self.add_note_at(page_index, point);
+                    ui.close_menu();
+                }
+                ui.separator();
                 if ui.button("Copy text from this page").clicked() {
                     self.text_selection = None;
                     self.set_current_slot(slot);
