@@ -2,8 +2,10 @@
 //! theorems, proofs ...): which pages have been read, what was found, the
 //! reader's corrections, and the scheduling of the reading.
 //!
-//! Pages are read only while the Structure view is open, nearest to the
-//! reading position first, so ordinary reading pays nothing for it.
+//! Pages are read only while the Structure view is open or references are
+//! shown as links, nearest to the reading position first. Without the Structure
+//! view, only the pages near the reading position are read, unless the reader
+//! asked for the whole document to be read while idle.
 
 use crate::app::structure_store::{self, Correction, Corrections, StoredPage};
 use crate::app::*;
@@ -19,6 +21,10 @@ const MAX_OUTSTANDING: usize = 3;
 const RUNNING_HEAD_PAGES: usize = 3;
 /// Results are written at most this often while pages are read.
 const SAVE_EVERY: Duration = Duration::from_secs(3);
+/// Pages each side of the reading position read when only references need them.
+const NEAR_PAGES: usize = 12;
+/// Nothing done for this long counts as idle.
+const IDLE_AFTER: Duration = Duration::from_millis(1500);
 
 #[derive(Debug, Clone, PartialEq)]
 enum PageStructure {
@@ -91,6 +97,17 @@ impl DocumentStructure {
             .iter()
             .any(|page| matches!(page, PageStructure::Unknown | PageStructure::Requested))
     }
+
+    /// Pages within `reach` of `current` remain to be read.
+    fn pending_within(&self, current: usize, reach: usize) -> bool {
+        let from = current.saturating_sub(reach);
+        let to = (current + reach + 1).min(self.pages.len());
+        self.pages.get(from..to).is_some_and(|pages| {
+            pages
+                .iter()
+                .any(|page| matches!(page, PageStructure::Unknown | PageStructure::Requested))
+        })
+    }
 }
 
 /// What the Structure list shows.
@@ -147,9 +164,16 @@ pub(in crate::app) struct StructureState {
     pub selected: Option<ItemRef>,
     /// The local map of the selected item is open.
     pub map_open: bool,
+    /// When the reader last did anything (scrolled, moved the mouse, typed).
+    last_activity: Option<Instant>,
 }
 
 impl StructureState {
+    fn idle(&self) -> bool {
+        self.last_activity
+            .is_none_or(|at| at.elapsed() >= IDLE_AFTER)
+    }
+
     /// Forgets requests that were never answered (the document was reopened).
     pub(in crate::app) fn forget_outstanding(&mut self, path: &Path) {
         if let Some(document) = self.documents.get_mut(path) {
@@ -376,17 +400,42 @@ impl DdPdfApp {
     /// The Structure view is on screen, or references are shown as links on the
     /// pages: either way the pages are worth reading.
     fn reading_structure(&self) -> bool {
-        let view_open = self.settings.show_sidebar
+        (self.structure_view_open() || self.settings.reference_links)
+            && self.document_ready
+            && self.page_count > 0
+    }
+
+    fn structure_view_open(&self) -> bool {
+        self.settings.show_sidebar
             && !self.settings.sidebar_collapsed
-            && self.settings.sidebar_mode == SidebarMode::Structure;
-        (view_open || self.settings.reference_links) && self.document_ready && self.page_count > 0
+            && self.settings.sidebar_mode == SidebarMode::Structure
+    }
+
+    /// How many pages each side of the reading position are read now: all of
+    /// them for the Structure view, or while idle if the reader asked for that,
+    /// else only the near ones.
+    fn structure_reach(&self) -> usize {
+        if self.structure_view_open() || (self.settings.background_reading && self.structure.idle())
+        {
+            self.page_count
+        } else {
+            NEAR_PAGES
+        }
     }
 
     /// Asks the worker to read pages near the reading position first.
-    pub(in crate::app) fn drive_structure_analysis(&mut self) {
+    pub(in crate::app) fn drive_structure_analysis(&mut self, ctx: &egui::Context) {
         if !self.reading_structure() {
             return;
         }
+        if ctx.input(|input| !input.events.is_empty() || input.smooth_scroll_delta != Vec2::ZERO) {
+            self.structure.last_activity = Some(Instant::now());
+            if self.settings.background_reading {
+                // Wake up again when the reader has been still long enough.
+                ctx.request_repaint_after(IDLE_AFTER);
+            }
+        }
+        let reach = self.structure_reach();
         let (Some(path), Some(worker)) = (self.document_path.clone(), self.worker.as_ref()) else {
             return;
         };
@@ -429,7 +478,7 @@ impl DdPdfApp {
             .count();
         let mut budget = PAGES_PER_FRAME.min(MAX_OUTSTANDING.saturating_sub(outstanding));
         // Outwards from the reading position: the page, the next, the previous, ...
-        for distance in 0..page_count {
+        for distance in 0..=reach.min(page_count) {
             if budget == 0 {
                 break;
             }
@@ -448,7 +497,7 @@ impl DdPdfApp {
                 budget -= 1;
             }
         }
-        if !document.pending() {
+        if !document.pending_within(current, reach) {
             document.flush(&path);
         }
     }
@@ -460,7 +509,9 @@ impl DdPdfApp {
                 .document_path
                 .as_ref()
                 .and_then(|path| self.structure.documents.get(path))
-                .is_none_or(DocumentStructure::pending)
+                .is_none_or(|document| {
+                    document.pending_within(self.page_index, self.structure_reach())
+                })
     }
 
     pub(in crate::app) fn record_structure(
@@ -505,6 +556,21 @@ mod tests {
             },
         );
         state
+    }
+
+    #[test]
+    fn only_pages_within_reach_count_as_pending() {
+        let mut pages = vec![PageStructure::Unreadable; 30];
+        pages[25] = PageStructure::Unknown;
+        let document = DocumentStructure {
+            pages,
+            ..DocumentStructure::default()
+        };
+        assert!(!document.pending_within(5, 12));
+        assert!(document.pending_within(14, 12));
+        assert!(document.pending_within(5, 30));
+        // A reading position past the end does not panic.
+        assert!(!document.pending_within(99, 3));
     }
 
     #[test]

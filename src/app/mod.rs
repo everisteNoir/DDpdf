@@ -570,7 +570,7 @@ impl eframe::App for DdPdfApp {
         self.keep_reading_position_after_crop_change();
         self.document_area(ctx);
         self.drive_content_analysis();
-        self.drive_structure_analysis();
+        self.drive_structure_analysis(ctx);
         self.drive_note_checks();
         self.prefetch_next_row();
         self.request_document_details_if_needed();

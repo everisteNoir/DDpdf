@@ -98,6 +98,9 @@ pub struct AppSettings {
     pub magnifier_size: f32,
     pub magnifier_zoom: f32,
     pub magnifier_round: bool,
+    /// While nothing is being done, the whole document is read in the
+    /// background; otherwise only the pages near the reading position are.
+    pub background_reading: bool,
     /// How fast the mouse wheel and the touchpad scroll the document (1 = the usual speed).
     pub scroll_speed: f32,
     /// Appearance and margin choices that belong to single documents.
@@ -288,6 +291,7 @@ impl Default for AppSettings {
             magnifier_size: 260.0,
             magnifier_zoom: 3.0,
             magnifier_round: true,
+            background_reading: false,
             scroll_speed: 1.0,
             document_profiles: Vec::new(),
             base_profile: None,

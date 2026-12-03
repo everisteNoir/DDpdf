@@ -179,7 +179,16 @@ impl DdPdfApp {
                 "Show references as links (Theorem 2.3 → its statement)",
             )
             .on_hover_text(
-                "Underlines mentions that name one object and shows it when you rest on one.                  Pages are read in the background (about 3 ms each, then kept in a small file).",
+                "Underlines mentions that name one object and shows it when you rest on one.                  Pages near the one you are reading are read in the background (about 3 ms each, then kept in a small file).",
+            )
+            .changed();
+        changed |= ui
+            .checkbox(
+                &mut self.settings.background_reading,
+                "Read the whole document when idle",
+            )
+            .on_hover_text(
+                "Links to places far from the page you are on need those pages read. This does it while you are not scrolling or typing, and stops when you start.",
             )
             .changed();
 
