@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// Bump when the analysis changes what it reports for a page.
-const ANALYSIS_VERSION: u32 = 1;
+const ANALYSIS_VERSION: u32 = 2;
 /// Analysis files kept; the least recently written go first.
 const KEPT_FILES: usize = 200;
 /// Larger files are not read (a damaged or foreign file).
@@ -138,7 +138,8 @@ mod tests {
             ink: 0.1,
             columns: 2,
             split: Some(0.5),
-            column_top: 0.2,
+            bands: [crate::pdf::Band::default(); crate::pdf::MAX_BANDS],
+            band_count: 0,
         }
     }
 

@@ -270,6 +270,10 @@ impl PdfDocumentBackend for HayroDocument<'_> {
         self.page(0).map(Self::page_size).unwrap_or([612.0, 792.0])
     }
 
+    fn page_labels(&self) -> Vec<String> {
+        self.collect_page_labels(self.page_count())
+    }
+
     fn outline(&self) -> Vec<OutlineEntry> {
         self.collect_outline()
     }

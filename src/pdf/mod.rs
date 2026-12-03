@@ -25,7 +25,7 @@ use self::document::unique_attachment_path;
 
 pub use self::document::safe_attachment_filename;
 pub use self::types::{
-    AttachmentInfo, ColorOptionsKey, ContentBounds, CropKey, OutlineEntry, PdfEvent, PdfLinkArea,
-    PdfLinkTarget, PdfRenderRequest, PdfTileSpec, SearchHit, SignatureInfo,
+    AttachmentInfo, Band, ColorOptionsKey, ContentBounds, CropKey, OutlineEntry, PdfEvent,
+    PdfLinkArea, PdfLinkTarget, PdfRenderRequest, PdfTileSpec, SearchHit, SignatureInfo, MAX_BANDS,
 };
 pub use self::worker::PdfWorker;

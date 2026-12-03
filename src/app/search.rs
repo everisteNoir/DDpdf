@@ -45,6 +45,17 @@ impl DdPdfApp {
         }
     }
 
+    /// Shows a search hit: its page, in the column or band that holds it.
+    fn go_to_search_hit(&mut self, index: usize) {
+        let hit = &self.search_hits[index];
+        let page = hit.page_index;
+        let (x, y) = hit
+            .bounds
+            .first()
+            .map_or((0.5, 0.0), |b| ((b[0] + b[2]) * 0.5, (b[1] + b[3]) * 0.5));
+        self.go_to_page_at(page, x, y);
+    }
+
     pub(in crate::app) fn next_search_hit(&mut self) {
         if self.search_hits.is_empty() {
             if !self.search_query.trim().is_empty() {
@@ -62,8 +73,7 @@ impl DdPdfApp {
                     .unwrap_or(0)
             });
         self.active_search_hit = Some(next);
-        let page = self.search_hits[next].page_index;
-        self.go_to_page(page);
+        self.go_to_search_hit(next);
         self.status = format!("Search result {} of {}", next + 1, self.search_hits.len());
     }
 
@@ -81,8 +91,7 @@ impl DdPdfApp {
                     .unwrap_or(self.search_hits.len() - 1)
             });
         self.active_search_hit = Some(previous);
-        let page = self.search_hits[previous].page_index;
-        self.go_to_page(page);
+        self.go_to_search_hit(previous);
         self.status = format!(
             "Search result {} of {}",
             previous + 1,

@@ -56,3 +56,9 @@ Desktop.ini
 .env
 .env.*
 !.env.example
+
+# ==========================================
+# Sample PDFs for manual testing (never pushed)
+# ==========================================
+
+/pdf-test/

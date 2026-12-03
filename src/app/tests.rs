@@ -3,7 +3,7 @@
 use super::render_cache::{best_cached_resolution, same_render_variant};
 use super::{
     restored_continuous_scroll_offset, scroll_offset_after_hand_drag, tile_raster_dimensions,
-    visible_tile_specs, zoom_anchor_scroll_offset_at_pointer, TextureKey,
+    visible_tile_specs, zoom_anchor_scroll_offset_at_pointer, RowMetrics, TextureKey,
 };
 use crate::color::ColorMode;
 use crate::pdf::ColorOptionsKey;
@@ -65,10 +65,12 @@ fn cached_resolution_does_not_cross_document_or_render_variants() {
 
 #[test]
 fn continuous_tab_restore_preserves_page_row_and_fraction_after_resize() {
-    let before_resize = restored_continuous_scroll_offset(18.0, 12, 980.0, 0.35);
+    let before_resize =
+        restored_continuous_scroll_offset(18.0, 12, &RowMetrics::uniform(980.0), 0.35);
     assert_eq!(before_resize, Vec2::new(18.0, 12.0 * 980.0 + 0.35 * 980.0));
 
-    let after_resize = restored_continuous_scroll_offset(18.0, 12, 1260.0, 0.35);
+    let after_resize =
+        restored_continuous_scroll_offset(18.0, 12, &RowMetrics::uniform(1260.0), 0.35);
     assert_eq!(after_resize, Vec2::new(18.0, 12.0 * 1260.0 + 0.35 * 1260.0));
     assert!((after_resize.y / 1260.0 - 12.35).abs() < 0.001);
 }
@@ -76,7 +78,7 @@ fn continuous_tab_restore_preserves_page_row_and_fraction_after_resize() {
 #[test]
 fn invalid_row_stride_restores_to_safe_top_position() {
     assert_eq!(
-        restored_continuous_scroll_offset(24.0, 5, 0.0, 0.7),
+        restored_continuous_scroll_offset(24.0, 5, &RowMetrics::uniform(0.0), 0.7),
         Vec2::new(24.0, 0.0),
     );
 }
@@ -87,8 +89,8 @@ fn continuous_zoom_keeps_the_point_under_the_pointer_fixed() {
     let pointer = Vec2::new(300.0, 200.0);
     let new_offset = zoom_anchor_scroll_offset_at_pointer(
         old_offset,
-        1000.0,
-        1250.0,
+        &RowMetrics::uniform(1000.0),
+        &RowMetrics::uniform(1250.0),
         700.0,
         875.0,
         pointer,
@@ -117,7 +119,16 @@ fn spread_zoom_preserves_pointer_position_below_fixed_top_inset() {
     let pointer = Vec2::new(300.0, 250.0);
     let origin = Vec2::new(0.0, 20.0);
     let new_offset = zoom_anchor_scroll_offset_at_pointer(
-        old_offset, 1000.0, 1250.0, 700.0, 875.0, pointer, origin, 900.0, 800.0, 1000.0,
+        old_offset,
+        &RowMetrics::uniform(1000.0),
+        &RowMetrics::uniform(1250.0),
+        700.0,
+        875.0,
+        pointer,
+        origin,
+        900.0,
+        800.0,
+        1000.0,
     );
     let old_document_y = old_offset.y + pointer.y - origin.y;
     let row = (old_document_y / 1000.0).floor();
@@ -133,8 +144,8 @@ fn zoom_anchor_accounts_for_centering_margin_when_page_fits_viewport() {
     let pointer = Vec2::new(450.0, 200.0);
     let new_offset = zoom_anchor_scroll_offset_at_pointer(
         old_offset,
-        1000.0,
-        1250.0,
+        &RowMetrics::uniform(1000.0),
+        &RowMetrics::uniform(1250.0),
         600.0,
         750.0,
         pointer,
@@ -156,8 +167,8 @@ fn zoom_anchor_preserves_pointer_with_fixed_page_pan_offset() {
     let old_offset = Vec2::new(40.0, 700.0);
     let new_offset = zoom_anchor_scroll_offset_at_pointer(
         old_offset,
-        900.0,
-        1125.0,
+        &RowMetrics::uniform(900.0),
+        &RowMetrics::uniform(1125.0),
         650.0,
         812.5,
         pointer,
@@ -200,8 +211,8 @@ fn invalid_zoom_geometry_leaves_scroll_offset_unchanged() {
     assert_eq!(
         zoom_anchor_scroll_offset_at_pointer(
             old_offset,
-            0.0,
-            900.0,
+            &RowMetrics::uniform(0.0),
+            &RowMetrics::uniform(900.0),
             700.0,
             900.0,
             Vec2::new(10.0, 20.0),
@@ -282,4 +293,45 @@ fn small_pages_are_rendered_finer_when_fine_strokes_are_preserved() {
     assert!(render_oversample(true, 600.0) > render_oversample(true, 900.0));
     assert_eq!(render_oversample(true, 1500.0), 1.15);
     assert_eq!(render_oversample(true, 9000.0), 1.15);
+}
+
+#[test]
+fn rows_of_different_heights_are_found_by_position() {
+    // A short band, two tall columns, a short band.
+    let rows = RowMetrics::variable([300.0, 1200.0, 1200.0, 300.0].into_iter());
+    assert!(rows.is_valid());
+    assert_eq!(rows.top(2), 1500.0);
+    assert_eq!(rows.height(1), 1200.0);
+    assert_eq!(rows.total(4), 3000.0);
+    assert_eq!(rows.row_at(0.0), (0, 0.0));
+    assert_eq!(rows.row_at(299.0), (0, 299.0));
+    assert_eq!(rows.row_at(300.0), (1, 0.0));
+    assert_eq!(rows.row_at(2750.0), (3, 50.0));
+    // Past the end is the last row.
+    assert_eq!(rows.row_at(9999.0).0, 3);
+}
+
+#[test]
+fn a_zoom_keeps_the_row_and_the_place_in_it_when_rows_differ() {
+    let old = RowMetrics::variable([300.0, 1200.0, 300.0].into_iter());
+    let new = RowMetrics::variable([450.0, 1800.0, 450.0].into_iter());
+    // 600 px down is 300 px into the tall row; the view is 1.5 times larger.
+    let offset = zoom_anchor_scroll_offset_at_pointer(
+        Vec2::new(0.0, 600.0),
+        &old,
+        &new,
+        800.0,
+        1200.0,
+        Vec2::ZERO,
+        Vec2::ZERO,
+        800.0,
+        800.0,
+        1200.0,
+    );
+    assert!(
+        (offset.y - (450.0 + 300.0 * 1.5)).abs() < 0.01,
+        "{offset:?}"
+    );
+    let restored = restored_continuous_scroll_offset(0.0, 1, &new, 0.5);
+    assert_eq!(restored.y, 450.0 + 900.0);
 }

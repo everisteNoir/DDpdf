@@ -117,19 +117,13 @@ impl DdPdfApp {
                 )
                 .changed();
         }
-        ui.horizontal(|ui| {
-            ui.label("Two-column pages")
-                .on_hover_text("Show one column at a time, filling the width");
-            egui::ComboBox::from_id_salt("ddpdf_column_focus")
-                .selected_text(self.settings.column_focus.label())
-                .show_ui(ui, |ui| {
-                    for focus in ColumnFocus::ALL {
-                        changed |= ui
-                            .selectable_value(&mut self.settings.column_focus, focus, focus.label())
-                            .changed();
-                    }
-                });
-        });
+        changed |= ui
+            .checkbox(
+                &mut self.settings.split_columns,
+                "Split two-column pages: the left and the right column are pages of their own (5L, 5R)",
+            )
+            .on_hover_text("Also in the View menu and with the V key")
+            .changed();
         if ui.button("Reset to original page bounds").clicked() {
             self.reset_page_bounds();
             changed = true;

@@ -161,7 +161,7 @@ pub(in crate::app) fn stabilise(
 impl DdPdfApp {
     pub(in crate::app) fn margin_options(&self) -> MarginOptions {
         MarginOptions {
-            mode: self.settings.smart_margin,
+            mode: self.margin_mode(),
             padding: self.settings.content_padding.clamp(0.0, 0.2),
             fit_content_width: self.settings.fit_content_width,
             document_wide: self.settings.document_wide_margin,
@@ -191,7 +191,9 @@ impl DdPdfApp {
 
     /// Which edge of a page faces the gutter when it is shown next to another.
     fn gutter_side(&self, page_index: usize) -> Option<Gutter> {
-        if !matches!(self.settings.layout, PageLayout::Facing | PageLayout::Book) {
+        if !matches!(self.settings.layout, PageLayout::Facing | PageLayout::Book)
+            || self.views.is_split()
+        {
             return None;
         }
         let pages = self.pages_for_row(self.row_for_page(page_index));
@@ -206,101 +208,77 @@ impl DdPdfApp {
         }
     }
 
-    /// The crop used for a page, or `None` to show it whole.
+    /// The crop used for a whole page, or `None` to show it whole.
     pub(in crate::app) fn crop_for_page(&self, page_index: usize) -> Option<CropKey> {
         if self.margins.preview {
             return None;
         }
-        let crop = self.computed_crop(page_index);
-        self.focus_column(page_index, crop)
+        self.computed_crop(page_index)
     }
 
-    /// Whole page, then the left column, then the right one.
-    pub(in crate::app) fn cycle_column_focus(&mut self) {
-        let current = ColumnFocus::ALL
-            .iter()
-            .position(|focus| *focus == self.settings.column_focus)
-            .unwrap_or(0);
-        self.settings.column_focus = ColumnFocus::ALL[(current + 1) % ColumnFocus::ALL.len()];
-        self.status = format!("Two-column pages: {}", self.settings.column_focus.label());
+    /// The crop of a view: the part of the page it shows inside the page's
+    /// Smart Margin box.
+    pub(in crate::app) fn crop_for_view(&self, view: PageView) -> Option<CropKey> {
+        let page_crop = self.crop_for_page(view.page);
+        if view.is_whole_page() {
+            return page_crop;
+        }
+        let base = page_crop.map_or([0.0, 0.0, 1.0, 1.0], CropKey::rect);
+        CropKey::from_rect(view.rect(base)).or(page_crop)
     }
 
-    /// Whether the page is known to have two columns that can be shown one at a time.
-    fn has_column_split(&self, page_index: usize) -> bool {
-        self.document_path
-            .as_ref()
-            .and_then(|path| self.margins.index.get(path))
-            .is_some_and(|index| {
-                matches!(
-                    index.pages.get(page_index),
-                    Some(PageAnalysis::Known(bounds)) if bounds.split.is_some()
-                )
-            })
-    }
-
-    /// Reading a two-column page one column at a time: "next" goes from the
-    /// left column to the right one, and only then to the next page, which
-    /// begins with its left column (backwards the other way round). Returns
-    /// whether the step was the move to the other column.
-    pub(in crate::app) fn step_column(&mut self, forward: bool) -> bool {
-        let focus = self.settings.column_focus;
-        if focus == ColumnFocus::Off || self.settings.layout != PageLayout::Single {
-            return false;
-        }
-        let split = self.has_column_split(self.page_index);
-        match (focus, forward) {
-            (ColumnFocus::Left, true) if split => self.settings.column_focus = ColumnFocus::Right,
-            (ColumnFocus::Right, false) if split => self.settings.column_focus = ColumnFocus::Left,
-            _ => {
-                // Leaving the page: arrive at the first column going forwards,
-                // at the last one going backwards.
-                self.settings.column_focus = if forward {
-                    ColumnFocus::Left
-                } else {
-                    ColumnFocus::Right
-                };
-                return false;
-            }
-        }
-        // The other column starts at the top of the page.
-        self.page_pan_offset = Vec2::ZERO;
-        if self.settings.continuous {
-            self.pending_scroll_to_page = Some(self.page_index);
-        }
-        self.status = format!("Two-column pages: {}", self.settings.column_focus.label());
-        true
-    }
-
-    /// With a column in focus, a two-column page is cropped to that column.
-    fn focus_column(&self, page_index: usize, crop: Option<CropKey>) -> Option<CropKey> {
-        if self.settings.column_focus == ColumnFocus::Off {
-            return crop;
-        }
-        let split = self
+    /// What the analysis knows about a page of the open document.
+    pub(in crate::app) fn analysed(&self, page_index: usize) -> Analysed {
+        match self
             .document_path
             .as_ref()
             .and_then(|path| self.margins.index.get(path))
-            .and_then(|index| match index.pages.get(page_index) {
-                Some(PageAnalysis::Known(bounds)) => bounds.split.map(|s| (s, bounds.column_top)),
-                _ => None,
-            });
-        let Some((split, top)) = split else {
-            return crop;
-        };
-        let [x0, y0, x1, y1] = crop.map_or([0.0, 0.0, 1.0, 1.0], CropKey::rect);
-        // What spans both columns (a title) stays out of a single column's view.
-        let y0 = y0.max(top);
-        // A little of the gap stays, so text at the column edge is not touched.
-        let rect = match self.settings.column_focus {
-            ColumnFocus::Left => [x0, y0, split.min(x1), y1],
-            _ => [split.max(x0), y0, x1, y1],
-        };
-        CropKey::from_rect(rect).or(crop)
+            .and_then(|index| index.pages.get(page_index))
+        {
+            Some(PageAnalysis::Known(bounds)) => Analysed::Bounds(*bounds),
+            Some(PageAnalysis::Blank) => Analysed::Blank,
+            _ => Analysed::Unknown,
+        }
+    }
+
+    /// Changes with every result of the analysis of the open document.
+    pub(in crate::app) fn analysis_version(&self) -> u64 {
+        self.document_path
+            .as_ref()
+            .and_then(|path| self.margins.index.get(path))
+            .map_or(0, |index| index.version)
+    }
+
+    /// The Smart Margin mode in effect: splitting columns needs the content
+    /// box of each page, so it never runs with Off.
+    pub(in crate::app) fn margin_mode(&self) -> SmartMarginMode {
+        match self.settings.smart_margin {
+            SmartMarginMode::Off if self.settings.split_columns => SmartMarginMode::Auto,
+            mode => mode,
+        }
+    }
+
+    /// Whether pages are analysed: Smart Margin Auto or Tight, or columns to find.
+    pub(in crate::app) fn analysing_margins(&self) -> bool {
+        matches!(
+            self.margin_mode(),
+            SmartMarginMode::Auto | SmartMarginMode::Tight
+        ) || self.settings.split_columns
+    }
+
+    pub(in crate::app) fn toggle_split_columns(&mut self) {
+        self.settings.split_columns = !self.settings.split_columns;
+        self.status = if self.settings.split_columns {
+            "Split columns on: left and right columns are pages of their own"
+        } else {
+            "Split columns off"
+        }
+        .to_owned();
     }
 
     /// The crop that Smart Margin would apply, whether or not the preview is showing.
     pub(in crate::app) fn computed_crop(&self, page_index: usize) -> Option<CropKey> {
-        if self.settings.smart_margin == SmartMarginMode::Off {
+        if self.margin_mode() == SmartMarginMode::Off {
             return None;
         }
         let path = self.document_path.as_ref()?;
@@ -405,10 +383,7 @@ impl DdPdfApp {
     /// Takes the stored analysis of the document, if there is one, so that its
     /// pages are cropped without being analysed again.
     pub(in crate::app) fn restore_margin_analysis(&mut self) {
-        let analysing = matches!(
-            self.settings.smart_margin,
-            SmartMarginMode::Auto | SmartMarginMode::Tight
-        ) || self.settings.column_focus != ColumnFocus::Off;
+        let analysing = self.analysing_margins();
         let Some(path) = self.document_path.clone() else {
             return;
         };
@@ -440,10 +415,7 @@ impl DdPdfApp {
 
     /// Asks the worker to analyse pages near the reading position first.
     pub(in crate::app) fn drive_content_analysis(&mut self) {
-        let analysing = matches!(
-            self.settings.smart_margin,
-            SmartMarginMode::Auto | SmartMarginMode::Tight
-        ) || self.settings.column_focus != ColumnFocus::Off;
+        let analysing = self.analysing_margins();
         if !analysing || !self.document_ready || self.page_count == 0 {
             return;
         }
@@ -495,10 +467,7 @@ impl DdPdfApp {
     /// to change, then drawn again, and every upload costs memory until the
     /// graphics driver lets go of it. The wait is short and bounded.
     pub(in crate::app) fn margins_settling(&self) -> bool {
-        let analysing = matches!(
-            self.settings.smart_margin,
-            SmartMarginMode::Auto | SmartMarginMode::Tight
-        ) || self.settings.column_focus != ColumnFocus::Off;
+        let analysing = self.analysing_margins();
         if !analysing || self.margins.preview || self.page_count == 0 {
             return false;
         }
@@ -523,11 +492,7 @@ impl DdPdfApp {
 
     /// True while pages remain to be analysed (keeps the UI repainting).
     pub(in crate::app) fn content_analysis_in_progress(&self) -> bool {
-        let analysing = matches!(
-            self.settings.smart_margin,
-            SmartMarginMode::Auto | SmartMarginMode::Tight
-        );
-        analysing
+        self.analysing_margins()
             && self
                 .document_path
                 .as_ref()
@@ -552,19 +517,22 @@ impl DdPdfApp {
         }
         self.applied_margin_epoch = epoch;
         if !self.settings.continuous
-            || self.last_continuous_row_stride <= 0.0
+            || !self.last_continuous_rows.is_valid()
             || self.pending_tab_scroll_offset.is_some()
         {
             return;
         }
-        let rows = self.last_continuous_scroll_offset.y / self.last_continuous_row_stride;
-        let row = self.row_for_page(self.page_index) as f32;
+        let (scrolled_row, within) = self
+            .last_continuous_rows
+            .row_at(self.last_continuous_scroll_offset.y);
+        let row = self.row_for_slot(self.current_slot());
         // Only meaningful when the remembered offset belongs to the current row.
-        if (rows - row).abs() > 1.5 {
+        if scrolled_row.abs_diff(row) > 1 {
             return;
         }
         self.pending_tab_scroll_offset = Some(Vec2::new(self.last_continuous_scroll_offset.x, 0.0));
-        self.pending_tab_scroll_fraction = Some((rows - rows.floor()).clamp(0.0, 1.0));
+        self.pending_tab_scroll_fraction =
+            Some((within / self.last_continuous_rows.height(scrolled_row)).clamp(0.0, 1.0));
     }
 }
 

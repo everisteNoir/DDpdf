@@ -25,7 +25,7 @@ The project is inspired by the everyday reading workflow of [SumatraPDF](https:/
 ### Reading mathematics
 
 - **Smart Margin** trims blank margins page by page inside every view mode (Off, Auto, Tight, Manual), keeps headers, page numbers and the gutter, and remembers its analysis of each document between sessions.
-- **Two-column pages** can be read one column at a time (`V`; Page Down then goes left column, right column, next page).
+- **Split columns** (`V`) turn each two-column page into virtual pages (`5L`, `5R`) that scroll, page and search like normal pages; the page counter also shows the PDF's own page labels (`i`, `ii`, `Cover`).
 - **Math Dark**, **Math Paper** and **Adaptive Inversion** colour profiles that keep graph lines readable.
 - A document can keep its own colour profile, margins and zoom.
 - Details: [docs/math-reading.md](docs/math-reading.md).
@@ -261,7 +261,7 @@ The following table lists the default shortcuts. Supported actions can be reassi
 ## Project documents
 
 - [PLAN.md](PLAN.md) — milestone plan and scope.
-- [docs/math-reading.md](docs/math-reading.md) — reading mathematics: Smart Margin, two-column reading, colour profiles.
+- [docs/math-reading.md](docs/math-reading.md) — reading mathematics: Smart Margin, split columns, page labels, colour profiles.
 - [docs/m1-milestones.md](docs/m1-milestones.md) — feature-by-feature reader status and the M1.1–M1.6 verification checklists.
 - [PROGRESS.md](PROGRESS.md) — implementation notes and verification record.
 - [CHANGELOG.md](CHANGELOG.md) — version history.

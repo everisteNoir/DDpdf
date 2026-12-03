@@ -26,6 +26,8 @@ pub(super) trait PdfDocumentBackend {
     fn page_count(&self) -> usize;
     fn first_page_size(&self) -> [f32; 2];
     fn outline(&self) -> Vec<OutlineEntry>;
+    /// The label of every page ("iii", "12", "Cover").
+    fn page_labels(&self) -> Vec<String>;
     fn metadata(&self) -> Vec<(String, String)>;
     fn attachments(&self) -> Vec<AttachmentInfo>;
     fn signatures(&self) -> Vec<SignatureInfo>;
