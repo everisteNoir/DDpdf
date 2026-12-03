@@ -84,6 +84,8 @@ const EQUATION_WORDS: [&str; 6] = [
 const EQUATION_RIGHT_EDGE: f32 = 0.62;
 /// A line starting this far in from the left edge is a display, not prose.
 const DISPLAY_INDENT: f32 = 0.2;
+/// A number at the left margin starts within this share of the column.
+const LEFT_LABEL_EDGE: f32 = 0.12;
 const CONTEXT_CHARS: usize = 36;
 const TEXT_CHARS: usize = 60;
 /// Headers and footers are not text that cites.
@@ -926,9 +928,11 @@ fn equation_label(
         return;
     };
     let column = columns.around(page, line);
-    if used != inner.len()
-        || Columns::within(column, normalise(line.bounds, page)[0]) < EQUATION_RIGHT_EDGE
-    {
+    if used != inner.len() {
+        return;
+    }
+    if Columns::within(column, normalise(line.bounds, page)[0]) < EQUATION_RIGHT_EDGE {
+        left_equation_label(page, column, all_lines, line, number, out);
         return;
     }
     // The equation: the nearest line to its left on the same baseline.
@@ -951,6 +955,73 @@ fn equation_label(
     };
     let bounds = [
         equation.bounds[0].min(line.bounds[0]),
+        equation.bounds[1].min(line.bounds[1]),
+        equation.bounds[2].max(line.bounds[2]),
+        equation.bounds[3].max(line.bounds[3]),
+    ];
+    out.push(EquationLabel {
+        number,
+        page: page.page_index,
+        bounds: normalise(bounds, page),
+        text: equation.text().trim().chars().take(TEXT_CHARS).collect(),
+    });
+}
+
+/// An equation numbered at the left margin: "(2.27)" on a line of its own at
+/// the left edge of the column, level with an equation set well to its right.
+/// A list item "(1) For ..." has its text close by, and is not one.
+fn left_equation_label(
+    page: &ExtractedPage,
+    column: [f32; 2],
+    all_lines: &[&TextLine],
+    line: &TextLine,
+    number: String,
+    out: &mut Vec<EquationLabel>,
+) {
+    // A plain "(3)" at the left margin is a list item far more often than an
+    // equation number; "(2.27)" is not.
+    if !number.contains('.') {
+        return;
+    }
+    let [left, _, right, _] = normalise(line.bounds, page);
+    let width = (column[1] - column[0]).max(0.05);
+    // The left edge of the text: where the long lines start.
+    let margin = all_lines
+        .iter()
+        .map(|other| normalise(other.bounds, page))
+        .filter(|[l, _, r, _]| {
+            r - l > 0.3 * width && *l >= column[0] - 0.01 && *r <= column[1] + 0.01
+        })
+        .map(|b| b[0])
+        .fold(f32::MAX, f32::min)
+        .min(column[1]);
+    let margin = if margin == column[1] {
+        column[0]
+    } else {
+        margin
+    };
+    if (left - margin) / width > LEFT_LABEL_EDGE {
+        return;
+    }
+    let room = 0.05;
+    let height = (line.bounds[3] - line.bounds[1]).max(1.0);
+    let middle = 0.5 * (line.bounds[1] + line.bounds[3]);
+    let Some(equation) = all_lines
+        .iter()
+        .filter(|other| {
+            let [other_left, _, other_right, _] = normalise(other.bounds, page);
+            other.bounds[1] - 0.2 * height <= middle
+                && middle <= other.bounds[3] + 0.2 * height
+                && other_left >= right + room * width
+                && other_right <= column[1] + 0.01
+                && other.text().chars().any(|c| !c.is_whitespace())
+        })
+        .min_by(|a, b| a.bounds[0].total_cmp(&b.bounds[0]))
+    else {
+        return;
+    };
+    let bounds = [
+        line.bounds[0],
         equation.bounds[1].min(line.bounds[1]),
         equation.bounds[2].max(line.bounds[2]),
         equation.bounds[3].max(line.bounds[3]),
@@ -1470,6 +1541,21 @@ mod tests {
         assert_eq!(cites("as shown in [1]. Explicit"), vec!["1"]);
         assert_eq!(cites("see [3], [4]. Indeed"), vec!["3", "4"]);
         assert_eq!(cites("results ([12])."), vec!["12"]);
+    }
+
+    #[test]
+    fn an_equation_number_at_the_left_margin_is_a_label_but_a_list_item_is_not() {
+        let refs = found(&[
+            ("(2.27)", 50.0, 300.0),
+            ("T(M) -> prod O", 200.0, 300.0),
+            // A list item: its text starts right after the number.
+            ("(3)", 50.0, 400.0),
+            ("For a ring R we have", 80.0, 400.0),
+            ("(4)", 50.0, 500.0),
+            ("Let R be a ring and", 85.0, 500.0),
+        ]);
+        let numbers: Vec<&str> = refs.equations.iter().map(|e| e.number.as_str()).collect();
+        assert_eq!(numbers, vec!["2.27"]);
     }
 
     #[test]

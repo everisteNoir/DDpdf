@@ -30,6 +30,9 @@ fn fit_thumbnail(size: Vec2) -> Vec2 {
     size * (THUMBNAIL_MAX.x / size.x).min(THUMBNAIL_MAX.y / size.y)
 }
 
+/// Width kept free at the right of the Outline for the scroll bar.
+const SCROLL_BAR_ROOM: f32 = 18.0;
+
 impl DdPdfApp {
     pub(in crate::app) fn sidebar(&mut self, ctx: &egui::Context) {
         if !self.settings.show_sidebar || self.presentation_mode {
@@ -479,6 +482,8 @@ impl DdPdfApp {
 
     fn outline_entries(&mut self, ui: &mut egui::Ui, entries: Vec<OutlineEntry>) {
         egui::ScrollArea::vertical().show(ui, |ui| {
+            // Room for the scroll bar, so it does not cover the page numbers.
+            ui.set_max_width((ui.available_width() - SCROLL_BAR_ROOM).max(80.0));
             for (index, entry) in entries.iter().cloned().enumerate() {
                 ui.horizontal(|ui| {
                     // The page as printed, at the right edge; the title takes
