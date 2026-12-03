@@ -1,5 +1,6 @@
 //! Keyboard, mouse and touchpad input handling.
 
+use crate::app::ui::magnifier::{MAX_ZOOM, MIN_ZOOM};
 use crate::app::*;
 
 impl DdPdfApp {
@@ -66,6 +67,25 @@ impl DdPdfApp {
                     .or_else(|| input.pointer.interact_pos()),
             )
         });
+
+        // While the lens is held, Ctrl + wheel (or a pinch) changes how much it
+        // enlarges instead of zooming the document.
+        let lens_held = self.magnifier_active()
+            && ctx.input(|input| input.pointer.button_down(egui::PointerButton::Primary));
+        let (zoom_delta, zoom_event, zoom_wheel_event, scroll_delta) =
+            if lens_held && (zoom_event || zoom_wheel_event || (zoom_delta - 1.0).abs() > 0.0001) {
+                let step = if scroll_delta.y.abs() > 0.0 {
+                    -scroll_delta.y / 420.0
+                } else {
+                    zoom_delta.ln()
+                };
+                self.settings.magnifier_zoom =
+                    (self.settings.magnifier_zoom * step.exp()).clamp(MIN_ZOOM, MAX_ZOOM);
+                ctx.request_repaint();
+                (1.0, false, false, Vec2::ZERO)
+            } else {
+                (zoom_delta, zoom_event, zoom_wheel_event, scroll_delta)
+            };
 
         // egui 0.29.1 keeps an internal unprocessed scroll tail and emits it over
         // several later frames. It can also deliver a native Event::Zoom separately
@@ -258,6 +278,13 @@ impl DdPdfApp {
                 ShortcutAction::ToggleHandTool,
             )
         });
+        let magnifier_toggle = ctx.input(|input| {
+            shortcut_pressed(
+                input,
+                &self.settings.shortcuts,
+                ShortcutAction::ToggleMagnifier,
+            )
+        });
         let cycle_column = ctx.input(|input| {
             shortcut_pressed(
                 input,
@@ -287,8 +314,19 @@ impl DdPdfApp {
         if cycle_column {
             self.toggle_split_columns();
         }
+        if magnifier_toggle {
+            self.magnifier_tool = !self.magnifier_tool;
+            self.hand_tool = false;
+            self.status = if self.magnifier_tool {
+                "Magnifier enabled: hold the mouse button on the page"
+            } else {
+                "Selection tool enabled"
+            }
+            .to_owned();
+        }
         if hand_tool_toggle {
             self.hand_tool = !self.hand_tool;
+            self.magnifier_tool = false;
             self.status = if self.hand_tool {
                 "Hand tool enabled"
             } else {

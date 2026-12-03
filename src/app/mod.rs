@@ -219,6 +219,11 @@ pub struct DdPdfApp {
     text_selection: Option<TextSelection>,
     text_selection_dragging: bool,
     hand_tool: bool,
+    /// The magnifier tool is chosen: holding the mouse button shows a lens.
+    magnifier_tool: bool,
+    /// The last render the lens showed (texture, the part of the page it
+    /// covers, the page), kept for the moment a new one is awaited.
+    magnifier_last: Option<(egui::TextureHandle, [f32; 4], usize)>,
     pan_dragging: bool,
     pan_last_pointer: Option<egui::Pos2>,
     space_pan_used: bool,
@@ -396,6 +401,8 @@ impl DdPdfApp {
             text_selection: None,
             text_selection_dragging: false,
             hand_tool: false,
+            magnifier_tool: false,
+            magnifier_last: None,
             pan_dragging: false,
             pan_last_pointer: None,
             space_pan_used: false,

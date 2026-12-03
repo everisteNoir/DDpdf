@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — Magnifier
+
+- **Magnifier.** A third tool beside *Select text* and *Hand* (or press `M`): hold the mouse button on a page and a lens around the pointer enlarges what is under it; let go and it goes away. The lens shows a fresh render of that part of the page, so small print and formulas are sharp, not stretched pixels. Ctrl + mouse wheel (or a pinch) changes the enlargement while the lens is held. Settings → *Magnifier*: lens size, enlargement (3× by default) and round or rectangular.
+
 ## Unreleased — Idle reading
 
 - **Pages far from the one you read are no longer read in the background by default.** With *Show references as links* on, only the twelve pages each side of the reading position are read (the Structure view still reads the whole document). New setting *Mathematics → Read the whole document when idle* (off by default): once nothing has been scrolled, typed or moved for about a second and a half, the rest is read, and it stops as soon as you act. Links to places far from where you are need those pages read first.

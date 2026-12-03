@@ -93,6 +93,11 @@ pub struct AppSettings {
     /// Mentions such as "Theorem 2.3" are links to what they name, with a
     /// preview; the pages are read in the background to find them.
     pub reference_links: bool,
+    /// The magnifier lens: its width in points, how much it enlarges, and
+    /// whether it is round or a rectangle.
+    pub magnifier_size: f32,
+    pub magnifier_zoom: f32,
+    pub magnifier_round: bool,
     /// While nothing is being done, the whole document is read in the
     /// background; otherwise only the pages near the reading position are.
     pub background_reading: bool,
@@ -283,6 +288,9 @@ impl Default for AppSettings {
             gutter_spacing: None,
             split_columns: false,
             reference_links: true,
+            magnifier_size: 260.0,
+            magnifier_zoom: 3.0,
+            magnifier_round: true,
             background_reading: false,
             scroll_speed: 1.0,
             document_profiles: Vec::new(),
