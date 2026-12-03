@@ -418,11 +418,74 @@ fn report_references(
         millis(reference_time),
         millis(graph_time),
     );
+    let is_citation = |citation: &crate::math::structure::Citation| {
+        per_page[citation.page].1.mentions[citation.mention].target
+            == crate::math::structure::Target::Citation
+    };
+    let printed: Vec<&[crate::math::structure::PrintedNumber]> = per_page
+        .iter()
+        .map(|(_, references)| references.numbers.as_slice())
+        .collect();
+    let labels = crate::math::structure::infer_labels(&printed);
+    let named = labels.iter().filter(|label| label.is_some()).count();
+    let sample: Vec<String> = labels
+        .iter()
+        .enumerate()
+        .step_by((labels.len() / 12).max(1))
+        .map(|(page, label)| format!("{}={}", page + 1, label.as_deref().unwrap_or("-")))
+        .collect();
+    println!(
+        "printed_page_numbers named={named}/{} {}",
+        labels.len(),
+        sample.join(" ")
+    );
+    let entries: usize = per_page
+        .iter()
+        .map(|(_, references)| references.entries.len())
+        .sum();
+    let cited = graph
+        .citations
+        .iter()
+        .filter(|citation| is_citation(citation))
+        .count();
+    let cited_found = graph
+        .citations
+        .iter()
+        .filter(|citation| {
+            is_citation(citation) && matches!(citation.resolution, Resolution::Resolved(_))
+        })
+        .count();
+    println!("bibliography_entries={entries} bracketed={cited} bracketed_resolved={cited_found}");
+    for citation in graph
+        .citations
+        .iter()
+        .filter(|citation| is_citation(citation))
+        .step_by(7)
+        .take(6)
+    {
+        let mention = &per_page[citation.page].1.mentions[citation.mention];
+        let target = match &citation.resolution {
+            Resolution::Resolved(crate::math::structure::Spot::Entry { page, index }) => {
+                per_page[*page].1.entries[*index]
+                    .text
+                    .chars()
+                    .take(50)
+                    .collect()
+            }
+            _ => "not an entry".to_owned(),
+        };
+        println!(
+            "bracket page={} {:?} -> {target}",
+            citation.page + 1,
+            mention.text
+        );
+    }
     // The mentions that did not resolve are the ones worth reading.
     for citation in graph
         .citations
         .iter()
         .filter(|citation| !matches!(citation.resolution, Resolution::Resolved(_)))
+        .filter(|citation| !is_citation(citation))
         .step_by(5)
         .take(20)
     {

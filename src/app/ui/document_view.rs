@@ -840,9 +840,13 @@ impl DdPdfApp {
                 .and_then(|pages| pages.get(&page_index))
                 .cloned()
                 .unwrap_or_default();
-            for (link_index, link) in links.into_iter().enumerate() {
+            for (link_index, mut link) in links.into_iter().enumerate() {
                 if !self.view_shows(view, link.bounds) {
                     continue;
+                }
+                let mention = self.pdf_link_mention(page_index, link.bounds);
+                if let Some((_, span)) = mention {
+                    link.bounds = span;
                 }
                 // Reuse the exact same per-page transform as search highlights and
                 // text selection. This also accounts for Auto-Rotate Wide Pages.
@@ -862,11 +866,24 @@ impl DdPdfApp {
                     egui::Id::new(("pdf_link", self.generation, slot, link_index)),
                     egui::Sense::click(),
                 );
+                // The reader sees where the links are, whatever the PDF draws.
+                if self.settings.reference_links {
+                    let citation = mention.is_some_and(|(citation, _)| citation);
+                    let ink = self.link_ink(citation, link.color);
+                    super::references_view::link_box(ui, link_rect, ink, false, response.hovered());
+                }
                 if response.hovered() && !self.hand_tool {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 } else if response.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                 }
+                let response = match &link.target {
+                    PdfLinkTarget::InternalPage(target) if self.settings.reference_links => {
+                        let (target, top) = (*target, link.top);
+                        response.on_hover_ui_at_pointer(|ui| self.peek_destination(ui, target, top))
+                    }
+                    _ => response,
+                };
                 if response.clicked() {
                     match link.target {
                         PdfLinkTarget::InternalPage(target) => self.go_to_page(target),

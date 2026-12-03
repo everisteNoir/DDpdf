@@ -18,6 +18,8 @@ pub enum Target {
     Section,
     Chapter,
     Equation,
+    /// An entry of the list of references: "[12]".
+    Citation,
 }
 
 /// One mention of a numbered object.
@@ -45,14 +47,30 @@ pub struct EquationLabel {
     pub text: String,
 }
 
+/// An entry of a list of references: "[12] A. Author, Title, 2010."
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BibEntry {
+    pub number: String,
+    pub page: u32,
+    /// The whole entry, as fractions of the page.
+    pub bounds: [f32; 4],
+    /// The start of the entry as extracted.
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PageReferences {
     pub mentions: Vec<Reference>,
     pub equations: Vec<EquationLabel>,
+    #[serde(default)]
+    pub entries: Vec<BibEntry>,
+    /// The numbers the page prints at its head and foot.
+    #[serde(default)]
+    pub numbers: Vec<super::PrintedNumber>,
 }
 
 /// Words that introduce a section or a chapter, besides the headings' own.
-const SECTION_WORDS: [&str; 4] = ["section", "sec.", "muc", "§"];
+const SECTION_WORDS: [&str; 5] = ["section", "sect.", "sec.", "muc", "§"];
 const CHAPTER_WORDS: [&str; 2] = ["chapter", "chuong"];
 /// Words that introduce an equation.
 const EQUATION_WORDS: [&str; 6] = [
@@ -64,36 +82,540 @@ const EQUATION_WORDS: [&str; 6] = [
     "phuong trinh",
 ];
 const EQUATION_RIGHT_EDGE: f32 = 0.62;
+/// A line starting this far in from the left edge is a display, not prose.
+const DISPLAY_INDENT: f32 = 0.2;
+/// A number at the left margin starts within this share of the column.
+const LEFT_LABEL_EDGE: f32 = 0.12;
 const CONTEXT_CHARS: usize = 36;
 const TEXT_CHARS: usize = 60;
 /// Headers and footers are not text that cites.
 const RUNNING_EDGE: f32 = 0.06;
+/// Text may run lower than that at the foot: the last lines of a column.
+const FOOT_EDGE: f32 = 0.03;
+
+/// Where the columns of a page are. A numbered equation of a two-column page
+/// has its number at the right edge of its column, which for the left column is
+/// the middle of the page.
+struct Columns {
+    /// The gap between two columns and the extent of each, as shares of the page.
+    split: Option<(f32, [f32; 2], [f32; 2])>,
+}
+
+/// A column holds at least this many lines before the page is taken as two.
+const COLUMN_LINES: usize = 8;
+
+impl Columns {
+    fn of(page: &ExtractedPage, lines: &[&TextLine]) -> Self {
+        let boxes: Vec<[f32; 4]> = lines
+            .iter()
+            .map(|line| normalise(line.bounds, page))
+            .filter(|b| b[1] >= RUNNING_EDGE && b[3] <= 1.0 - RUNNING_EDGE)
+            .collect();
+        let mut best: Option<(usize, f32)> = None;
+        for step in 0..=40 {
+            let at = 0.4 + 0.005 * step as f32;
+            let left = boxes.iter().filter(|b| b[2] <= at).count();
+            let right = boxes.iter().filter(|b| b[0] >= at).count();
+            let across = boxes.len() - left - right;
+            // A few wide lines (title, abstract, wide equations) cross the gap.
+            if left < COLUMN_LINES || right < COLUMN_LINES || across * 6 > boxes.len() {
+                continue;
+            }
+            if best.is_none_or(|(least, _)| across < least) {
+                best = Some((across, at));
+            }
+        }
+        let split = best.map(|(_, at)| {
+            let extent = |keep: &dyn Fn(&[f32; 4]) -> bool| {
+                let side: Vec<&[f32; 4]> = boxes.iter().filter(|b| keep(b)).collect();
+                [
+                    side.iter().map(|b| b[0]).fold(1.0, f32::min),
+                    side.iter().map(|b| b[2]).fold(0.0, f32::max),
+                ]
+            };
+            (at, extent(&|b| b[2] <= at), extent(&|b| b[0] >= at))
+        });
+        Self { split }
+    }
+
+    /// The left and right edge of the column `line` stands in.
+    fn around(&self, page: &ExtractedPage, line: &TextLine) -> [f32; 2] {
+        let [left, _, right, _] = normalise(line.bounds, page);
+        match self.split {
+            Some((at, first, _)) if right <= at => first,
+            Some((at, _, second)) if left >= at => second,
+            _ => [0.0, 1.0],
+        }
+    }
+
+    /// `x` (a share of the page) as a share of the width of `column`.
+    fn within(column: [f32; 2], x: f32) -> f32 {
+        (x - column[0]) / (column[1] - column[0]).max(0.05)
+    }
+}
 
 pub fn find_references(page: &ExtractedPage, items: &[MathItem]) -> PageReferences {
     let mut found = PageReferences::default();
     let all_lines: Vec<&TextLine> = page.blocks.iter().flat_map(|block| &block.lines).collect();
+    found.entries = bibliography_entries(page, &all_lines);
+    found.numbers = super::printed_numbers(page);
+    let columns = Columns::of(page, &all_lines);
     for block in &page.blocks {
         for line in &block.lines {
             let [_, top, _, bottom] = normalise(line.bounds, page);
-            if top < RUNNING_EDGE || bottom > 1.0 - RUNNING_EDGE {
+            if top < RUNNING_EDGE || bottom > 1.0 - FOOT_EDGE {
                 continue;
             }
             let text = line.text();
+            let labels = found.equations.len();
+            // "k = 0, 1, 2, . . . , (1.17)" has dots like a contents line but
+            // ends in a number in brackets, which a contents line does not.
             if has_leader_dots(&text) {
+                if text.trim_end().ends_with(')') {
+                    equation_label(
+                        page,
+                        &columns,
+                        &all_lines,
+                        line,
+                        &text,
+                        &mut found.equations,
+                    );
+                }
                 continue;
             }
-            equation_label(page, &all_lines, line, &text, &mut found.equations);
+            equation_label(
+                page,
+                &columns,
+                &all_lines,
+                line,
+                &text,
+                &mut found.equations,
+            );
+            let before = found.mentions.len();
             mentions(page, line, &text, items, &mut found.mentions);
+            // The number that ends an equation's line is its label, not a mention.
+            if found.equations.len() > labels {
+                let label = &found.equations[labels];
+                let own = label.number.clone();
+                let inside = label.bounds;
+                let mut index = before;
+                while index < found.mentions.len() {
+                    let mention = &found.mentions[index];
+                    if mention.target == Target::Equation
+                        && mention.number == own
+                        && mention.bounds[0] >= inside[0]
+                        && mention.bounds[2] <= inside[2] + 1e-4
+                    {
+                        found.mentions.remove(index);
+                    } else {
+                        index += 1;
+                    }
+                }
+            }
+            citations(page, line, &text, &found.entries, &mut found.mentions);
         }
     }
     found
+}
+
+/// Words that head a list of references.
+const BIBLIOGRAPHY_HEADINGS: [&str; 5] = [
+    "references",
+    "bibliography",
+    "tai lieu tham khao",
+    "tai lieu tham khao.",
+    "literature",
+];
+/// Entries of a list begin at the same distance from the edge, within this
+/// share of the page's width.
+const ENTRY_LEFT_TOLERANCE: f32 = 0.015;
+const ENTRY_TEXT_CHARS: usize = 160;
+
+/// How an entry of a list of references is numbered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Numbering {
+    /// "[12] Author ..."
+    Bracket,
+    /// "12. Author ..." (also a line of just "12.", the text being elsewhere).
+    Dotted,
+}
+
+/// The label at the start of `text`: its number, how it is written and how
+/// many characters it took.
+fn entry_label(text: &str) -> Option<(String, Numbering, usize)> {
+    let chars: Vec<char> = text.chars().collect();
+    let start = skip_spaces(&chars, 0);
+    let bracket = chars.get(start) == Some(&'[');
+    let from = start + usize::from(bracket);
+    let digits: String = chars[from..]
+        .iter()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    let end = from + digits.len();
+    if digits.is_empty() || digits.len() > 4 {
+        return None;
+    }
+    if bracket {
+        return (chars.get(end) == Some(&']')).then(|| (digits, Numbering::Bracket, end + 1));
+    }
+    // "12." followed by a space or nothing: not "1.5" nor "2.3.1".
+    (chars.get(end) == Some(&'.')
+        && chars
+            .get(end + 1)
+            .is_none_or(|character| character.is_whitespace()))
+    .then(|| (digits, Numbering::Dotted, end + 1))
+}
+
+/// Whether `text` has a year in it: four digits from 1500 to 2100 standing alone.
+fn has_year(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    chars.windows(4).enumerate().any(|(at, window)| {
+        window.iter().all(char::is_ascii_digit)
+            && (at == 0 || !chars[at - 1].is_ascii_digit())
+            && chars.get(at + 4).is_none_or(|next| !next.is_ascii_digit())
+            && window
+                .iter()
+                .collect::<String>()
+                .parse::<u32>()
+                .is_ok_and(|year| (1500..=2100).contains(&year))
+    })
+}
+
+fn is_bibliography_heading(text: &str) -> bool {
+    let (folded, _) = fold_with_origin(text);
+    let folded = folded
+        .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c.is_whitespace())
+        .trim_end();
+    BIBLIOGRAPHY_HEADINGS.contains(&folded)
+}
+
+/// The entries of a list of references on a page: lines that begin "[12]"
+/// together with the lines that go on from them. A page is taken for a list
+/// when two such lines share their left edge, or one does under a heading
+/// ("References"); a line that happens to start with a bracketed number
+/// in running text is not an entry.
+fn bibliography_entries(page: &ExtractedPage, lines: &[&TextLine]) -> Vec<BibEntry> {
+    let width = page.page_width.max(1.0);
+    let tolerance = ENTRY_LEFT_TOLERANCE * width;
+    let in_body = |line: &TextLine| {
+        let [_, top, _, bottom] = normalise(line.bounds, page);
+        top >= RUNNING_EDGE && bottom <= 1.0 - RUNNING_EDGE
+    };
+    // Line, number, how numbered, and whether the label is a line of its own.
+    let starts: Vec<(usize, String, Numbering, bool)> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| in_body(line))
+        .filter_map(|(at, line)| {
+            let text = line.text();
+            // A line of dots and a page number is an entry of the contents.
+            if has_leader_dots(&text) {
+                return None;
+            }
+            let (number, numbering, used) = entry_label(&text)?;
+            // Text follows a label: a name, not "[1], also" or "[2] = 3".
+            let first_after = text.chars().skip(used).find(|c| !c.is_whitespace());
+            if first_after.is_some_and(|c| !c.is_alphabetic()) {
+                return None;
+            }
+            let rest = text
+                .chars()
+                .skip(used)
+                .filter(|c| !c.is_whitespace())
+                .count();
+            let fits = match numbering {
+                Numbering::Bracket => rest >= 4,
+                Numbering::Dotted => rest >= 4 || rest == 0,
+            };
+            fits.then_some((at, number, numbering, rest == 0))
+        })
+        .collect();
+    if starts.is_empty() {
+        return Vec::new();
+    }
+    let heading = lines
+        .iter()
+        .any(|line| is_bibliography_heading(&line.text()));
+    let kept: Vec<&(usize, String, Numbering, bool)> = starts
+        .iter()
+        .filter(|(at, _, numbering, _)| {
+            let shares_edge = starts.iter().any(|(other, ..)| {
+                other != at && (lines[*other].bounds[0] - lines[*at].bounds[0]).abs() < tolerance
+            });
+            // "[1]" under a heading needs no neighbour; "1." always does.
+            shares_edge || (heading && *numbering == Numbering::Bracket)
+        })
+        .collect();
+    let is_start = |line: &TextLine| {
+        kept.iter()
+            .any(|(other, ..)| std::ptr::eq(lines[*other], line))
+    };
+    let mut entries: Vec<BibEntry> = Vec::new();
+    let mut dated = 0;
+    for (at, number, _, alone) in &kept {
+        let label = lines[*at];
+        // Where the text starts: the label's line, or the line beside a label
+        // that stands alone.
+        let first_index = if *alone {
+            let height = (label.bounds[3] - label.bounds[1]).max(1.0);
+            let beside = lines
+                .iter()
+                .enumerate()
+                .filter(|(_, other)| {
+                    !is_start(other)
+                        && in_body(other)
+                        && other.bounds[0] >= label.bounds[2] - 1.0
+                        && (other.bounds[1] - label.bounds[1]).abs() < 0.6 * height
+                })
+                .min_by(|a, b| a.1.bounds[0].total_cmp(&b.1.bounds[0]));
+            match beside {
+                Some((index, _)) => index,
+                None => continue,
+            }
+        } else {
+            *at
+        };
+        let first = lines[first_index];
+        let mut bounds = [
+            first.bounds[0].min(label.bounds[0]),
+            first.bounds[1].min(label.bounds[1]),
+            first.bounds[2].max(label.bounds[2]),
+            first.bounds[3].max(label.bounds[3]),
+        ];
+        let mut text = first
+            .text()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut previous = first;
+        // The next entry starts at its label: when the labels stand in a column
+        // of their own, the lines below this entry's text may be that entry's.
+        let next_label = kept
+            .iter()
+            .map(|(other, ..)| lines[*other].bounds[1])
+            .filter(|top| *top > label.bounds[1] + 0.5 * (label.bounds[3] - label.bounds[1]))
+            .fold(f32::MAX, f32::min);
+        for next in lines[first_index + 1..].iter().copied() {
+            let height = (previous.bounds[3] - previous.bounds[1]).max(1.0);
+            if next.bounds[1] >= next_label - 0.5 * height {
+                break;
+            }
+            let gap = next.bounds[1] - previous.bounds[3];
+            // The text goes on at the same edge, or further in.
+            let off_edge = if *alone {
+                (next.bounds[0] - first.bounds[0]).abs() > tolerance
+            } else {
+                next.bounds[0] < first.bounds[0] - tolerance
+            };
+            if is_start(next)
+                || !in_body(next)
+                || off_edge
+                || gap > 2.0 * height
+                || next.bounds[1] < previous.bounds[1] - 0.5 * height
+            {
+                break;
+            }
+            bounds = [
+                bounds[0].min(next.bounds[0]),
+                bounds[1].min(next.bounds[1]),
+                bounds[2].max(next.bounds[2]),
+                bounds[3].max(next.bounds[3]),
+            ];
+            text.push(' ');
+            text.push_str(&next.text().split_whitespace().collect::<Vec<_>>().join(" "));
+            previous = next;
+        }
+        dated += usize::from(has_year(&text));
+        entries.push(BibEntry {
+            number: number.clone(),
+            page: page.page_index,
+            bounds: normalise(bounds, page),
+            text: text.chars().take(ENTRY_TEXT_CHARS).collect(),
+        });
+    }
+    // A numbered list is a list of references when it is under a heading or
+    // its entries have years in them; exercises and steps of a proof do not.
+    if !heading && dated * 2 < entries.len() {
+        entries.clear();
+    }
+    entries
+}
+
+/// Words after which "[1, 2]" is an interval ("on the interval [1, 2]").
+const INTERVAL_WORDS: [&str; 5] = ["over", "interval", "intervals", "into", "onto"];
+
+/// The last word ending before `at`, lower case, and where it starts.
+fn word_before(chars: &[char], at: usize) -> Option<(String, usize)> {
+    let end = chars[..at]
+        .iter()
+        .rposition(|c| !c.is_whitespace())
+        .map(|index| index + 1)?;
+    let start = chars[..end]
+        .iter()
+        .rposition(|c| !c.is_alphabetic())
+        .map_or(0, |index| index + 1);
+    (start < end).then(|| {
+        (
+            chars[start..end].iter().collect::<String>().to_lowercase(),
+            start,
+        )
+    })
+}
+
+/// Whether what stands before `at` says that a bracket there is an interval or
+/// an expression: a sign, one of the words above, or a variable and "in" ("t in").
+fn reads_as_interval(chars: &[char], at: usize) -> bool {
+    let Some(last) = chars[..at].iter().rev().find(|c| !c.is_whitespace()) else {
+        return false;
+    };
+    if !last.is_alphabetic() {
+        return !matches!(last, ',' | ';' | '.' | ')' | ':');
+    }
+    match word_before(chars, at) {
+        Some((word, start)) if word == "in" => {
+            word_before(chars, start).is_some_and(|(variable, _)| variable.chars().count() == 1)
+        }
+        Some((word, _)) => INTERVAL_WORDS.contains(&word.as_str()),
+        None => false,
+    }
+}
+
+/// Signs after which a bracket is part of a formula, not a citation: "A =
+/// [1]", "x ∈ [3]", "a ⊗ [2]".
+const OPERATORS: &str = "=≠≈≡≜∆≤≥<>∈∉⊂⊆⊃⊇∪∩∧∨+−×·⊗⊕∗*/^~→←↔↦|";
+
+/// Whether the bracket at `begin..=close` is an element of a formula (an
+/// element of an algebra written "[1]"): a sign stands before it, or a
+/// superscript, subscript or power follows it.
+fn reads_as_element(chars: &[char], begin: usize, close: usize) -> bool {
+    let sign_before = chars[..begin]
+        .iter()
+        .rev()
+        .find(|c| !c.is_whitespace())
+        .is_some_and(|c| OPERATORS.contains(*c));
+    let math_after = chars
+        .get(close + 1)
+        .is_some_and(|c| c.is_alphanumeric() || matches!(c, '^' | '_' | '⊗' | '∗'));
+    sign_before || math_after
+}
+
+/// The numbers of a bracket's content: "12", "3, 5, 7", "4-6", and whether it
+/// is a list of exactly two numbers ("[1, 2]": an interval as often as two
+/// citations). Each is a number, where it starts and where it ends in `chars`.
+#[allow(clippy::type_complexity)]
+fn citation_numbers(
+    chars: &[char],
+    from: usize,
+    to: usize,
+) -> Option<(Vec<(String, usize, usize)>, bool)> {
+    let mut numbers = Vec::new();
+    let mut items = 0;
+    let mut ranges = 0;
+    let mut at = from;
+    while at < to {
+        at = skip_spaces(chars, at).min(to);
+        let digits_end = (at..to)
+            .find(|index| !chars[*index].is_ascii_digit())
+            .unwrap_or(to);
+        let digits: String = chars[at..digits_end].iter().collect();
+        if digits.is_empty() || digits.len() > 4 || digits.starts_with('0') {
+            return None;
+        }
+        numbers.push((digits, at, digits_end));
+        items += 1;
+        at = skip_spaces(chars, digits_end).min(to);
+        match chars.get(at) {
+            _ if at >= to => break,
+            Some(',' | ';') => at += 1,
+            Some('-' | '–' | '—') => {
+                ranges += 1;
+                at = skip_spaces(chars, at + 1);
+                let end = (at..to)
+                    .find(|index| !chars[*index].is_ascii_digit())
+                    .unwrap_or(to);
+                let digits: String = chars[at..end].iter().collect();
+                if digits.is_empty() || digits.len() > 4 || digits.starts_with('0') {
+                    return None;
+                }
+                numbers.push((digits, at, end));
+                at = skip_spaces(chars, end).min(to);
+                if at < to {
+                    match chars.get(at) {
+                        Some(',' | ';') => at += 1,
+                        _ => return None,
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some((numbers, items == 2 && ranges == 0))
+}
+
+/// "[12]", "[3, 5, 7]" and "[4-6]" in running text: each number is a mention
+/// of the entry of that number. A bracket right after a letter ("x[1]") or the
+/// label of an entry is not one.
+fn citations(
+    page: &ExtractedPage,
+    line: &TextLine,
+    text: &str,
+    entries: &[BibEntry],
+    out: &mut Vec<Reference>,
+) {
+    let chars: Vec<char> = text.chars().collect();
+    let first_visible = chars.iter().position(|c| !c.is_whitespace()).unwrap_or(0);
+    let line_top = normalise(line.bounds, page)[1];
+    let mut at = 0;
+    while at < chars.len() {
+        if chars[at] != '[' || (at > 0 && chars[at - 1].is_alphanumeric()) {
+            at += 1;
+            continue;
+        }
+        let Some(close) = (at + 1..chars.len().min(at + 32)).find(|index| chars[*index] == ']')
+        else {
+            at += 1;
+            continue;
+        };
+        let begin = at;
+        at = close + 1;
+        let Some((numbers, pair)) = citation_numbers(&chars, begin + 1, close) else {
+            continue;
+        };
+        if (pair && reads_as_interval(&chars, begin)) || reads_as_element(&chars, begin, close) {
+            continue;
+        }
+        let single = numbers.len() == 1;
+        let is_label = begin == first_visible
+            && entries.iter().any(|entry| {
+                (entry.bounds[1] - line_top).abs() < 0.004
+                    && Some(&entry.number) == numbers.first().map(|n| &n.0)
+            });
+        if is_label {
+            continue;
+        }
+        for (number, from, to) in numbers {
+            let (from, to) = if single {
+                (begin, close + 1)
+            } else {
+                (from, to)
+            };
+            out.push(Reference {
+                target: Target::Citation,
+                number,
+                page: page.page_index,
+                bounds: normalise(chars_box(line, from, to), page),
+                text: chars[begin..=close].iter().collect(),
+                context: context_of(&chars, begin, close + 1),
+            });
+        }
+    }
 }
 
 fn has_leader_dots(text: &str) -> bool {
     text.contains(". .") || text.contains("...") || text.contains('…')
 }
 
-fn normalise(bounds: [f32; 4], page: &ExtractedPage) -> [f32; 4] {
+pub(super) fn normalise(bounds: [f32; 4], page: &ExtractedPage) -> [f32; 4] {
     let (width, height) = (page.page_width.max(1.0), page.page_height.max(1.0));
     [
         (bounds[0] / width).clamp(0.0, 1.0),
@@ -113,8 +635,17 @@ fn chars_box(line: &TextLine, from: usize, to: usize) -> [f32; 4] {
         let (start, end) = (from.max(offset), to.min(offset + length));
         if start < end && length > 0 {
             let width = span.bounds[2] - span.bounds[0];
-            let x0 = span.bounds[0] + width * (start - offset) as f32 / length as f32;
-            let x1 = span.bounds[0] + width * (end - offset) as f32 / length as f32;
+            let (x0, x1) = if span.edges.len() == length {
+                (
+                    span.edges[start - offset][0],
+                    span.edges[end - offset - 1][1],
+                )
+            } else {
+                (
+                    span.bounds[0] + width * (start - offset) as f32 / length as f32,
+                    span.bounds[0] + width * (end - offset) as f32 / length as f32,
+                )
+            };
             result = [
                 result[0].min(x0),
                 result[1].min(span.bounds[1]),
@@ -141,6 +672,34 @@ fn reference_number(chars: &[char]) -> Option<(String, usize)> {
         .count();
     let valid = trailing <= 1 && number.chars().next().is_some_and(|c| c.is_ascii_digit());
     valid.then_some((number, length))
+}
+
+/// "IV", or "IV-B" (the subsection B of section IV), at the start of `chars`:
+/// a Roman number of up to four letters, not the start of a longer word.
+fn roman_section(chars: &[char]) -> Option<(String, usize)> {
+    let roman = chars
+        .iter()
+        .take_while(|c| matches!(c, 'I' | 'V' | 'X' | 'L'))
+        .count();
+    if roman == 0 || roman > 4 {
+        return None;
+    }
+    let mut end = roman;
+    // "IV-B": a hyphen or dash and one capital letter.
+    if matches!(chars.get(end), Some('-' | '–' | '‐'))
+        && chars.get(end + 1).is_some_and(char::is_ascii_uppercase)
+        && !chars.get(end + 2).is_some_and(|c| c.is_alphanumeric())
+    {
+        end += 2;
+    }
+    if chars.get(end).is_some_and(|c| c.is_alphanumeric()) {
+        return None;
+    }
+    let number: String = chars[..end]
+        .iter()
+        .map(|c| if matches!(c, '–' | '‐') { '-' } else { *c })
+        .collect();
+    Some((number, end))
 }
 
 fn skip_spaces(chars: &[char], mut at: usize) -> usize {
@@ -188,6 +747,7 @@ fn mentions(
     let folded: Vec<char> = folded.chars().collect();
     let line_box = normalise(line.bounds, page);
     let first_visible = chars.iter().position(|c| !c.is_whitespace()).unwrap_or(0);
+    let mut covered: Vec<(usize, usize)> = Vec::new();
     let mut index = 0;
     while index < folded.len() {
         let word_start = index == 0 || !folded[index - 1].is_alphanumeric();
@@ -204,7 +764,14 @@ fn mentions(
         if bracketed {
             at += 1;
         }
-        let Some((number, used)) = reference_number(&chars[at.min(chars.len())..]) else {
+        let rest = &chars[at.min(chars.len())..];
+        let numbered = reference_number(rest).or_else(|| {
+            // "Sect. IV", "Section IV-B": papers that number sections in Roman.
+            (target == Target::Section && !bracketed)
+                .then(|| roman_section(rest))
+                .flatten()
+        });
+        let Some((number, used)) = numbered else {
             index += length.max(1);
             continue;
         };
@@ -240,6 +807,7 @@ fn mentions(
             numbers.push((next_number, tail, next_end));
             tail = next_end;
         }
+        covered.push((begin, tail));
         if !is_label && !heading_like {
             for (number, from, to) in numbers {
                 let shown = if from == begin {
@@ -264,6 +832,51 @@ fn mentions(
             }
         }
         index += length.max(1);
+    }
+    bare_equations(page, line, &chars, &covered, out);
+}
+
+/// "(12.45)" and "(1)" in running text, with no word before: a number in
+/// brackets that names a numbered equation, if the document has one (a number
+/// that names nothing is not shown).
+fn bare_equations(
+    page: &ExtractedPage,
+    line: &TextLine,
+    chars: &[char],
+    covered: &[(usize, usize)],
+    out: &mut Vec<Reference>,
+) {
+    let first_visible = chars.iter().position(|c| !c.is_whitespace()).unwrap_or(0);
+    for open in 0..chars.len() {
+        if chars[open] != '(' || open == first_visible {
+            continue;
+        }
+        // "f(1)", "x(2)": a call or an index, not a citation.
+        if open > 0 && (chars[open - 1].is_alphanumeric() || chars[open - 1] == ')') {
+            continue;
+        }
+        let Some((number, used)) = reference_number(&chars[open + 1..]) else {
+            continue;
+        };
+        let close = open + 1 + used;
+        // Three digits at most: "(2019)" is a year.
+        if chars.get(close) != Some(&')')
+            || (!number.contains('.') && number.chars().filter(char::is_ascii_digit).count() > 3)
+            || chars
+                .get(close + 1)
+                .is_some_and(|next| next.is_alphanumeric())
+            || covered.iter().any(|(from, to)| open >= *from && open < *to)
+        {
+            continue;
+        }
+        out.push(Reference {
+            target: Target::Equation,
+            number,
+            page: page.page_index,
+            bounds: normalise(chars_box(line, open, close + 1), page),
+            text: chars[open..=close].iter().collect(),
+            context: context_of(chars, open, close + 1),
+        });
     }
 }
 
@@ -296,12 +909,17 @@ fn context_of(chars: &[char], from: usize, to: usize) -> String {
 /// equation to its left on the same baseline.
 fn equation_label(
     page: &ExtractedPage,
+    columns: &Columns,
     all_lines: &[&TextLine],
     line: &TextLine,
     text: &str,
     out: &mut Vec<EquationLabel>,
 ) {
     let chars: Vec<char> = text.trim().chars().collect();
+    if chars.last() == Some(&')') && chars.first() != Some(&'(') {
+        trailing_equation_label(page, columns, line, text, out);
+        return;
+    }
     if chars.first() != Some(&'(') || chars.last() != Some(&')') {
         return;
     }
@@ -309,16 +927,26 @@ fn equation_label(
     let Some((number, used)) = reference_number(inner) else {
         return;
     };
-    if used != inner.len() || normalise(line.bounds, page)[0] < EQUATION_RIGHT_EDGE {
+    let column = columns.around(page, line);
+    if used != inner.len() {
+        return;
+    }
+    if Columns::within(column, normalise(line.bounds, page)[0]) < EQUATION_RIGHT_EDGE {
+        left_equation_label(page, column, all_lines, line, number, out);
         return;
     }
     // The equation: the nearest line to its left on the same baseline.
     let height = (line.bounds[3] - line.bounds[1]).max(1.0);
+    let middle = 0.5 * (line.bounds[1] + line.bounds[3]);
     let Some(equation) = all_lines
         .iter()
         .filter(|other| {
             other.bounds[2] <= line.bounds[0] + 1.0
-                && (other.bounds[1] - line.bounds[1]).abs() < 0.5 * height
+                // The label is level with it (an equation with limits or
+                // fractions is taller than its number) and in the same column.
+                && other.bounds[1] - 0.2 * height <= middle
+                && middle <= other.bounds[3] + 0.2 * height
+                && normalise(other.bounds, page)[0] >= column[0] - 0.01
                 && other.text().chars().any(|c| !c.is_whitespace())
         })
         .max_by(|a, b| a.bounds[2].total_cmp(&b.bounds[2]))
@@ -336,6 +964,140 @@ fn equation_label(
         page: page.page_index,
         bounds: normalise(bounds, page),
         text: equation.text().trim().chars().take(TEXT_CHARS).collect(),
+    });
+}
+
+/// An equation numbered at the left margin: "(2.27)" on a line of its own at
+/// the left edge of the column, level with an equation set well to its right.
+/// A list item "(1) For ..." has its text close by, and is not one.
+fn left_equation_label(
+    page: &ExtractedPage,
+    column: [f32; 2],
+    all_lines: &[&TextLine],
+    line: &TextLine,
+    number: String,
+    out: &mut Vec<EquationLabel>,
+) {
+    // A plain "(3)" at the left margin is a list item far more often than an
+    // equation number; "(2.27)" is not.
+    if !number.contains('.') {
+        return;
+    }
+    let [left, _, right, _] = normalise(line.bounds, page);
+    let width = (column[1] - column[0]).max(0.05);
+    // The left edge of the text: where the long lines start.
+    let margin = all_lines
+        .iter()
+        .map(|other| normalise(other.bounds, page))
+        .filter(|[l, _, r, _]| {
+            r - l > 0.3 * width && *l >= column[0] - 0.01 && *r <= column[1] + 0.01
+        })
+        .map(|b| b[0])
+        .fold(f32::MAX, f32::min)
+        .min(column[1]);
+    let margin = if margin == column[1] {
+        column[0]
+    } else {
+        margin
+    };
+    if (left - margin) / width > LEFT_LABEL_EDGE {
+        return;
+    }
+    let room = 0.05;
+    let height = (line.bounds[3] - line.bounds[1]).max(1.0);
+    let middle = 0.5 * (line.bounds[1] + line.bounds[3]);
+    let Some(equation) = all_lines
+        .iter()
+        .filter(|other| {
+            let [other_left, _, other_right, _] = normalise(other.bounds, page);
+            other.bounds[1] - 0.2 * height <= middle
+                && middle <= other.bounds[3] + 0.2 * height
+                && other_left >= right + room * width
+                && other_right <= column[1] + 0.01
+                && other.text().chars().any(|c| !c.is_whitespace())
+        })
+        .min_by(|a, b| a.bounds[0].total_cmp(&b.bounds[0]))
+    else {
+        return;
+    };
+    let bounds = [
+        line.bounds[0],
+        equation.bounds[1].min(line.bounds[1]),
+        equation.bounds[2].max(line.bounds[2]),
+        equation.bounds[3].max(line.bounds[3]),
+    ];
+    out.push(EquationLabel {
+        number,
+        page: page.page_index,
+        bounds: normalise(bounds, page),
+        text: equation.text().trim().chars().take(TEXT_CHARS).collect(),
+    });
+}
+
+/// "k0(ε) ≤ + 1 , (1.9)": the equation and its number come as one line when
+/// the number is set apart from the equation by a wide space and stands at the
+/// right edge (a "(1.5)" that ends a line of prose has no such space).
+fn trailing_equation_label(
+    page: &ExtractedPage,
+    columns: &Columns,
+    line: &TextLine,
+    text: &str,
+    out: &mut Vec<EquationLabel>,
+) {
+    let chars: Vec<char> = text.chars().collect();
+    let Some(open) = chars.iter().rposition(|c| *c == '(') else {
+        return;
+    };
+    let inner = &chars[open + 1..chars.len() - 1];
+    let Some((number, used)) = reference_number(inner) else {
+        return;
+    };
+    let Some(before) = chars[..open].iter().rposition(|c| !c.is_whitespace()) else {
+        return;
+    };
+    if used != inner.len() || open == 0 || !chars[open - 1].is_whitespace() {
+        return;
+    }
+    let label = chars_box(line, open, chars.len());
+    let previous = chars_box(line, before, before + 1);
+    let height = (line.bounds[3] - line.bounds[1]).max(1.0);
+    // A line of prose reaches the right edge from the left margin; a display
+    // equation is set in from it, so a narrow gap is enough there.
+    let column = columns.around(page, line);
+    let set_in = Columns::within(column, normalise(line.bounds, page)[0]) >= DISPLAY_INDENT;
+    let wanted = if set_in { 0.5 } else { 2.0 };
+    let right = Columns::within(column, normalise(label, page)[2]);
+    if right < 0.75 {
+        return;
+    }
+    // Lines with limits and fractions are tall, so a gap is measured against
+    // the number itself. Short of a wide gap, the number must be flush with
+    // the edge and follow something that is not a word ("relations (6)").
+    let digit = (label[3] - label[1]).max(1.0);
+    let spaced = label[0] - previous[2] >= wanted * height || label[0] - previous[2] >= 1.5 * digit;
+    // The last token: "relations" and "Eq." are words; "x,", "2)" and
+    // "W(y|u)," are the end of an expression.
+    let token: String = chars[..=before]
+        .iter()
+        .rev()
+        .take_while(|c| !c.is_whitespace())
+        .collect();
+    let spelled = token.trim_start_matches('.');
+    let word = spelled.chars().count() >= 2 && spelled.chars().all(char::is_alphabetic);
+    if !spaced && (right < 0.97 || word) {
+        return;
+    }
+    out.push(EquationLabel {
+        number,
+        page: page.page_index,
+        bounds: normalise(line.bounds, page),
+        text: chars[..=before]
+            .iter()
+            .collect::<String>()
+            .trim()
+            .chars()
+            .take(TEXT_CHARS)
+            .collect(),
     });
 }
 
@@ -415,6 +1177,56 @@ mod tests {
     }
 
     #[test]
+    fn entries_whose_labels_stand_in_a_column_do_not_swallow_the_next_ones() {
+        let refs = found(&[
+            ("References", 50.0, 100.0),
+            ("1.", 50.0, 130.0),
+            ("2.", 50.0, 150.0),
+            ("3.", 50.0, 170.0),
+            (
+                "Author A. Title of one, J. Math. 2001, 5, 1-10.",
+                90.0,
+                130.0,
+            ),
+            (
+                "Author B. Title of two, J. Math. 2002, 6, 1-10.",
+                90.0,
+                150.0,
+            ),
+            (
+                "Author C. Title of three, J. Math. 2003, 7, 1-10.",
+                90.0,
+                170.0,
+            ),
+        ]);
+        assert_eq!(refs.entries.len(), 3);
+        // Each entry is one line high, not down to the end of the list.
+        assert!(refs
+            .entries
+            .iter()
+            .all(|e| e.bounds[3] - e.bounds[1] < 0.03));
+    }
+
+    #[test]
+    fn a_bracketed_number_with_no_word_before_it_is_an_equation_mention() {
+        let refs = found(&[(
+            "we obtain (12.45) and by (1) and (2) in 2019 (2019) with f(3) done",
+            50.0,
+            200.0,
+        )]);
+        let numbers: Vec<&str> = refs
+            .mentions
+            .iter()
+            .filter(|m| m.target == Target::Equation)
+            .map(|m| m.number.as_str())
+            .collect();
+        // Not a year, not a call, and "Equation (5)" is counted once.
+        assert_eq!(numbers, ["12.45", "1", "2"]);
+        let once = found(&[("see Equation (5) here", 50.0, 200.0)]);
+        assert_eq!(once.mentions.len(), 1);
+    }
+
+    #[test]
     fn lists_sections_and_equations_are_mentions_too() {
         let refs = found(&[(
             "See Lemmas 1.4 and 1.5, Section 3.2, Chapter 4 and Equation (2.7).",
@@ -485,6 +1297,183 @@ mod tests {
         assert!(refs.mentions.is_empty(), "{:?}", refs.mentions);
     }
 
+    fn citation_numbers_of(text: &str) -> Vec<String> {
+        found(&[(text, 50.0, 300.0)])
+            .mentions
+            .iter()
+            .filter(|m| m.target == Target::Citation)
+            .map(|m| m.number.clone())
+            .collect()
+    }
+
+    #[test]
+    fn bracketed_numbers_are_citations_but_intervals_and_indices_are_not() {
+        assert_eq!(
+            citation_numbers_of("as shown in [12] the claim holds"),
+            ["12"]
+        );
+        assert_eq!(
+            citation_numbers_of("see [3, 5, 7] for details"),
+            ["3", "5", "7"]
+        );
+        assert_eq!(citation_numbers_of("see [4-6] and [9]"), ["4", "6", "9"]);
+        // Two numbers: citations unless what stands before says "interval".
+        assert_eq!(citation_numbers_of("see [3, 5] for details"), ["3", "5"]);
+        assert_eq!(citation_numbers_of("as shown in [1,2] it is"), ["1", "2"]);
+        assert_eq!(citation_numbers_of("based on [1, 2] we prove"), ["1", "2"]);
+        assert!(citation_numbers_of("on the interval [1, 2] we have").is_empty());
+        assert!(citation_numbers_of("for t in [1, 2] we have").is_empty());
+        assert!(citation_numbers_of("so f(x) = [1, 2] there").is_empty());
+        assert!(citation_numbers_of("for t in [0, 1] and [0]").is_empty());
+        // Right after a letter: an index; with letters inside: not numbers.
+        assert!(citation_numbers_of("the entry x[1] and [a, b] and [1a]").is_empty());
+    }
+
+    #[test]
+    fn a_single_citation_is_boxed_with_its_brackets_and_a_list_one_number_at_a_time() {
+        let page = page_of(&[("in [12] and [3, 5, 7] here", 50.0, 300.0)]);
+        let refs = find_references(&page, &detect_page(&page));
+        let [one, three, five, _] = &refs.mentions[..] else {
+            panic!("{:?}", refs.mentions);
+        };
+        assert_eq!(one.text, "[12]");
+        assert!(three.bounds[0] < five.bounds[0]);
+        // "3" alone is narrower than "[12]".
+        assert!(three.bounds[2] - three.bounds[0] < one.bounds[2] - one.bounds[0]);
+    }
+
+    #[test]
+    fn a_list_of_references_gives_entries_with_their_continuation_lines() {
+        let page = page_of(&[
+            ("References", 50.0, 100.0),
+            (
+                "[1] A. Author, A long title of a paper, Journal 1 (2001)",
+                50.0,
+                150.0,
+            ),
+            ("12-34.", 62.0, 162.0),
+            ("[2] B. Writer, Another book, Publisher, 1999.", 50.0, 190.0),
+            ("In [1] it is shown that the claim holds.", 50.0, 400.0),
+        ]);
+        let refs = find_references(&page, &detect_page(&page));
+        let numbers: Vec<&str> = refs.entries.iter().map(|e| e.number.as_str()).collect();
+        assert_eq!(numbers, ["1", "2"]);
+        // The entry takes in the line that goes on, not the next entry.
+        let first = &refs.entries[0];
+        assert!(first.bounds[3] > 162.0 / 800.0 && first.bounds[3] < 190.0 / 800.0);
+        assert!(first.text.contains("12-34"));
+        // The labels are not citations, the "[1]" in running text is.
+        let cited: Vec<&str> = refs.mentions.iter().map(|m| m.number.as_str()).collect();
+        assert_eq!(cited, ["1"]);
+    }
+
+    #[test]
+    fn numbered_entries_need_years_to_be_references_and_may_have_the_label_apart() {
+        // "118. Author: Title. Journal (1966)": a list of references.
+        let page = page_of(&[
+            (
+                "118. Wong, J.: Generalizations of the converse. Pacific J. 17 (1966)",
+                60.0,
+                100.0,
+            ),
+            ("1095-1104", 80.0, 112.0),
+            (
+                "119. Zabreiko, P.: K-metric spaces. Collect. Math. 1997",
+                60.0,
+                140.0,
+            ),
+        ]);
+        let refs = find_references(&page, &detect_page(&page));
+        let numbers: Vec<&str> = refs.entries.iter().map(|e| e.number.as_str()).collect();
+        assert_eq!(numbers, ["118", "119"]);
+        assert!(refs.entries[0].text.contains("1095"));
+        // Exercises are numbered the same way and have no years.
+        let page = page_of(&[
+            (
+                "1. Prove that every group of prime order is cyclic.",
+                60.0,
+                100.0,
+            ),
+            (
+                "2. Show that the sum of two even numbers is even.",
+                60.0,
+                140.0,
+            ),
+        ]);
+        assert!(find_references(&page, &detect_page(&page))
+            .entries
+            .is_empty());
+        // The numbers in a column of their own, the entries beside them.
+        let page = page_of(&[
+            ("5.", 60.0, 100.0),
+            ("6.", 60.0, 150.0),
+            (
+                "Mlaiki, N. Fixed points in spaces. J. Math. 2017, 8, 40.",
+                100.0,
+                100.0,
+            ),
+            ("mapping in metric spaces. 2013, 19.", 100.0, 112.0),
+            (
+                "Abdeljawad, T. Common points. Appl. 2013, 260.",
+                100.0,
+                150.0,
+            ),
+            ("Licensee MDPI, Basel, 2018", 200.0, 190.0),
+        ]);
+        let refs = find_references(&page, &detect_page(&page));
+        let numbers: Vec<&str> = refs.entries.iter().map(|e| e.number.as_str()).collect();
+        assert_eq!(numbers, ["5", "6"]);
+        let first = &refs.entries[0];
+        assert!(first.text.starts_with("Mlaiki") && first.text.contains("mapping"));
+        // The note below is not part of the last entry.
+        assert!(refs.entries[1].bounds[3] < 180.0 / 800.0);
+        // "1.5" and "2.3.1" are numbers of sections, not labels.
+        assert_eq!(entry_label("1.5 Groups"), None);
+        assert_eq!(entry_label("2.3.1 Cosets"), None);
+    }
+
+    #[test]
+    fn an_entry_may_go_on_after_a_taller_first_line() {
+        // The first line's box reaches higher than the line spacing says.
+        let page = page_of(&[
+            (
+                "22. Wang, H.: The solution for a class of sum operator equations and",
+                120.0,
+                70.0,
+            ),
+            (
+                "equation boundary value problems. Bound. Value Probl. 2015, 203 (2015)",
+                132.0,
+                100.0,
+            ),
+            (
+                "23. Graef, J.R.: On a fractional boundary value problem of order",
+                120.0,
+                112.0,
+            ),
+            ("Anal. Comput. 7, 57-66 (2017)", 132.0, 124.0),
+        ]);
+        let refs = find_references(&page, &detect_page(&page));
+        assert_eq!(refs.entries.len(), 2, "{:?}", refs.entries);
+        assert!(refs.entries[0].text.contains("2015"));
+    }
+
+    #[test]
+    fn a_line_that_merely_starts_with_a_bracketed_number_is_no_entry() {
+        let page = page_of(&[
+            (
+                "[3] shows that the group is cyclic, as we use below.",
+                50.0,
+                300.0,
+            ),
+            ("Another ordinary line of the page.", 50.0, 400.0),
+        ]);
+        let refs = find_references(&page, &detect_page(&page));
+        assert!(refs.entries.is_empty());
+        // Without a list to resolve to it is still a mention (left unresolved).
+        assert_eq!(refs.mentions.len(), 1);
+    }
+
     #[test]
     fn a_display_equation_number_at_the_right_edge_is_a_label() {
         let refs = found(&[
@@ -497,5 +1486,86 @@ mod tests {
         assert_eq!(refs.equations.len(), 1);
         assert_eq!(refs.equations[0].number, "2.7");
         assert!(refs.equations[0].text.starts_with("f(x)"));
+    }
+
+    #[test]
+    fn sections_numbered_in_roman_and_the_sect_abbreviation_are_mentions() {
+        let refs = found(&[(
+            "This is proved in Sect. IV, and in Sect. VII-B we use it; Sect. Ito is not.",
+            50.0,
+            200.0,
+        )]);
+        let numbers: Vec<(Target, &str)> = refs
+            .mentions
+            .iter()
+            .map(|m| (m.target, m.number.as_str()))
+            .collect();
+        assert_eq!(
+            numbers,
+            vec![(Target::Section, "IV"), (Target::Section, "VII-B")]
+        );
+    }
+
+    #[test]
+    fn a_line_of_prose_that_ends_in_a_number_is_not_a_label() {
+        // Flush with the right edge, but a word stands before the number.
+        let refs = found(&[
+            (
+                "probability of the channel. The recursive relations (6)",
+                50.0,
+                200.0,
+            ),
+            ("Z(W)=2 W,(7)", 300.0, 300.0),
+        ]);
+        assert!(
+            refs.equations.iter().all(|label| label.number != "6"),
+            "{:?}",
+            refs.equations
+        );
+    }
+
+    #[test]
+    fn a_bracket_in_a_formula_is_an_element_not_a_citation() {
+        let cites = |text: &str| -> Vec<String> {
+            let page = page_of(&[(text, 50.0, 200.0)]);
+            let mut out = Vec::new();
+            citations(&page, &page.blocks[0].lines[0], text, &[], &mut out);
+            out.into_iter().map(|c| c.number).collect()
+        };
+        // After a sign: the algebra element [1].
+        assert!(cites("with the convention that A⊗0 =∆ [1].").is_empty());
+        assert!(cites("then x ∈ [3] and so on").is_empty());
+        // Followed by a power or an index.
+        assert!(cites("the element [1]2 of the algebra").is_empty());
+        // Still citations.
+        assert_eq!(cites("as shown in [1]. Explicit"), vec!["1"]);
+        assert_eq!(cites("see [3], [4]. Indeed"), vec!["3", "4"]);
+        assert_eq!(cites("results ([12])."), vec!["12"]);
+    }
+
+    #[test]
+    fn an_equation_number_at_the_left_margin_is_a_label_but_a_list_item_is_not() {
+        let refs = found(&[
+            ("(2.27)", 50.0, 300.0),
+            ("T(M) -> prod O", 200.0, 300.0),
+            // A list item: its text starts right after the number.
+            ("(3)", 50.0, 400.0),
+            ("For a ring R we have", 80.0, 400.0),
+            ("(4)", 50.0, 500.0),
+            ("Let R be a ring and", 85.0, 500.0),
+        ]);
+        let numbers: Vec<&str> = refs.equations.iter().map(|e| e.number.as_str()).collect();
+        assert_eq!(numbers, vec!["2.27"]);
+    }
+
+    #[test]
+    fn a_label_after_dots_in_the_equation_is_still_a_label() {
+        // Dots like a contents line, but the line ends in a bracketed number.
+        let refs = found(&[(
+            "xk+1 = ln(xk + 2) , k = 0, 1, 2, . . . , (1.17)",
+            300.0,
+            200.0,
+        )]);
+        assert!(refs.equations.iter().any(|label| label.number == "1.17"));
     }
 }

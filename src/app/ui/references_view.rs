@@ -1,11 +1,12 @@
-//! References in the text as links: a mention that names one object is
-//! underlined, resting on it shows what it points at (a picture of that
+//! References in the text as links: a mention that names one object has a
+//! box around it, resting on it shows what it points at (a picture of that
 //! place), a click goes there, and a statement can be pinned in a window to
 //! stay in view while reading on.
 
 use crate::app::structure::Pin;
 use crate::app::*;
 use crate::math::structure::Resolution;
+use crate::pdf::PdfLinkTarget;
 
 /// Raster width of the cropped picture of a target.
 const PEEK_WIDTH: i32 = 720;
@@ -46,6 +47,61 @@ fn fit(size: Vec2, limit: Vec2) -> Vec2 {
     size * scale
 }
 
+/// Whether `bounds` and any of `others` share some area.
+fn overlaps_any(others: &[[f32; 4]], bounds: [f32; 4]) -> bool {
+    others.iter().any(|other| {
+        other[0] < bounds[2] && bounds[0] < other[2] && other[1] < bounds[3] && bounds[1] < other[3]
+    })
+}
+
+/// A hollow box around a link, tinted while the pointer rests on it; dashed
+/// for a link chosen by position.
+pub(in crate::app) fn link_box(
+    ui: &egui::Ui,
+    rect: Rect,
+    ink: Color32,
+    dashed: bool,
+    hovered: bool,
+) {
+    let frame = rect.expand2(Vec2::new(1.5, 1.0));
+    let stroke = egui::Stroke::new(1.0_f32, ink.gamma_multiply(0.9));
+    if dashed {
+        let outline = [
+            frame.left_top(),
+            frame.right_top(),
+            frame.right_bottom(),
+            frame.left_bottom(),
+            frame.left_top(),
+        ];
+        ui.painter()
+            .extend(egui::Shape::dashed_line(&outline, stroke, 3.0, 2.0));
+    } else {
+        ui.painter().rect_stroke(frame, 2.0, stroke);
+    }
+    if hovered {
+        ui.painter()
+            .rect_filled(rect, 2.0, ink.gamma_multiply(0.14));
+    }
+}
+
+/// The box of a link that covers only the number of a mention ("IV" of "Sect.
+/// IV"): the whole mention when it ends where the link does, on the same line.
+fn reach_back(link: [f32; 4], mention: [f32; 4]) -> [f32; 4] {
+    let [x0, y0, x1, y1] = mention;
+    let same_line = y0 < link[3] && link[1] < y1;
+    let ends_together = (x1 - link[2]).abs() < 0.012 && x0 <= link[0] + 0.002;
+    if same_line && ends_together {
+        [
+            x0.min(link[0]),
+            y0.min(link[1]),
+            link[2].max(x1),
+            y1.max(link[3]),
+        ]
+    } else {
+        link
+    }
+}
+
 /// What a mention points at, ready to draw.
 struct Shown {
     rect: Rect,
@@ -53,9 +109,43 @@ struct Shown {
     page: usize,
     bounds: [f32; 4],
     by_context: bool,
+    /// Names an entry of the list of references.
+    citation: bool,
 }
 
 impl DdPdfApp {
+    /// The colour of a link's box: the one the PDF gives the link when the
+    /// setting says so, else the colour for links to the list of references
+    /// or for any other.
+    pub(in crate::app) fn link_ink(&self, citation: bool, pdf: Option<[u8; 3]>) -> Color32 {
+        let [red, green, blue] = match pdf {
+            Some(own) if self.settings.link_use_pdf_colors => own,
+            _ if citation => self.settings.link_color_citation,
+            _ => self.settings.link_color_other,
+        };
+        Color32::from_rgb(red, green, blue)
+    }
+
+    /// What a link of the PDF stands on, when the text says: whether it is a
+    /// bracketed number that names an entry of the list of references, and
+    /// the whole of the mention (hyperref links only the number of "Sect. IV"
+    /// or "Theorem 2"; the box takes in the word before it).
+    pub(in crate::app) fn pdf_link_mention(
+        &self,
+        page_index: usize,
+        bounds: [f32; 4],
+    ) -> Option<(bool, [f32; 4])> {
+        let path = self.document_path.as_ref()?;
+        let found = self.structure.references(path, page_index)?;
+        let mention = found
+            .mentions
+            .iter()
+            .find(|mention| overlaps_any(&[bounds], mention.bounds))?;
+        let citation = mention.target == crate::math::structure::Target::Citation;
+        let span = reach_back(bounds, mention.bounds);
+        Some((citation, span))
+    }
+
     /// A picture of a place in the open document, or `None` until it has been
     /// drawn (it is asked for, and the next frame shows it).
     fn peek_texture(&mut self, page: usize, bounds: [f32; 4]) -> Option<egui::TextureHandle> {
@@ -71,7 +161,7 @@ impl DdPdfApp {
         None
     }
 
-    /// Underlines the mentions on a page and makes them links.
+    /// Draws a box around each mention on a page and makes it a link.
     pub(in crate::app) fn draw_mentions(
         &mut self,
         ui: &mut egui::Ui,
@@ -90,6 +180,20 @@ impl DdPdfApp {
             return;
         };
         let citations = graph.citations_on(page_index);
+        // A mention the PDF already links is left to its own link (which
+        // takes a peek too).
+        let own_links: Vec<[f32; 4]> = self
+            .page_links
+            .get(&path)
+            .and_then(|pages| pages.get(&page_index))
+            .map(|links| {
+                links
+                    .iter()
+                    .filter(|link| matches!(link.target, PdfLinkTarget::InternalPage(_)))
+                    .map(|link| link.bounds)
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut shown = Vec::new();
         if let Some(found) = self.structure.references(&path, page_index) {
             // A page read after the graph was built has no citations in it yet.
@@ -100,7 +204,9 @@ impl DdPdfApp {
                 let Resolution::Resolved(spot) = &citation.resolution else {
                     continue;
                 };
-                if !self.view_shows(view, mention.bounds) {
+                if !self.view_shows(view, mention.bounds)
+                    || overlaps_any(&own_links, mention.bounds)
+                {
                     continue;
                 }
                 let Some((label, page, bounds)) = self.structure.spot_info(&path, *spot) else {
@@ -122,34 +228,20 @@ impl DdPdfApp {
                     page,
                     bounds,
                     by_context: citation.by_context,
+                    citation: mention.target == crate::math::structure::Target::Citation,
                 });
             }
         }
-        let ink = Color32::from_rgb(70, 140, 245);
         for (index, target) in shown.into_iter().enumerate() {
             let response = ui.interact(
                 target.rect,
                 egui::Id::new(("reference_link", self.generation, slot, index)),
                 egui::Sense::click(),
             );
-            let underline = [
-                egui::pos2(target.rect.left(), target.rect.bottom() - 0.5),
-                egui::pos2(target.rect.right(), target.rect.bottom() - 0.5),
-            ];
-            let stroke = egui::Stroke::new(1.0_f32, ink.gamma_multiply(0.85));
-            // A link chosen by position, not by the text, is dashed.
-            if target.by_context {
-                ui.painter()
-                    .extend(egui::Shape::dashed_line(&underline, stroke, 3.0, 2.0));
-            } else {
-                ui.painter().line_segment(underline, stroke);
-            }
+            let ink = self.link_ink(target.citation, None);
+            // A link chosen by position, not by the text, has a dashed box.
+            link_box(ui, target.rect, ink, target.by_context, response.hovered());
             if response.hovered() {
-                ui.painter().rect_filled(
-                    target.rect,
-                    2.0,
-                    Color32::from_rgba_unmultiplied(70, 140, 245, 34),
-                );
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
             let response = response.on_hover_ui_at_pointer(|ui| self.peek_ui(ui, &target));
@@ -167,6 +259,36 @@ impl DdPdfApp {
                 }
             });
         }
+    }
+
+    /// The take-a-peek preview of where a link of the PDF itself lands: the
+    /// part of the page from the height it names, or the top of the page.
+    pub(in crate::app) fn peek_destination(
+        &mut self,
+        ui: &mut egui::Ui,
+        page: usize,
+        top: Option<f32>,
+    ) {
+        // What the document has there, else a band of the page from that height.
+        let known = match (&self.document_path, top) {
+            (Some(path), Some(top)) => self.structure.spot_at(path, page, top),
+            _ => None,
+        };
+        let bounds = known.unwrap_or_else(|| match top {
+            Some(top) => [0.05, (top - 0.01).max(0.0), 0.95, (top + 0.09).min(1.0)],
+            None => [0.0, 0.0, 1.0, 0.25],
+        });
+        match self.peek_texture(page, bounds) {
+            Some(texture) => {
+                let size = fit(texture.size_vec2(), PEEK_BOX);
+                ui.image((texture.id(), size));
+            }
+            None => {
+                ui.label("Loading…");
+                ui.ctx().request_repaint_after(Duration::from_millis(80));
+            }
+        }
+        ui.small(format!("p. {} · click to go there", self.page_label(page)));
     }
 
     fn peek_ui(&mut self, ui: &mut egui::Ui, target: &Shown) {
@@ -187,7 +309,7 @@ impl DdPdfApp {
         ));
         if target.by_context {
             ui.small(
-                "The number is used more than once; this is the one in the same section or chapter.",
+                "The number is used more than once; this one was chosen by position (same section or chapter, or the next list of references).",
             );
         }
         ui.small("Click to go there · right-click to pin");
@@ -276,6 +398,18 @@ mod tests {
         assert!(top >= 0.0 && bottom - top >= MIN_SPAN - 1e-6);
         let [_, top, _, bottom] = peek_rect([0.1, 0.99, 0.9, 1.0]);
         assert!(bottom <= 1.0 && bottom - top >= MIN_SPAN - 1e-6);
+    }
+
+    #[test]
+    fn a_link_on_the_number_is_boxed_with_the_word_before_it() {
+        // "Sect. IV": the link covers "IV" only.
+        let link = [0.40, 0.30, 0.43, 0.32];
+        let mention = [0.34, 0.30, 0.43, 0.32];
+        assert_eq!(reach_back(link, mention), mention);
+        // A mention elsewhere on the line is not joined.
+        assert_eq!(reach_back(link, [0.10, 0.30, 0.20, 0.32]), link);
+        // Nor one on another line.
+        assert_eq!(reach_back(link, [0.34, 0.50, 0.43, 0.52]), link);
     }
 
     #[test]

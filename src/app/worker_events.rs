@@ -22,7 +22,11 @@ impl DdPdfApp {
                     page_labels,
                 } if generation == self.generation => {
                     self.page_count = page_count;
+                    self.pdf_names_pages = page_labels.iter().enumerate().any(|(index, label)| {
+                        !label.is_empty() && *label != (index + 1).to_string()
+                    });
                     self.page_labels = page_labels;
+                    self.printed_labels.clear();
                     self.thumbnail_followed = None;
                     self.document_ready = true;
                     if let Some(path) = self.document_path.clone() {
@@ -315,7 +319,8 @@ impl DdPdfApp {
                         self.status = "No extractable text on this page".to_owned();
                     } else {
                         ctx.copy_text(text);
-                        self.status = format!("Copied text from page {}", page_index + 1);
+                        self.status =
+                            format!("Copied text from page {}", self.page_label(page_index));
                     }
                 }
                 PdfEvent::DocumentTextExported {

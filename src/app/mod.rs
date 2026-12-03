@@ -167,6 +167,12 @@ pub struct DdPdfApp {
     page_sizes_known: Vec<bool>,
     /// The label of each page of the open document, as the PDF names them.
     page_labels: Vec<String>,
+    /// The PDF names its pages itself (a page-label tree), so the numbers
+    /// printed on the pages are not looked for.
+    pdf_names_pages: bool,
+    /// The number printed on each page, found in the text where the PDF
+    /// names none; `None` where it cannot be told.
+    printed_labels: Vec<Option<String>>,
     page_index: usize,
     /// Which of the views of the current page is shown (0 = the first).
     view_part: usize,
@@ -354,6 +360,8 @@ impl DdPdfApp {
             page_sizes: Vec::new(),
             page_sizes_known: Vec::new(),
             page_labels: Vec::new(),
+            pdf_names_pages: false,
+            printed_labels: Vec::new(),
             page_index: 0,
             view_part: 0,
             views: PageViews::default(),

@@ -8,11 +8,15 @@
 mod detector;
 mod graph;
 mod labels;
+mod pagination;
 mod references;
 
 pub use self::detector::{detect_page, has_text};
-pub use self::graph::{Basis, Graph, Loc, PageView, Resolution, Spot};
-pub use self::references::{find_references, PageReferences};
+pub use self::graph::{Basis, Citation, Graph, Loc, PageView, Resolution, Spot};
+#[cfg(test)]
+pub use self::pagination::NumberKind;
+pub use self::pagination::{infer_labels, printed_numbers, PrintedNumber};
+pub use self::references::{find_references, PageReferences, Target};
 
 use serde::{Deserialize, Serialize};
 
@@ -84,6 +88,8 @@ pub enum Method {
     ExplicitLabel,
     /// A numbered heading in a larger type size.
     NumberedHeading,
+    /// A numbered title in the running head of a page.
+    RunningHead,
 }
 
 /// One recognised object of a document.

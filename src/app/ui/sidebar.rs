@@ -30,6 +30,9 @@ fn fit_thumbnail(size: Vec2) -> Vec2 {
     size * (THUMBNAIL_MAX.x / size.x).min(THUMBNAIL_MAX.y / size.y)
 }
 
+/// Width kept free at the right of the Outline for the scroll bar.
+const SCROLL_BAR_ROOM: f32 = 18.0;
+
 impl DdPdfApp {
     pub(in crate::app) fn sidebar(&mut self, ctx: &egui::Context) {
         if !self.settings.show_sidebar || self.presentation_mode {
@@ -153,7 +156,7 @@ impl DdPdfApp {
                 ui.painter().text(
                     egui::pos2(rect.center().x, rect.top() + 15.0),
                     egui::Align2::CENTER_CENTER,
-                    format!("{}", self.page_index + 1),
+                    self.page_label(self.page_index),
                     compact_font(p, 13.0),
                     p.text,
                 );
@@ -210,9 +213,9 @@ impl DdPdfApp {
             for (view, icon, tip) in [
                 (SidebarMode::Thumbnails, Icon::Pages, "Pages"),
                 (SidebarMode::Outline, Icon::Outline, "Outline"),
+                (SidebarMode::Structure, Icon::Structure, "Structure"),
                 (SidebarMode::Favorites, Icon::Star, "Favorites"),
                 (SidebarMode::Search, Icon::Search, "Search results"),
-                (SidebarMode::Structure, Icon::Structure, "Structure"),
                 (SidebarMode::Notes, Icon::Note, "Notes"),
             ] {
                 if icon_button(ui, p, icon, size, expanded && mode == view, tip).clicked() {
@@ -421,7 +424,7 @@ impl DdPdfApp {
                             + 1.0,
                     ),
                     egui::Align2::CENTER_CENTER,
-                    format!("{}", page_index + 1),
+                    self.page_label(page_index),
                     compact_font(&p, 11.0),
                     if selected { p.accent } else { p.text_muted },
                 );
@@ -437,28 +440,79 @@ impl DdPdfApp {
                     ui.label("Loading outline…");
                 });
             } else {
-                ui.label("This document has no outline/bookmarks.");
+                self.contents_from_text(ui);
             }
             return;
         }
+        let outline = self.outline.clone();
+        let outline = match self.document_path.clone() {
+            Some(path) => self.structure.fuller_outline(&path, &outline),
+            None => outline,
+        };
+        self.outline_entries(ui, outline);
+    }
+
+    /// A document with no outline: the sections found in its text instead.
+    fn contents_from_text(&mut self, ui: &mut egui::Ui) {
+        let Some(path) = self.document_path.clone() else {
+            ui.label("This document has no outline/bookmarks.");
+            return;
+        };
+        ui.label(
+            egui::RichText::new("No bookmarks in this file. Sections found in the text:")
+                .small()
+                .color(ui.visuals().weak_text_color()),
+        );
+        let (done, total) = self.structure.progress(&path);
+        if done < total {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.small(format!("Reading pages… {done} of {total}"));
+            });
+        }
+        let entries = self.structure.contents(&path);
+        if entries.is_empty() {
+            if done == total {
+                ui.label("No numbered sections were found.");
+            }
+            return;
+        }
+        self.outline_entries(ui, entries);
+    }
+
+    fn outline_entries(&mut self, ui: &mut egui::Ui, entries: Vec<OutlineEntry>) {
         egui::ScrollArea::vertical().show(ui, |ui| {
-            for (index, entry) in self.outline.clone().into_iter().enumerate() {
+            // Room for the scroll bar, so it does not cover the page numbers.
+            ui.set_max_width((ui.available_width() - SCROLL_BAR_ROOM).max(80.0));
+            for (index, entry) in entries.iter().cloned().enumerate() {
                 ui.horizontal(|ui| {
-                    ui.add_space((entry.depth.min(8) as f32) * 12.0);
-                    if entry.depth > 0 {
-                        ui.label(egui::RichText::new("›").color(Color32::GRAY));
-                    }
-                    let label = egui::Button::new(entry.title).wrap();
-                    let enabled = entry.page_index.is_some();
-                    if ui.add_enabled(enabled, label).clicked() {
+                    // The page as printed, at the right edge; the title takes
+                    // the rest of the row.
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some(page) = entry.page_index {
-                            self.go_to_page(page);
+                            ui.label(
+                                egui::RichText::new(self.page_label(page))
+                                    .small()
+                                    .color(ui.visuals().weak_text_color()),
+                            );
                         }
-                    }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add_space((entry.depth.min(8) as f32) * 12.0);
+                            if entry.depth > 0 {
+                                ui.label(egui::RichText::new("›").color(Color32::GRAY));
+                            }
+                            let label = egui::Button::new(entry.title).wrap();
+                            let enabled = entry.page_index.is_some();
+                            if ui.add_enabled(enabled, label).clicked() {
+                                if let Some(page) = entry.page_index {
+                                    self.go_to_page(page);
+                                }
+                            }
+                        });
+                    });
                 });
-                if index + 1 < self.outline.len() {
-                    let next_depth = self.outline[index + 1].depth;
-                    if next_depth < entry.depth {
+                if let Some(next) = entries.get(index + 1) {
+                    if next.depth < entry.depth {
                         ui.add_space(1.0);
                     }
                 }
@@ -641,7 +695,7 @@ impl DdPdfApp {
                 let selected = self.active_search_hit == Some(index);
                 let label = format!(
                     "p. {}  ·  {}",
-                    hit.page_index + 1,
+                    self.page_label(hit.page_index),
                     crate::math::formula::readable(&hit.preview)
                 );
                 if ui

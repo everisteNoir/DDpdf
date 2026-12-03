@@ -1,5 +1,5 @@
-//! The Structure view of the sidebar: the sections and labelled statements
-//! found in the document, in reading order, to jump to and to correct.
+//! The Structure view of the sidebar: the labelled statements (definitions,
+//! theorems, proofs, examples) found in the document, in reading order, to jump to and to correct.
 
 use crate::app::structure::ItemRef;
 use crate::app::*;
@@ -40,7 +40,7 @@ impl DdPdfApp {
                 .selected_text(filter.kind.map_or("All kinds", Kind::label))
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut filter.kind, None, "All kinds");
-                    for kind in Kind::ALL {
+                    for kind in Kind::ALL.into_iter().filter(|kind| *kind != Kind::Section) {
                         ui.selectable_value(&mut filter.kind, Some(kind), kind.label());
                     }
                 });
@@ -107,7 +107,8 @@ impl DdPdfApp {
                         }
                         response.context_menu(|ui| {
                             ui.label(egui::RichText::new("Change type").weak());
-                            for kind in Kind::ALL {
+                            for kind in Kind::ALL.into_iter().filter(|kind| *kind != Kind::Section)
+                            {
                                 if ui
                                     .selectable_label(row.kind == kind, kind.label())
                                     .clicked()

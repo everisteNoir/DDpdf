@@ -9,7 +9,9 @@
 
 use crate::app::structure_store::{self, Correction, Corrections, StoredPage};
 use crate::app::*;
-use crate::math::structure::{Confidence, Graph, Kind, MathItem, PageReferences, PageView, Spot};
+use crate::math::structure::{
+    Confidence, Graph, Kind, MathItem, Method, PageReferences, PageView, Spot,
+};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -19,6 +21,9 @@ const PAGES_PER_FRAME: usize = 2;
 const MAX_OUTSTANDING: usize = 3;
 /// A section label on this many pages is a running head.
 const RUNNING_HEAD_PAGES: usize = 3;
+/// A stretch of this many pages or more with no bookmark is filled with the
+/// sections found in the text.
+const BOOKMARK_GAP: usize = 60;
 /// Results are written at most this often while pages are read.
 const SAVE_EVERY: Duration = Duration::from_secs(3);
 /// Pages each side of the reading position read when only references need them.
@@ -89,6 +94,58 @@ impl DocumentStructure {
             .filter(|(_, count)| *count >= RUNNING_HEAD_PAGES)
             .map(|(label, _)| label)
             .collect()
+    }
+
+    /// The heading on `page` that a bookmark names, as printed (with its
+    /// number), when the bookmark has no number of its own.
+    fn heading_label(&self, page: usize, entry: &OutlineEntry) -> Option<String> {
+        let PageStructure::Items(items) = self.pages.get(page)? else {
+            return None;
+        };
+        if entry.title.chars().any(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let plain = |text: &str| -> String {
+            text.chars()
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(char::to_lowercase)
+                .collect()
+        };
+        let title = plain(&entry.title);
+        let sections: Vec<&MathItem> = items
+            .iter()
+            .filter(|item| {
+                item.kind == Kind::Section
+                    && item.number.is_some()
+                    && item.confidence != Confidence::Low
+                    && !self.corrections.get(&item.id()).is_some_and(|c| c.hidden)
+            })
+            .collect();
+        // The title after the number: "1.1. Giới thiệu" → "giớithiệu".
+        let found = sections.iter().find(|item| {
+            let rest = item
+                .label
+                .split_once(char::is_whitespace)
+                .map_or("", |(_, rest)| rest);
+            let rest = plain(rest);
+            item.depth > 0
+                && rest.chars().count() >= 3
+                && (title.contains(&rest) || (title.chars().count() >= 4 && rest.contains(&title)))
+        });
+        if let Some(item) = found {
+            // The number as printed, then the bookmark's own title: the label
+            // of the item can stop at the end of the first line of a heading.
+            let number = item.label.split_whitespace().next().unwrap_or("");
+            return Some(format!("{number} {}", entry.title));
+        }
+        // "Chương 1" with the title set on lines of its own.
+        let chapters: Vec<&&MathItem> = sections.iter().filter(|item| item.depth == 0).collect();
+        match (entry.depth, chapters.as_slice()) {
+            (0, [chapter]) if entry.page_index == Some(page) => {
+                Some(format!("{}. {}", chapter.label, entry.title))
+            }
+            _ => None,
+        }
     }
 
     /// Pages not read yet, or being read.
@@ -231,8 +288,6 @@ impl StructureState {
         let Some(document) = self.documents.get(path) else {
             return Vec::new();
         };
-        let running = document.running_heads();
-        let mut started = HashSet::new();
         let mut found = Vec::new();
         for (page, entry) in document.pages.iter().enumerate() {
             let PageStructure::Items(items) = entry else {
@@ -244,12 +299,8 @@ impl StructureState {
                 let hidden = correction.is_some_and(|c| c.hidden);
                 let confirmed = correction.is_some_and(|c| c.confirmed);
                 let candidate = item.confidence == Confidence::Low && !confirmed;
-                // The first page with such a label is where the section starts.
-                if item.kind == Kind::Section
-                    && !confirmed
-                    && running.contains(item.label.as_str())
-                    && !started.insert(item.label.as_str())
-                {
+                // Sections are in the Outline view, not here.
+                if kind == Kind::Section {
                     continue;
                 }
                 if (hidden && !self.filter.hidden)
@@ -269,6 +320,196 @@ impl StructureState {
             PageStructure::Items(items) => items.get(at.index),
             _ => None,
         }
+    }
+
+    /// The sections found in the text, as the entries of a table of contents,
+    /// for a document that has no outline of its own.
+    pub(in crate::app) fn contents(&self, path: &Path) -> Vec<OutlineEntry> {
+        let Some(document) = self.documents.get(path) else {
+            return Vec::new();
+        };
+        let running = document.running_heads();
+        let mut started = HashSet::new();
+        let mut heads = HashSet::new();
+        // Titles that are set as headings somewhere: their running heads add nothing.
+        let bodied: HashSet<&str> = document
+            .pages
+            .iter()
+            .filter_map(|page| match page {
+                PageStructure::Items(items) => Some(items),
+                _ => None,
+            })
+            .flatten()
+            .filter(|item| item.kind == Kind::Section && item.method != Method::RunningHead)
+            .map(|item| item.label.as_str())
+            .collect();
+        let mut candidates = Vec::new();
+        for (page, entry) in document.pages.iter().enumerate() {
+            let PageStructure::Items(items) = entry else {
+                continue;
+            };
+            for item in items {
+                let correction = document.corrections.get(&item.id());
+                let kind = correction.and_then(|c| c.kind).unwrap_or(item.kind);
+                let confirmed = correction.is_some_and(|c| c.confirmed);
+                if kind != Kind::Section
+                    || correction.is_some_and(|c| c.hidden)
+                    || (item.confidence == Confidence::Low && !confirmed)
+                {
+                    continue;
+                }
+                // A running head names the section from where it first shows.
+                if item.method == Method::RunningHead
+                    && (bodied.contains(item.label.as_str()) || !heads.insert(item.label.as_str()))
+                {
+                    continue;
+                }
+                // A heading repeated at the top of many pages is one section.
+                if item.kind == Kind::Section
+                    && !confirmed
+                    && running.contains(item.label.as_str())
+                    && !started.insert(item.label.as_str())
+                {
+                    continue;
+                }
+                let chapter = item
+                    .number
+                    .as_deref()
+                    .and_then(|number| number.split('.').next())
+                    .and_then(|first| first.parse::<u32>().ok());
+                // The second number of "1.4": where the section stands in its chapter.
+                let part = item
+                    .number
+                    .as_deref()
+                    .and_then(|number| number.split('.').nth(1))
+                    .and_then(|second| second.parse::<u32>().ok());
+                candidates.push((
+                    (chapter, part, item.confidence != Confidence::High),
+                    OutlineEntry {
+                        title: item.label.clone(),
+                        page_index: Some(page),
+                        depth: usize::from(item.depth),
+                    },
+                ));
+            }
+        }
+        // Chapters count up from the first one found: "17. Prove that ..." in
+        // a list of exercises, or the entries of a table of contents ("13.4"
+        // before chapter 1), do not continue the count and are left out. When
+        // that leaves nothing, everything found is shown.
+        let first = candidates
+            .iter()
+            .filter_map(|((chapter, ..), _)| *chapter)
+            .min();
+        let mut found: Vec<OutlineEntry> = Vec::new();
+        let mut last = first.map_or(0, |first| i64::from(first) - 1);
+        let mut added: std::collections::HashMap<i64, usize> = std::collections::HashMap::new();
+        let mut parts: std::collections::HashMap<i64, u32> = std::collections::HashMap::new();
+        for ((chapter, part, guess), entry) in &candidates {
+            let Some(chapter) = chapter.map(i64::from) else {
+                found.push(entry.clone());
+                continue;
+            };
+            if entry.depth <= 1 {
+                // The heading of a chapter that was added at its first section
+                // gives it its real title.
+                if let Some(at) = added.remove(&chapter).filter(|_| chapter == last) {
+                    found[at].title = entry.title.clone();
+                    continue;
+                }
+                // A chapter: the next one in the count.
+                if chapter != last + 1 {
+                    continue;
+                }
+                last = chapter;
+            } else if chapter > last && chapter <= last + 2 {
+                // "2.3" under a chapter "2" that was never found as a heading:
+                // the chapter is added at the first section of it, so the
+                // sections are grouped instead of all standing at one level.
+                last = chapter;
+                added.insert(chapter, found.len());
+                found.push(OutlineEntry {
+                    title: format!("Chapter {chapter}"),
+                    page_index: entry.page_index,
+                    depth: 1,
+                });
+            } else if chapter > last + 2 {
+                continue;
+            }
+            // A guess at a section ("1.4 Consider ..." in a list of exercises)
+            // has to follow the sections before it in its chapter.
+            if let (true, Some(part), true) = (entry.depth == 2, part, *guess) {
+                if parts
+                    .get(&chapter)
+                    .is_some_and(|before| *part < *before || *part > before + 2)
+                {
+                    continue;
+                }
+            }
+            if let (2, Some(part)) = (entry.depth, part) {
+                parts.insert(chapter, *part);
+            }
+            found.push(entry.clone());
+        }
+        if found.is_empty() {
+            return candidates.into_iter().map(|(_, entry)| entry).collect();
+        }
+        found
+    }
+
+    /// The bookmarks of a document, made fuller with what the text says: a
+    /// bookmark gets the number its heading has ("Giới thiệu" → "1.1. Giới
+    /// thiệu"), and a long stretch of pages with no bookmark gets the sections
+    /// found there.
+    pub(in crate::app) fn fuller_outline(
+        &self,
+        path: &Path,
+        outline: &[OutlineEntry],
+    ) -> Vec<OutlineEntry> {
+        let Some(document) = self.documents.get(path) else {
+            return outline.to_vec();
+        };
+        let marks: Vec<usize> = outline
+            .iter()
+            .filter_map(|entry| entry.page_index)
+            .collect();
+        let last_page = document.pages.len();
+        let mut pending: Vec<OutlineEntry> = self
+            .contents(path)
+            .into_iter()
+            .filter(|entry| {
+                let page = entry.page_index.unwrap_or(0);
+                let before = marks.iter().copied().filter(|mark| *mark <= page).max();
+                let after = marks.iter().copied().filter(|mark| *mark > page).min();
+                // A section next to a bookmark is that bookmark's own.
+                !marks.iter().any(|mark| mark.abs_diff(page) <= 2)
+                    && after.unwrap_or(last_page) - before.unwrap_or(0) >= BOOKMARK_GAP
+            })
+            .collect();
+        pending.reverse();
+        let mut result = Vec::with_capacity(outline.len() + pending.len());
+        for entry in outline {
+            while let Some(next) = pending.last() {
+                if next.page_index >= entry.page_index {
+                    break;
+                }
+                result.extend(pending.pop());
+            }
+            let mut entry = entry.clone();
+            // A bookmark can land on the page before its heading.
+            if let Some(label) = entry.page_index.and_then(|page| {
+                [Some(page), page.checked_add(1), page.checked_sub(1)]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|near| document.heading_label(near, &entry))
+            }) {
+                entry.title = label;
+            }
+            result.push(entry);
+        }
+        pending.reverse();
+        result.extend(pending);
+        result
     }
 
     /// The relations between the objects read so far, built when asked for and
@@ -321,7 +562,36 @@ impl StructureState {
                 .references(path, page)
                 .and_then(|found| found.equations.get(index))
                 .map(|label| (format!("Equation ({})", label.number), page, label.bounds)),
+            Spot::Entry { page, index } => self
+                .references(path, page)
+                .and_then(|found| found.entries.get(index))
+                .map(|entry| (format!("Reference [{}]", entry.number), page, entry.bounds)),
         }
+    }
+
+    /// What the document has at about `top` (a share of the page from the
+    /// top) on `page`: the statement, entry of the references or numbered
+    /// equation that starts there, for a link of the PDF that names a height.
+    pub(in crate::app) fn spot_at(&self, path: &Path, page: usize, top: f32) -> Option<[f32; 4]> {
+        let document = self.documents.get(path)?;
+        let mut found: Vec<[f32; 4]> = Vec::new();
+        if let Some(PageStructure::Items(items)) = document.pages.get(page) {
+            found.extend(
+                items
+                    .iter()
+                    .filter(|item| item.kind != Kind::Section)
+                    .map(|item| item.bounds),
+            );
+        }
+        if let Some(references) = document.references.get(page) {
+            found.extend(references.entries.iter().map(|entry| entry.bounds));
+            found.extend(references.equations.iter().map(|label| label.bounds));
+        }
+        // A destination sits a little above what it names.
+        found
+            .into_iter()
+            .filter(|bounds| bounds[1] >= top - 0.03 && bounds[1] <= top + 0.06)
+            .min_by(|a, b| (a[1] - top).abs().total_cmp(&(b[1] - top).abs()))
     }
 
     /// Keeps a statement on screen; the same place is kept once and the
@@ -340,6 +610,26 @@ impl StructureState {
                 self.pins.remove(oldest);
             }
         }
+    }
+
+    /// The labels the numbers printed on the pages read so far make.
+    pub(in crate::app) fn printed_labels(
+        &self,
+        path: &Path,
+        page_count: usize,
+    ) -> Vec<Option<String>> {
+        let Some(document) = self.documents.get(path) else {
+            return vec![None; page_count];
+        };
+        let numbers: Vec<&[crate::math::structure::PrintedNumber]> = (0..page_count)
+            .map(|page| {
+                document
+                    .references
+                    .get(page)
+                    .map_or(&[][..], |found| found.numbers.as_slice())
+            })
+            .collect();
+        crate::math::structure::infer_labels(&numbers)
     }
 
     pub(in crate::app) fn references(&self, path: &Path, page: usize) -> Option<&PageReferences> {
@@ -400,22 +690,45 @@ impl DdPdfApp {
     /// The Structure view is on screen, or references are shown as links on the
     /// pages: either way the pages are worth reading.
     fn reading_structure(&self) -> bool {
-        (self.structure_view_open() || self.settings.reference_links)
+        (self.structure_view_open() || self.settings.reference_links || self.lacks_page_labels())
             && self.document_ready
             && self.page_count > 0
     }
 
+    /// The Structure view or the Outline view is on screen: both use the
+    /// sections found in the text, so both need every page.
     fn structure_view_open(&self) -> bool {
         self.settings.show_sidebar
             && !self.settings.sidebar_collapsed
-            && self.settings.sidebar_mode == SidebarMode::Structure
+            && (self.settings.sidebar_mode == SidebarMode::Structure
+                || (self.settings.sidebar_mode == SidebarMode::Outline
+                    && self.details_loaded_mask & DETAILS_OUTLINE != 0))
+    }
+
+    /// The PDF names no pages, so what each page prints is read from the text
+    /// (while idle, for the whole document).
+    fn lacks_page_labels(&self) -> bool {
+        self.document_ready && self.page_count > 0 && !self.pdf_names_pages
+    }
+
+    /// The number printed on each page of the open document, from the pages
+    /// read so far.
+    pub(in crate::app) fn refresh_printed_labels(&mut self) {
+        self.printed_labels = match self.document_path.as_ref() {
+            Some(path) if self.lacks_page_labels() => {
+                self.structure.printed_labels(path, self.page_count)
+            }
+            _ => Vec::new(),
+        };
     }
 
     /// How many pages each side of the reading position are read now: all of
     /// them for the Structure view, or while idle if the reader asked for that,
     /// else only the near ones.
     fn structure_reach(&self) -> usize {
-        if self.structure_view_open() || (self.settings.background_reading && self.structure.idle())
+        if self.structure_view_open()
+            || ((self.settings.background_reading || self.lacks_page_labels())
+                && self.structure.idle())
         {
             self.page_count
         } else {
@@ -430,10 +743,13 @@ impl DdPdfApp {
         }
         if ctx.input(|input| !input.events.is_empty() || input.smooth_scroll_delta != Vec2::ZERO) {
             self.structure.last_activity = Some(Instant::now());
-            if self.settings.background_reading {
+            if self.settings.background_reading || self.lacks_page_labels() {
                 // Wake up again when the reader has been still long enough.
                 ctx.request_repaint_after(IDLE_AFTER);
             }
+        }
+        if self.printed_labels.len() != self.page_count && self.lacks_page_labels() {
+            self.refresh_printed_labels();
         }
         let reach = self.structure_reach();
         let (Some(path), Some(worker)) = (self.document_path.clone(), self.worker.as_ref()) else {
@@ -448,6 +764,8 @@ impl DdPdfApp {
             document.corrections = structure_store::load_corrections(&path);
             if let Some((stored, references)) = structure_store::load_index(&path, page_count) {
                 document.references = references;
+                // The numbers printed on the pages were stored with them.
+                self.printed_labels.clear();
                 document.pages = stored
                     .into_iter()
                     .map(|page| match page {
@@ -522,6 +840,7 @@ impl DdPdfApp {
     ) {
         if let Some(path) = self.document_path.clone() {
             self.structure.record(&path, page_index, items, references);
+            self.refresh_printed_labels();
         }
     }
 }
@@ -556,6 +875,89 @@ mod tests {
             },
         );
         state
+    }
+
+    #[test]
+    fn contents_are_the_sound_sections_in_reading_order() {
+        let path = Path::new("book.pdf");
+        let mut deep = item(Kind::Section, 2, 0.3, Confidence::Medium);
+        deep.depth = 2;
+        deep.number = Some("2.3".to_owned());
+        let state = state_with(
+            path,
+            vec![
+                PageStructure::Items(vec![
+                    item(Kind::Section, 0, 0.1, Confidence::High),
+                    item(Kind::Theorem, 0, 0.4, Confidence::High),
+                ]),
+                // A guess at a heading is not listed; nor is a page not read.
+                PageStructure::Items(vec![item(Kind::Section, 1, 0.1, Confidence::Low)]),
+                PageStructure::Items(vec![deep]),
+                PageStructure::Unknown,
+            ],
+        );
+        let entries = state.contents(path);
+        let pages: Vec<Option<usize>> = entries.iter().map(|entry| entry.page_index).collect();
+        // Section 2.3 stands under chapter 2, which no heading gave: it is
+        // added at the section, with the same page.
+        assert_eq!(pages, vec![Some(0), Some(2), Some(2)]);
+        assert_eq!(entries[0].title, "Section 0");
+        assert_eq!(entries[1].title, "Chapter 2");
+        assert_eq!(
+            (entries[0].depth, entries[1].depth, entries[2].depth),
+            (0, 1, 2)
+        );
+        assert!(state.contents(Path::new("other.pdf")).is_empty());
+    }
+
+    #[test]
+    fn a_chapter_that_has_its_own_heading_is_not_added_again() {
+        let path = Path::new("book.pdf");
+        let mut chapter = item(Kind::Section, 0, 0.1, Confidence::High);
+        chapter.number = Some("2".to_owned());
+        chapter.label = "2 Groups".to_owned();
+        chapter.depth = 1;
+        let mut section = item(Kind::Section, 0, 0.5, Confidence::High);
+        section.number = Some("2.1".to_owned());
+        section.depth = 2;
+        let state = state_with(path, vec![PageStructure::Items(vec![chapter, section])]);
+        let titles: Vec<String> = state
+            .contents(path)
+            .into_iter()
+            .map(|entry| entry.title)
+            .collect();
+        assert_eq!(titles, ["2 Groups", "Section 0"]);
+    }
+
+    #[test]
+    fn bookmarks_get_numbers_and_long_gaps_get_sections_from_the_text() {
+        let path = Path::new("book.pdf");
+        let mut section = item(Kind::Section, 1, 0.2, Confidence::High);
+        section.label = "1.2. Foo bar".to_owned();
+        section.number = Some("1.2".to_owned());
+        section.depth = 2;
+        let mut chapter = item(Kind::Section, 70, 0.2, Confidence::High);
+        chapter.label = "2 Groups".to_owned();
+        chapter.number = Some("2".to_owned());
+        chapter.depth = 1;
+        let mut pages = vec![PageStructure::Unreadable; 100];
+        pages[1] = PageStructure::Items(vec![section]);
+        pages[70] = PageStructure::Items(vec![chapter]);
+        let state = state_with(path, pages);
+        let bookmark = |title: &str, page: usize| OutlineEntry {
+            title: title.to_owned(),
+            page_index: Some(page),
+            depth: 0,
+        };
+        let outline = [bookmark("Foo bar", 0), bookmark("Index", 99)];
+        let titles: Vec<String> = state
+            .fuller_outline(path, &outline)
+            .into_iter()
+            .map(|entry| entry.title)
+            .collect();
+        // The bookmark is numbered (its heading is on the next page); a section
+        // beside it is not added again, but the chapter far from any bookmark is.
+        assert_eq!(titles, ["1.2. Foo bar", "2 Groups", "Index"]);
     }
 
     #[test]
@@ -644,27 +1046,32 @@ mod tests {
     }
 
     #[test]
-    fn a_section_label_on_many_pages_is_a_running_head() {
+    fn sections_are_not_listed_in_the_structure_view_but_are_in_the_contents() {
         let path = Path::new("book.pdf");
         let head = |page| item(Kind::Section, page, 0.02, Confidence::High);
         let mut pages: Vec<PageStructure> = (0..4)
             .map(|page| {
                 PageStructure::Items(vec![MathItem {
                     label: "CHAPTER 1".to_owned(),
+                    number: None,
                     ..head(page)
                 }])
             })
             .collect();
         pages.push(PageStructure::Items(vec![MathItem {
             label: "2.1 Groups".to_owned(),
+            number: None,
             ..head(4)
         }]));
         let state = state_with(path, pages);
-        // The first page keeps the label, the repeats go.
-        assert_eq!(
-            state.visible(path),
-            vec![ItemRef { page: 0, index: 0 }, ItemRef { page: 4, index: 0 }]
-        );
+        assert!(state.visible(path).is_empty());
+        // In the contents the repeats of a running head go.
+        let pages: Vec<Option<usize>> = state
+            .contents(path)
+            .iter()
+            .map(|entry| entry.page_index)
+            .collect();
+        assert_eq!(pages, vec![Some(0), Some(4)]);
     }
 
     #[test]
@@ -687,5 +1094,40 @@ mod tests {
         state.documents.get_mut(path).expect("document").pages[0] = PageStructure::Requested;
         state.forget_outstanding(path);
         assert_eq!(state.documents[path].pages[0], PageStructure::Unknown);
+    }
+
+    #[test]
+    fn the_numbers_printed_on_the_pages_read_name_all_the_pages() {
+        use crate::math::structure::{NumberKind, PrintedNumber};
+        let path = Path::new("book.pdf");
+        let mut state = state_with(path, vec![PageStructure::Unknown; 10]);
+        state
+            .documents
+            .get_mut(path)
+            .expect("document")
+            .references
+            .resize(10, PageReferences::default());
+        // Pages 3, 4, 5 and 7 print 1, 2, 3 and 5; the rest were not read.
+        for (page, value) in [(2, 1), (3, 2), (4, 3), (6, 5)] {
+            state.record(
+                path,
+                page,
+                Some(Vec::new()),
+                PageReferences {
+                    numbers: vec![PrintedNumber {
+                        kind: NumberKind::Arabic,
+                        value,
+                    }],
+                    ..PageReferences::default()
+                },
+            );
+        }
+        let labels = state.printed_labels(path, 10);
+        assert_eq!(labels[2].as_deref(), Some("1"));
+        // A page not read is named by the numbering around it.
+        assert_eq!(labels[5].as_deref(), Some("4"));
+        assert_eq!(labels[9].as_deref(), Some("8"));
+        // The pages before the first number would be 0 and below: unnamed.
+        assert_eq!(labels[0], None);
     }
 }

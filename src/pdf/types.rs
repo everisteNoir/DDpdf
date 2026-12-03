@@ -167,6 +167,11 @@ pub struct PdfLinkArea {
     /// Normalized coordinates in top-left origin order: x0, y0, x1, y1.
     pub bounds: [f32; 4],
     pub target: PdfLinkTarget,
+    /// For an internal link: where the target starts on its page, as a share
+    /// of the page from the top, when the link says so.
+    pub top: Option<f32>,
+    /// The colour of the border the PDF gives the link, when it has one.
+    pub color: Option<[u8; 3]>,
 }
 
 #[derive(Debug)]

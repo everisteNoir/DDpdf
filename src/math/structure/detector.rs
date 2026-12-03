@@ -54,6 +54,8 @@ pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
     let mut items = Vec::new();
     // Headings whose text ends in a page number, as in a table of contents.
     let mut listed = 0_usize;
+    // Blocks taken as the text of a label set apart ("Theorem" … "2.1 Every …").
+    let mut taken = Vec::new();
     for (block_index, block) in page.blocks.iter().enumerate() {
         let texts: Vec<String> = block.lines.iter().map(TextLine::text).collect();
         // Where statements begin: the first line, or a later line only when
@@ -92,6 +94,9 @@ pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
                 .and_then(|next| join_label(first, next)),
             _ => None,
         };
+        if beside.is_some() {
+            taken.push(block_index + 1);
+        }
         for (position, (index, statement)) in starts.iter().enumerate() {
             let end = starts
                 .get(position + 1)
@@ -115,8 +120,9 @@ pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
                 depth: 0,
             });
         }
-        if starts.is_empty() {
-            if let Some(item) = heading(page, block, &texts, body) {
+        if starts.is_empty() && !taken.contains(&block_index) {
+            if let Some(item) = heading(page, block, page.blocks.get(block_index + 1), &texts, body)
+            {
                 if texts.iter().any(|text| ends_in_page_number(text)) {
                     listed += 1;
                 }
@@ -146,6 +152,23 @@ fn ends_in_page_number(text: &str) -> bool {
         && words
             .next()
             .is_some_and(|before| before.chars().any(char::is_alphabetic))
+}
+
+/// Whether `next` stands right under `line`, both in a large size: a chapter
+/// number set above its title.
+fn is_stacked(line: &TextLine, next: &TextLine, body: f32) -> bool {
+    let size = |line: &TextLine| {
+        line.spans
+            .iter()
+            .map(|span| span.font_size)
+            .fold(0.0, f32::max)
+    };
+    let height = (line.bounds[3] - line.bounds[1]).max(1.0);
+    let gap = next.bounds[1] - line.bounds[3];
+    size(line) >= HEADING_SIZE * body
+        && (size(line) - size(next)).abs() < 0.15 * size(line)
+        && gap > -0.5 * height
+        && gap < 4.0 * height
 }
 
 /// Whether `next` continues `line` on the same baseline, to its right, not
@@ -411,6 +434,7 @@ fn after_number(tail: &[char]) -> Option<(Confidence, Option<String>)> {
 fn heading(
     page: &ExtractedPage,
     block: &TextBlock,
+    following: Option<&TextBlock>,
     texts: &[String],
     body: f32,
 ) -> Option<MathItem> {
@@ -418,15 +442,38 @@ fn heading(
         return None;
     }
     let line = block.lines.first()?;
-    let text = texts.first()?.trim();
+    // "2" and "Preliminaries" far apart on one baseline are two pieces of the
+    // extraction: the number and its title, as lines or as blocks.
+    let first = texts.first()?.trim();
+    let title = match (block.lines.get(1), block.lines.len()) {
+        (Some(next), _) => Some((next, texts[1].trim().to_owned())),
+        (None, 1) => following
+            .and_then(|next| next.lines.first())
+            .map(|next| (next, next.text().trim().to_owned())),
+        _ => None,
+    };
+    let joined = match title {
+        Some((next, title))
+            if !first.is_empty()
+                && first.chars().all(|c| c.is_ascii_digit() || c == '.')
+                && (is_beside(line, next, body) || is_stacked(line, next, body)) =>
+        {
+            format!("{first} {title}")
+        }
+        _ => first.to_owned(),
+    };
+    let text = joined.as_str();
     if text.chars().count() > MAX_HEADING_CHARS {
         return None;
     }
-    // A running head or foot repeats on every page; it is not a section.
+    // A running foot repeats on every page; it is not a section. A running
+    // head that is a numbered title ("1.2 Simple iteration") names the section
+    // the page belongs to: it is kept, marked, for books that show nothing else.
     let [_, top, _, bottom] = normalised(line.bounds, page);
-    if top < RUNNING_EDGE || bottom > 1.0 - RUNNING_EDGE {
+    if bottom > 1.0 - RUNNING_EDGE {
         return None;
     }
+    let in_head = top < RUNNING_EDGE;
     let size = line
         .spans
         .iter()
@@ -447,16 +494,33 @@ fn heading(
         (Some(number), depth, rest, arabic)
     };
     let letters = rest.chars().filter(|c| c.is_alphabetic()).count();
-    if letters < 3 || text.ends_with(',') {
+    // "R. George, S. Radenović, ..." is a reference, not a heading.
+    if letters < 3 || text.ends_with(',') || (!numbered_arabic && !chapter && text.contains(',')) {
         return None;
     }
     let shouting = {
         let alphabetic: Vec<char> = rest.chars().filter(|c| c.is_alphabetic()).collect();
         alphabetic.len() >= 4 && alphabetic.iter().all(|c| c.is_uppercase())
     };
+    // "1. Introduction" set in the size of the text (only bold): a short line
+    // of its own, a chapter-level number, no closing punctuation.
+    let plain = numbered_arabic
+        && block.lines.len() == 1
+        && size >= if in_head { 0.85 } else { 0.95 } * body
+        && text.chars().count() <= 90
+        // A line that runs to the right margin is a line of a paragraph.
+        && (in_head || normalised(line.bounds, page)[2] < 0.8)
+        && rest.chars().next().is_some_and(char::is_uppercase)
+        && !text.ends_with(['.', ';', ':', '?', '!', ')'])
+        && !ends_in_page_number(text);
+    if in_head && !plain {
+        return None;
+    }
     let confidence = match (big, numbered_arabic || chapter, shouting) {
+        _ if in_head => Confidence::Medium,
         (true, true, _) => Confidence::High,
         (true, false, _) | (false, _, true) => Confidence::Medium,
+        (false, true, false) if plain => Confidence::Medium,
         _ => return None,
     };
     Some(MathItem {
@@ -467,7 +531,11 @@ fn heading(
         page: page.page_index,
         bounds: normalised(block.bounds, page),
         confidence,
-        method: Method::NumberedHeading,
+        method: if in_head {
+            Method::RunningHead
+        } else {
+            Method::NumberedHeading
+        },
         evidence: evidence(text),
         depth,
     })
@@ -696,12 +764,60 @@ mod tests {
         assert_eq!(section.depth, 2);
         assert_eq!(section.number.as_deref(), Some("2.3"));
         assert_eq!(section.confidence, Confidence::High);
-        // The same line at body size is just text.
-        let none = items(&[
+        // The same line at body size is only a guess.
+        let plain = items(&[
             ("more body text of the paragraph here", 10.0),
             ("2.3 Subgroups and cosets", 10.0),
         ]);
-        assert!(none.is_empty());
+        assert_eq!(plain.len(), 1);
+        assert_eq!(plain[0].confidence, Confidence::Medium);
+    }
+
+    #[test]
+    fn a_short_numbered_line_of_its_own_in_the_size_of_the_text_is_a_medium_section() {
+        let found = items(&[
+            ("some body text that sets the body size", 10.0),
+            ("1. Introduction", 10.0),
+        ]);
+        let section = found.last().expect("section");
+        assert_eq!(
+            (section.kind, section.confidence, section.depth),
+            (Kind::Section, Confidence::Medium, 1)
+        );
+        // A sentence, or a line in a smaller size (a footnote), is not one.
+        assert!(items(&[
+            ("some body text that sets the body size", 10.0),
+            ("2. Prove that every group is finite.", 10.0),
+        ])
+        .is_empty());
+        assert!(items(&[
+            ("some body text that sets the body size", 10.0),
+            ("1 Supported by a grant", 7.0),
+        ])
+        .is_empty());
+    }
+
+    #[test]
+    fn a_chapter_number_above_its_title_in_large_type_is_one_heading() {
+        let body = (
+            "body text that sets the size of the page and then some more",
+            10.0,
+        );
+        let found = items(&[
+            body,
+            body,
+            body,
+            body,
+            ("2", 17.2),
+            ("Solution of systems of linear equations", 17.2),
+        ]);
+        assert!(
+            found.iter().any(
+                |item| item.label == "2 Solution of systems of linear equations"
+                    && item.confidence == Confidence::High
+            ),
+            "{found:?}"
+        );
     }
 
     #[test]

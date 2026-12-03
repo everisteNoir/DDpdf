@@ -7,9 +7,21 @@ pub(in crate::app) type PageHeightSignature =
     (usize, usize, usize, u64, bool, [i32; 8], u8, u8, bool);
 
 impl DdPdfApp {
-    /// The label the PDF gives a page ("iii", "12", "Cover"); a plain number
-    /// when it names none.
+    /// The label the PDF gives a page ("iii", "12", "Cover"); when it names
+    /// none, the number printed on the page; failing that a plain number.
     pub(in crate::app) fn page_label(&self, page_index: usize) -> String {
+        // A PDF that names no pages: the number printed on the page.
+        if !self.pdf_names_pages {
+            match self.printed_labels.get(page_index) {
+                Some(Some(printed)) => return printed.clone(),
+                // A page with no number of its own (a cover) must not be taken
+                // for the page that prints that number: "(1)" is the first page.
+                Some(None) if self.printed_labels.iter().any(Option::is_some) => {
+                    return format!("({})", page_index + 1);
+                }
+                _ => {}
+            }
+        }
         self.page_labels
             .get(page_index)
             .filter(|label| !label.is_empty())
