@@ -84,6 +84,24 @@ pub(in crate::app) fn link_box(
     }
 }
 
+/// The box of a link that covers only the number of a mention ("IV" of "Sect.
+/// IV"): the whole mention when it ends where the link does, on the same line.
+fn reach_back(link: [f32; 4], mention: [f32; 4]) -> [f32; 4] {
+    let [x0, y0, x1, y1] = mention;
+    let same_line = y0 < link[3] && link[1] < y1;
+    let ends_together = (x1 - link[2]).abs() < 0.012 && x0 <= link[0] + 0.002;
+    if same_line && ends_together {
+        [
+            x0.min(link[0]),
+            y0.min(link[1]),
+            link[2].max(x1),
+            y1.max(link[3]),
+        ]
+    } else {
+        link
+    }
+}
+
 /// What a mention points at, ready to draw.
 struct Shown {
     rect: Rect,
@@ -108,20 +126,24 @@ impl DdPdfApp {
         Color32::from_rgb(red, green, blue)
     }
 
-    /// Whether a link of the PDF stands on a bracketed number that names an
-    /// entry of the list of references.
-    pub(in crate::app) fn pdf_link_is_citation(&self, page_index: usize, bounds: [f32; 4]) -> bool {
-        let Some(path) = self.document_path.as_ref() else {
-            return false;
-        };
-        self.structure
-            .references(path, page_index)
-            .is_some_and(|found| {
-                found.mentions.iter().any(|mention| {
-                    mention.target == crate::math::structure::Target::Citation
-                        && overlaps_any(&[bounds], mention.bounds)
-                })
-            })
+    /// What a link of the PDF stands on, when the text says: whether it is a
+    /// bracketed number that names an entry of the list of references, and
+    /// the whole of the mention (hyperref links only the number of "Sect. IV"
+    /// or "Theorem 2"; the box takes in the word before it).
+    pub(in crate::app) fn pdf_link_mention(
+        &self,
+        page_index: usize,
+        bounds: [f32; 4],
+    ) -> Option<(bool, [f32; 4])> {
+        let path = self.document_path.as_ref()?;
+        let found = self.structure.references(path, page_index)?;
+        let mention = found
+            .mentions
+            .iter()
+            .find(|mention| overlaps_any(&[bounds], mention.bounds))?;
+        let citation = mention.target == crate::math::structure::Target::Citation;
+        let span = reach_back(bounds, mention.bounds);
+        Some((citation, span))
     }
 
     /// A picture of a place in the open document, or `None` until it has been
@@ -376,6 +398,18 @@ mod tests {
         assert!(top >= 0.0 && bottom - top >= MIN_SPAN - 1e-6);
         let [_, top, _, bottom] = peek_rect([0.1, 0.99, 0.9, 1.0]);
         assert!(bottom <= 1.0 && bottom - top >= MIN_SPAN - 1e-6);
+    }
+
+    #[test]
+    fn a_link_on_the_number_is_boxed_with_the_word_before_it() {
+        // "Sect. IV": the link covers "IV" only.
+        let link = [0.40, 0.30, 0.43, 0.32];
+        let mention = [0.34, 0.30, 0.43, 0.32];
+        assert_eq!(reach_back(link, mention), mention);
+        // A mention elsewhere on the line is not joined.
+        assert_eq!(reach_back(link, [0.10, 0.30, 0.20, 0.32]), link);
+        // Nor one on another line.
+        assert_eq!(reach_back(link, [0.34, 0.50, 0.43, 0.52]), link);
     }
 
     #[test]

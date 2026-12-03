@@ -481,17 +481,30 @@ impl DdPdfApp {
         egui::ScrollArea::vertical().show(ui, |ui| {
             for (index, entry) in entries.iter().cloned().enumerate() {
                 ui.horizontal(|ui| {
-                    ui.add_space((entry.depth.min(8) as f32) * 12.0);
-                    if entry.depth > 0 {
-                        ui.label(egui::RichText::new("›").color(Color32::GRAY));
-                    }
-                    let label = egui::Button::new(entry.title).wrap();
-                    let enabled = entry.page_index.is_some();
-                    if ui.add_enabled(enabled, label).clicked() {
+                    // The page as printed, at the right edge; the title takes
+                    // the rest of the row.
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some(page) = entry.page_index {
-                            self.go_to_page(page);
+                            ui.label(
+                                egui::RichText::new(self.page_label(page))
+                                    .small()
+                                    .color(ui.visuals().weak_text_color()),
+                            );
                         }
-                    }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add_space((entry.depth.min(8) as f32) * 12.0);
+                            if entry.depth > 0 {
+                                ui.label(egui::RichText::new("›").color(Color32::GRAY));
+                            }
+                            let label = egui::Button::new(entry.title).wrap();
+                            let enabled = entry.page_index.is_some();
+                            if ui.add_enabled(enabled, label).clicked() {
+                                if let Some(page) = entry.page_index {
+                                    self.go_to_page(page);
+                                }
+                            }
+                        });
+                    });
                 });
                 if let Some(next) = entries.get(index + 1) {
                     if next.depth < entry.depth {

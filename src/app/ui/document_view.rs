@@ -840,9 +840,13 @@ impl DdPdfApp {
                 .and_then(|pages| pages.get(&page_index))
                 .cloned()
                 .unwrap_or_default();
-            for (link_index, link) in links.into_iter().enumerate() {
+            for (link_index, mut link) in links.into_iter().enumerate() {
                 if !self.view_shows(view, link.bounds) {
                     continue;
+                }
+                let mention = self.pdf_link_mention(page_index, link.bounds);
+                if let Some((_, span)) = mention {
+                    link.bounds = span;
                 }
                 // Reuse the exact same per-page transform as search highlights and
                 // text selection. This also accounts for Auto-Rotate Wide Pages.
@@ -864,7 +868,7 @@ impl DdPdfApp {
                 );
                 // The reader sees where the links are, whatever the PDF draws.
                 if self.settings.reference_links {
-                    let citation = self.pdf_link_is_citation(page_index, link.bounds);
+                    let citation = mention.is_some_and(|(citation, _)| citation);
                     let ink = self.link_ink(citation, link.color);
                     super::references_view::link_box(ui, link_rect, ink, false, response.hovered());
                 }
