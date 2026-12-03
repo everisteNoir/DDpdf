@@ -16,6 +16,8 @@
 - **Chapters start on the page that opens them.** A chapter number in large type above its title ("2", then "Solution of systems …" below it) is one heading, so the contents and "Chapter 2" links go to the opening page rather than to the first page with the running head.
 - **Equation numbers after dots** ("k = 0, 1, 2, . . . , (1.17)") and numbers of display equations that run close to the right edge are found as labels. The take-a-peek of a PDF's own link to a bibliography entry no longer shows the whole page when the entry numbers stand in a column of their own.
 - **Sidebar:** Outline and Structure are now side by side.
+- **Two-column pages.** The number of a display equation is looked for at the right edge of its own column (the middle of the page for the left one), so (17) beside a left column is a label like any other. Equations tall with limits or fractions, and labels on the last line of a column, are found too; a line of prose ending in a number ("… relations (6)") is still not a label.
+- **Sections numbered in Roman** ("Sect. IV", "Section VII", "Sect. IV-B") and the abbreviation *Sect.* are links. "IV-B" goes to the subsection B inside section IV, or to section IV when the text has no heading for B.
 - The stored index has a new format, so a document is read once more.
 
 ## Unreleased — Magnifier

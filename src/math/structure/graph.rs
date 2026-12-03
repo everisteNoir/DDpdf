@@ -334,6 +334,23 @@ impl<'a> Index<'a> {
         };
         let spots = match target {
             Target::Statement(kind) => items(self.by_kind.get(&(kind, number))),
+            // "IV-B": the subsection B of section IV, or section IV when the
+            // text has no heading for B.
+            Target::Section if number.contains('-') => {
+                let (parent, child) = number.split_once('-').unwrap_or((number, ""));
+                let parents = items(self.by_kind.get(&(Kind::Section, parent)));
+                match parents.as_slice() {
+                    [Spot::Item(from)] => {
+                        let inside = self.inside_section(*from, child);
+                        if inside.is_empty() {
+                            parents
+                        } else {
+                            items(Some(&inside))
+                        }
+                    }
+                    _ => parents,
+                }
+            }
             Target::Section => items(self.by_kind.get(&(Kind::Section, number))),
             Target::Chapter => items(self.chapters.get(number)),
             Target::Equation => self.equations.get(number).cloned().unwrap_or_default(),
@@ -344,6 +361,34 @@ impl<'a> Index<'a> {
             [only] => Resolution::Resolved(*only),
             _ => Resolution::Ambiguous(spots),
         }
+    }
+
+    /// The headings numbered `number` between the section at `from` and the
+    /// next section of its level.
+    fn inside_section(&self, from: Loc, number: &str) -> Vec<Loc> {
+        let depth = self.item(from).depth;
+        let after = |at: &Loc| (at.page, at.index) > (from.page, from.index);
+        let end = (from.page..self.pages.len())
+            .flat_map(|page| {
+                (0..self.pages[page].items.len()).map(move |index| Loc { page, index })
+            })
+            .filter(after)
+            .find(|at| {
+                let item = self.item(*at);
+                item.kind == Kind::Section && item.depth <= depth
+            });
+        self.by_kind
+            .get(&(Kind::Section, number))
+            .map_or(Vec::new(), |found| {
+                found
+                    .iter()
+                    .filter(|at| {
+                        after(at)
+                            && end.is_none_or(|end| (at.page, at.index) < (end.page, end.index))
+                    })
+                    .copied()
+                    .collect()
+            })
     }
 
     fn item(&self, at: Loc) -> &MathItem {
@@ -597,6 +642,43 @@ mod tests {
             graph.relations(Loc { page: 0, index: 2 }).section,
             Some(Loc { page: 0, index: 1 })
         );
+    }
+
+    #[test]
+    fn a_subsection_of_a_roman_numbered_section_is_found_inside_it() {
+        let section = |number: &str, depth: u8, page: u32, top: f32| {
+            let mut item = item(Kind::Section, number, page, top);
+            item.label = format!("{number}. Title");
+            item.depth = depth;
+            item
+        };
+        // "B" is a subsection of III and of IV; "IV-B" is the one inside IV.
+        let items = vec![
+            section("III", 1, 0, 0.1),
+            section("B", 2, 0, 0.3),
+            section("IV", 1, 0, 0.5),
+            section("A", 2, 0, 0.6),
+            section("B", 2, 0, 0.8),
+        ];
+        let cites = PageReferences {
+            mentions: vec![
+                mention(Target::Section, "IV-B", 0, 0.9, 0.3),
+                mention(Target::Section, "IV", 0, 0.9, 0.5),
+                // No heading for IV-C: the section it is in.
+                mention(Target::Section, "IV-C", 0, 0.9, 0.7),
+            ],
+            equations: Vec::new(),
+            entries: Vec::new(),
+        };
+        let pages = [PageView {
+            items: &items,
+            references: &cites,
+        }];
+        let graph = Graph::new(&pages);
+        let at = |index| Resolution::Resolved(Spot::Item(Loc { page: 0, index }));
+        assert_eq!(graph.citations[0].resolution, at(4));
+        assert_eq!(graph.citations[1].resolution, at(2));
+        assert_eq!(graph.citations[2].resolution, at(2));
     }
 
     #[test]
