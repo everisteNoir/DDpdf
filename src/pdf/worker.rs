@@ -515,14 +515,20 @@ impl WorkerQueues {
                 page_index,
             } => {
                 // A page with no text of its own (a scan) is not read at all.
-                let items = document
+                let (items, references) = document
                     .extract_page(page_index)
                     .filter(crate::math::structure::has_text)
-                    .map(|page| crate::math::structure::detect_page(&page));
+                    .map(|page| {
+                        let items = crate::math::structure::detect_page(&page);
+                        let references = crate::math::structure::find_references(&page, &items);
+                        (Some(items), references)
+                    })
+                    .unwrap_or_default();
                 let _ = event_tx.send(PdfEvent::StructureExtracted {
                     generation,
                     page_index,
                     items,
+                    references,
                 });
             }
             Request::LoadSignatures { generation } => {

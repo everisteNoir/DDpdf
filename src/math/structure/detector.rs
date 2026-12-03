@@ -321,7 +321,7 @@ fn proof_of(chars: &[char]) -> Option<Confidence> {
 
 /// A number such as `2.1`, `3`, `1.2a` or `A.4`, and how many characters it
 /// takes. A full stop after it is not part of it.
-fn parse_number(chars: &[char]) -> Option<(String, usize)> {
+pub(super) fn parse_number(chars: &[char]) -> Option<(String, usize)> {
     let first = *chars.first()?;
     let appendix_letter = first.is_ascii_uppercase() && chars.get(1) == Some(&'.');
     if !(first.is_ascii_digit() || appendix_letter) {

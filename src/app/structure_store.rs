@@ -8,13 +8,13 @@
 //! read again. The corrections are named without the detector's version: they
 //! are the reader's work and must survive a new detector.
 
-use crate::math::structure::{Kind, MathItem};
+use crate::math::structure::{Kind, MathItem, PageReferences};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Bump when the detector changes what it reports for a page.
-pub(super) const DETECTOR_VERSION: u32 = 2;
+pub(super) const DETECTOR_VERSION: u32 = 3;
 /// Files of each sort kept; the least recently written go first.
 const KEPT_FILES: usize = 200;
 /// Larger files are not read (a damaged or foreign file).
@@ -32,6 +32,8 @@ pub(super) enum StoredPage {
 struct StoredIndex {
     version: u32,
     pages: Vec<StoredPage>,
+    /// What each page refers to, page by page.
+    references: Vec<PageReferences>,
 }
 
 /// What the reader decided about one item.
@@ -52,14 +54,16 @@ struct StoredCorrections {
     items: Corrections,
 }
 
-pub(super) fn load_index(document: &Path, page_count: usize) -> Option<Vec<StoredPage>> {
+pub(super) type StoredIndexPages = (Vec<StoredPage>, Vec<PageReferences>);
+
+pub(super) fn load_index(document: &Path, page_count: usize) -> Option<StoredIndexPages> {
     load_index_from(&directory()?, document, page_count)
 }
 
-pub(super) fn save_index(document: &Path, pages: &[StoredPage]) {
+pub(super) fn save_index(document: &Path, pages: &[StoredPage], references: &[PageReferences]) {
     if let Some(directory) = directory() {
         // A failed write only means the pages are read again next time.
-        let _ = save_index_to(&directory, document, pages);
+        let _ = save_index_to(&directory, document, pages, references);
     }
 }
 
@@ -127,19 +131,28 @@ fn load_index_from(
     directory: &Path,
     document: &Path,
     page_count: usize,
-) -> Option<Vec<StoredPage>> {
+) -> Option<StoredIndexPages> {
     let name = file_name("idx", document, Some(DETECTOR_VERSION))?;
     let stored: StoredIndex = read_json(&directory.join(name))?;
-    (stored.version == DETECTOR_VERSION && stored.pages.len() == page_count).then_some(stored.pages)
+    (stored.version == DETECTOR_VERSION
+        && stored.pages.len() == page_count
+        && stored.references.len() == page_count)
+        .then_some((stored.pages, stored.references))
 }
 
-fn save_index_to(directory: &Path, document: &Path, pages: &[StoredPage]) -> std::io::Result<()> {
+fn save_index_to(
+    directory: &Path,
+    document: &Path,
+    pages: &[StoredPage],
+    references: &[PageReferences],
+) -> std::io::Result<()> {
     let Some(name) = file_name("idx", document, Some(DETECTOR_VERSION)) else {
         return Ok(());
     };
     let index = StoredIndex {
         version: DETECTOR_VERSION,
         pages: pages.to_vec(),
+        references: references.to_vec(),
     };
     write_json(directory, &name, &index)
 }
@@ -231,8 +244,12 @@ mod tests {
             StoredPage::Unreadable,
             StoredPage::Unknown,
         ];
-        save_index_to(&directory, &document, &pages).expect("saved");
-        assert_eq!(load_index_from(&directory, &document, 3), Some(pages));
+        let references = vec![PageReferences::default(); 3];
+        save_index_to(&directory, &document, &pages, &references).expect("saved");
+        assert_eq!(
+            load_index_from(&directory, &document, 3),
+            Some((pages, references))
+        );
         assert_eq!(load_index_from(&directory, &document, 4), None);
         std::fs::write(&document, b"%PDF-1.4 changed").expect("document");
         assert_eq!(load_index_from(&directory, &document, 3), None);

@@ -241,8 +241,9 @@ impl DdPdfApp {
                     generation,
                     page_index,
                     items,
+                    references,
                 } if generation == self.generation => {
-                    self.record_structure(page_index, items);
+                    self.record_structure(page_index, items, references);
                     ctx.request_repaint();
                 }
                 PdfEvent::AnchorText {
