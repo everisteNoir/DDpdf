@@ -206,8 +206,14 @@ impl DdPdfApp {
         page: usize,
         top: Option<f32>,
     ) {
-        let bounds = top.map_or([0.0, 0.0, 1.0, 0.3], |top| {
-            [0.0, (top - 0.01).max(0.0), 1.0, (top + 0.14).min(1.0)]
+        // What the document has there, else a band of the page from that height.
+        let known = match (&self.document_path, top) {
+            (Some(path), Some(top)) => self.structure.spot_at(path, page, top),
+            _ => None,
+        };
+        let bounds = known.unwrap_or_else(|| match top {
+            Some(top) => [0.05, (top - 0.01).max(0.0), 0.95, (top + 0.09).min(1.0)],
+            None => [0.0, 0.0, 1.0, 0.25],
         });
         match self.peek_texture(page, bounds) {
             Some(texture) => {

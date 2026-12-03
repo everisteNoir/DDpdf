@@ -10,6 +10,9 @@
 - **Fix:** the boxes around mentions were shifted from the text; they now follow the position of each character. A heading whose number and title are set apart ("2" … "Preliminaries") is found.
 - **Outline for PDFs that have bookmarks.** A bookmark whose heading is numbered in the text shows the number ("Giới thiệu" → "1.1. Giới thiệu"). A stretch of 60 or more pages with no bookmark at all (book with bookmarks only for the solutions at the back) is filled with the sections found in the text. The Outline view now reads every page for this.
 - **More headings found.** Numbered titles in the size of the text ("1.2 Simple iteration", "3. A generalization of …"), numbered running heads for books that show nothing else, and sections whose number stands apart from the title. Guesses at sections must follow the order of the chapter, so numbered exercises are not listed.
+- **More references found.** A number in brackets with no word before it ("(12.45)", "by (1) and (2)") links to the equation of that number; an equation numbered at the end of its own line ("… , (1.9)") is found; "Chapter 4" links to a chapter heading numbered "4" (also one that is only in the running head).
+- **Take a peek on the PDF's own links** now shows the entry, statement or equation that starts at the place the link lands, instead of a wide part of the page.
+- **Structure view no longer lists sections** (they are in the Outline view).
 - The stored index has a new format, so a document is read once more.
 
 ## Unreleased — Magnifier

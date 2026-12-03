@@ -280,7 +280,14 @@ impl<'a> Index<'a> {
                     .entry((item.kind, number))
                     .or_default()
                     .push(here);
-                if item.kind == Kind::Section && is_chapter_label(&item.label) {
+                // "Chapter 4", or a heading numbered "4" alone, is a chapter.
+                if item.kind == Kind::Section
+                    && (is_chapter_label(&item.label)
+                        || (item.depth == 1
+                            && !number.contains('.')
+                            && (item.confidence == Confidence::High
+                                || item.method == crate::math::structure::Method::RunningHead)))
+                {
                     index.chapters.entry(number).or_default().push(here);
                 }
             }

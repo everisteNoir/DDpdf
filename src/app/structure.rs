@@ -288,8 +288,6 @@ impl StructureState {
         let Some(document) = self.documents.get(path) else {
             return Vec::new();
         };
-        let running = document.running_heads();
-        let mut started = HashSet::new();
         let mut found = Vec::new();
         for (page, entry) in document.pages.iter().enumerate() {
             let PageStructure::Items(items) = entry else {
@@ -301,12 +299,8 @@ impl StructureState {
                 let hidden = correction.is_some_and(|c| c.hidden);
                 let confirmed = correction.is_some_and(|c| c.confirmed);
                 let candidate = item.confidence == Confidence::Low && !confirmed;
-                // The first page with such a label is where the section starts.
-                if item.kind == Kind::Section
-                    && !confirmed
-                    && running.contains(item.label.as_str())
-                    && !started.insert(item.label.as_str())
-                {
+                // Sections are in the Outline view, not here.
+                if kind == Kind::Section {
                     continue;
                 }
                 if (hidden && !self.filter.hidden)
@@ -573,6 +567,31 @@ impl StructureState {
                 .and_then(|found| found.entries.get(index))
                 .map(|entry| (format!("Reference [{}]", entry.number), page, entry.bounds)),
         }
+    }
+
+    /// What the document has at about `top` (a share of the page from the
+    /// top) on `page`: the statement, entry of the references or numbered
+    /// equation that starts there, for a link of the PDF that names a height.
+    pub(in crate::app) fn spot_at(&self, path: &Path, page: usize, top: f32) -> Option<[f32; 4]> {
+        let document = self.documents.get(path)?;
+        let mut found: Vec<[f32; 4]> = Vec::new();
+        if let Some(PageStructure::Items(items)) = document.pages.get(page) {
+            found.extend(
+                items
+                    .iter()
+                    .filter(|item| item.kind != Kind::Section)
+                    .map(|item| item.bounds),
+            );
+        }
+        if let Some(references) = document.references.get(page) {
+            found.extend(references.entries.iter().map(|entry| entry.bounds));
+            found.extend(references.equations.iter().map(|label| label.bounds));
+        }
+        // A destination sits a little above what it names.
+        found
+            .into_iter()
+            .filter(|bounds| bounds[1] >= top - 0.03 && bounds[1] <= top + 0.06)
+            .min_by(|a, b| (a[1] - top).abs().total_cmp(&(b[1] - top).abs()))
     }
 
     /// Keeps a statement on screen; the same place is kept once and the
@@ -982,27 +1001,32 @@ mod tests {
     }
 
     #[test]
-    fn a_section_label_on_many_pages_is_a_running_head() {
+    fn sections_are_not_listed_in_the_structure_view_but_are_in_the_contents() {
         let path = Path::new("book.pdf");
         let head = |page| item(Kind::Section, page, 0.02, Confidence::High);
         let mut pages: Vec<PageStructure> = (0..4)
             .map(|page| {
                 PageStructure::Items(vec![MathItem {
                     label: "CHAPTER 1".to_owned(),
+                    number: None,
                     ..head(page)
                 }])
             })
             .collect();
         pages.push(PageStructure::Items(vec![MathItem {
             label: "2.1 Groups".to_owned(),
+            number: None,
             ..head(4)
         }]));
         let state = state_with(path, pages);
-        // The first page keeps the label, the repeats go.
-        assert_eq!(
-            state.visible(path),
-            vec![ItemRef { page: 0, index: 0 }, ItemRef { page: 4, index: 0 }]
-        );
+        assert!(state.visible(path).is_empty());
+        // In the contents the repeats of a running head go.
+        let pages: Vec<Option<usize>> = state
+            .contents(path)
+            .iter()
+            .map(|entry| entry.page_index)
+            .collect();
+        assert_eq!(pages, vec![Some(0), Some(4)]);
     }
 
     #[test]

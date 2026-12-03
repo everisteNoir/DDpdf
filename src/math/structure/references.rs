@@ -98,8 +98,29 @@ pub fn find_references(page: &ExtractedPage, items: &[MathItem]) -> PageReferenc
             if has_leader_dots(&text) {
                 continue;
             }
+            let labels = found.equations.len();
             equation_label(page, &all_lines, line, &text, &mut found.equations);
+            let before = found.mentions.len();
             mentions(page, line, &text, items, &mut found.mentions);
+            // The number that ends an equation's line is its label, not a mention.
+            if found.equations.len() > labels {
+                let label = &found.equations[labels];
+                let own = label.number.clone();
+                let inside = label.bounds;
+                let mut index = before;
+                while index < found.mentions.len() {
+                    let mention = &found.mentions[index];
+                    if mention.target == Target::Equation
+                        && mention.number == own
+                        && mention.bounds[0] >= inside[0]
+                        && mention.bounds[2] <= inside[2] + 1e-4
+                    {
+                        found.mentions.remove(index);
+                    } else {
+                        index += 1;
+                    }
+                }
+            }
             citations(page, line, &text, &found.entries, &mut found.mentions);
         }
     }
@@ -578,6 +599,7 @@ fn mentions(
     let folded: Vec<char> = folded.chars().collect();
     let line_box = normalise(line.bounds, page);
     let first_visible = chars.iter().position(|c| !c.is_whitespace()).unwrap_or(0);
+    let mut covered: Vec<(usize, usize)> = Vec::new();
     let mut index = 0;
     while index < folded.len() {
         let word_start = index == 0 || !folded[index - 1].is_alphanumeric();
@@ -630,6 +652,7 @@ fn mentions(
             numbers.push((next_number, tail, next_end));
             tail = next_end;
         }
+        covered.push((begin, tail));
         if !is_label && !heading_like {
             for (number, from, to) in numbers {
                 let shown = if from == begin {
@@ -654,6 +677,51 @@ fn mentions(
             }
         }
         index += length.max(1);
+    }
+    bare_equations(page, line, &chars, &covered, out);
+}
+
+/// "(12.45)" and "(1)" in running text, with no word before: a number in
+/// brackets that names a numbered equation, if the document has one (a number
+/// that names nothing is not shown).
+fn bare_equations(
+    page: &ExtractedPage,
+    line: &TextLine,
+    chars: &[char],
+    covered: &[(usize, usize)],
+    out: &mut Vec<Reference>,
+) {
+    let first_visible = chars.iter().position(|c| !c.is_whitespace()).unwrap_or(0);
+    for open in 0..chars.len() {
+        if chars[open] != '(' || open == first_visible {
+            continue;
+        }
+        // "f(1)", "x(2)": a call or an index, not a citation.
+        if open > 0 && (chars[open - 1].is_alphanumeric() || chars[open - 1] == ')') {
+            continue;
+        }
+        let Some((number, used)) = reference_number(&chars[open + 1..]) else {
+            continue;
+        };
+        let close = open + 1 + used;
+        // Three digits at most: "(2019)" is a year.
+        if chars.get(close) != Some(&')')
+            || (!number.contains('.') && number.chars().filter(char::is_ascii_digit).count() > 3)
+            || chars
+                .get(close + 1)
+                .is_some_and(|next| next.is_alphanumeric())
+            || covered.iter().any(|(from, to)| open >= *from && open < *to)
+        {
+            continue;
+        }
+        out.push(Reference {
+            target: Target::Equation,
+            number,
+            page: page.page_index,
+            bounds: normalise(chars_box(line, open, close + 1), page),
+            text: chars[open..=close].iter().collect(),
+            context: context_of(chars, open, close + 1),
+        });
     }
 }
 
@@ -692,6 +760,10 @@ fn equation_label(
     out: &mut Vec<EquationLabel>,
 ) {
     let chars: Vec<char> = text.trim().chars().collect();
+    if chars.last() == Some(&')') && chars.first() != Some(&'(') {
+        trailing_equation_label(page, line, text, out);
+        return;
+    }
     if chars.first() != Some(&'(') || chars.last() != Some(&')') {
         return;
     }
@@ -726,6 +798,49 @@ fn equation_label(
         page: page.page_index,
         bounds: normalise(bounds, page),
         text: equation.text().trim().chars().take(TEXT_CHARS).collect(),
+    });
+}
+
+/// "k0(ε) ≤ + 1 , (1.9)": the equation and its number come as one line when
+/// the number is set apart from the equation by a wide space and stands at the
+/// right edge (a "(1.5)" that ends a line of prose has no such space).
+fn trailing_equation_label(
+    page: &ExtractedPage,
+    line: &TextLine,
+    text: &str,
+    out: &mut Vec<EquationLabel>,
+) {
+    let chars: Vec<char> = text.chars().collect();
+    let Some(open) = chars.iter().rposition(|c| *c == '(') else {
+        return;
+    };
+    let inner = &chars[open + 1..chars.len() - 1];
+    let Some((number, used)) = reference_number(inner) else {
+        return;
+    };
+    let Some(before) = chars[..open].iter().rposition(|c| !c.is_whitespace()) else {
+        return;
+    };
+    if used != inner.len() || open == 0 || !chars[open - 1].is_whitespace() {
+        return;
+    }
+    let label = chars_box(line, open, chars.len());
+    let previous = chars_box(line, before, before + 1);
+    let height = (line.bounds[3] - line.bounds[1]).max(1.0);
+    if label[0] - previous[2] < 2.0 * height || normalise(label, page)[2] < 0.75 {
+        return;
+    }
+    out.push(EquationLabel {
+        number,
+        page: page.page_index,
+        bounds: normalise(line.bounds, page),
+        text: chars[..=before]
+            .iter()
+            .collect::<String>()
+            .trim()
+            .chars()
+            .take(TEXT_CHARS)
+            .collect(),
     });
 }
 
@@ -802,6 +917,25 @@ mod tests {
         // The box covers the mention, on the page.
         let [x0, _, x1, _] = refs.mentions[0].bounds;
         assert!(x0 > 0.1 && x1 > x0 && x1 < 0.5, "{x0} {x1}");
+    }
+
+    #[test]
+    fn a_bracketed_number_with_no_word_before_it_is_an_equation_mention() {
+        let refs = found(&[(
+            "we obtain (12.45) and by (1) and (2) in 2019 (2019) with f(3) done",
+            50.0,
+            200.0,
+        )]);
+        let numbers: Vec<&str> = refs
+            .mentions
+            .iter()
+            .filter(|m| m.target == Target::Equation)
+            .map(|m| m.number.as_str())
+            .collect();
+        // Not a year, not a call, and "Equation (5)" is counted once.
+        assert_eq!(numbers, ["12.45", "1", "2"]);
+        let once = found(&[("see Equation (5) here", 50.0, 200.0)]);
+        assert_eq!(once.mentions.len(), 1);
     }
 
     #[test]
