@@ -24,6 +24,7 @@ use self::backend::{create_engine, PdfDocumentBackend};
 use self::document::unique_attachment_path;
 
 pub use self::document::safe_attachment_filename;
+pub use self::search::SearchScope;
 pub use self::types::{
     AttachmentInfo, Band, ColorOptionsKey, ContentBounds, CropKey, OutlineEntry, PdfEvent,
     PdfLinkArea, PdfLinkTarget, PdfRenderRequest, PdfTileSpec, SearchHit, SignatureInfo, MAX_BANDS,

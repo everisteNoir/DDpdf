@@ -12,7 +12,7 @@ mod text;
 
 use self::cache::BoundedCache;
 use super::backend::{PdfDocumentBackend, PdfEngine, RenderedPage};
-use super::search::SearchQuery;
+use super::search::{SearchQuery, SearchScope};
 use super::{
     AttachmentInfo, ContentBounds, OutlineEntry, PdfLinkArea, PdfRenderRequest, SearchHit,
     SignatureInfo,
@@ -313,8 +313,14 @@ impl PdfDocumentBackend for HayroDocument<'_> {
             .flatten()
     }
 
-    fn search(&self, query: &str, match_case: bool, whole_word: bool) -> Vec<SearchHit> {
-        let Some(query) = SearchQuery::new(query, match_case, whole_word) else {
+    fn search(
+        &self,
+        query: &str,
+        match_case: bool,
+        whole_word: bool,
+        scope: SearchScope,
+    ) -> Vec<SearchHit> {
+        let Some(query) = SearchQuery::new(query, match_case, whole_word, scope) else {
             return Vec::new();
         };
         let mut hits = Vec::new();

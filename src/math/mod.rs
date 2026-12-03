@@ -5,6 +5,7 @@
 //! reading order (see `extract`). It is not tied to any view of the document.
 
 mod extract;
+pub mod formula;
 mod model;
 pub mod structure;
 
