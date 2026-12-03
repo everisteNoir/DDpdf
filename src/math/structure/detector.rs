@@ -16,6 +16,9 @@ const MAX_HEADING_CHARS: usize = 100;
 const EVIDENCE_CHARS: usize = 120;
 /// How far a parenthesised title or "Proof of ..." may reach.
 const TITLE_REACH: usize = 80;
+/// Headings this close to the top or bottom edge of a page (as a share of
+/// its height) are running heads and feet.
+const RUNNING_EDGE: f32 = 0.06;
 
 struct Statement {
     kind: Kind,
@@ -32,7 +35,7 @@ struct Statement {
 pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
     let body = body_size(page);
     let mut items = Vec::new();
-    for block in &page.blocks {
+    for (block_index, block) in page.blocks.iter().enumerate() {
         let texts: Vec<String> = block.lines.iter().map(TextLine::text).collect();
         // Where statements begin: the first line, or a later line only when
         // the label is unmistakable (a lower-confidence one is likely a
@@ -48,7 +51,14 @@ pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
         // which is indented, unlike a continuation.
         if let (Some((0, first)), [line, next, ..]) = (starts.first_mut(), block.lines.as_slice()) {
             let flush = (line.bounds[0] - next.bounds[0]).abs() < 0.5 * body.max(1.0);
-            if first.weak_stop && flush {
+            // The block before it, in reading order, ends in the middle of a
+            // sentence (or there is none on this page): this one continues it.
+            let continues = block_index == 0
+                || page.blocks[block_index - 1]
+                    .lines
+                    .last()
+                    .is_some_and(|last| !ends_sentence(&last.text()));
+            if first.weak_stop && flush && continues {
                 first.confidence = first.confidence.min(Confidence::Medium);
             }
         }
@@ -138,6 +148,11 @@ fn parse_statement(text: &str) -> Option<Statement> {
     let keyword_end = origin.get(keyword_length).copied().unwrap_or(chars.len());
     let keyword: String = chars[first..keyword_end].iter().collect();
     let keyword = keyword.trim_end().to_owned();
+    // A label is capitalised; a lower-case word at the start of a line is a
+    // sentence broken across lines.
+    if !keyword.chars().next().is_some_and(char::is_uppercase) {
+        return None;
+    }
     let rest = &chars[keyword_end..];
     if has_leader_dots(rest) {
         return None;
@@ -171,7 +186,15 @@ fn parse_statement(text: &str) -> Option<Statement> {
     }
     // No number: "Proof.", "Remark:", "Proof of Theorem 2.1."
     let terminated = after_space.first().is_some_and(|c| is_terminator(*c));
+    // "Định lý Leibniz: ..." names the statement instead of numbering it.
+    let named =
+        if gap && kind != Kind::Proof && after_space.first().is_some_and(|c| c.is_uppercase()) {
+            named_statement(after_space)
+        } else {
+            None
+        };
     let confidence = match after_space.first() {
+        _ if named.is_some() => Some(Confidence::Medium),
         None => Some(Confidence::Medium),
         Some(_) if terminated => Some(Confidence::High),
         Some('(') => Some(Confidence::Medium),
@@ -183,10 +206,18 @@ fn parse_statement(text: &str) -> Option<Statement> {
         kind,
         label: keyword,
         number: None,
-        title: None,
+        title: named,
         confidence,
         weak_stop: false,
     })
+}
+
+/// Whether `text` ends the way a finished sentence or formula line does.
+fn ends_sentence(text: &str) -> bool {
+    text.trim_end()
+        .chars()
+        .last()
+        .is_some_and(|c| matches!(c, '.' | ':' | '?' | '!' | ')' | ']' | '}' | '□' | '∎'))
 }
 
 fn is_terminator(c: char) -> bool {
@@ -206,6 +237,18 @@ fn has_leader_dots(chars: &[char]) -> bool {
 
 /// "of Theorem 2.1." or "của Định lý 2." after "Proof": a candidate when a
 /// full stop closes it soon.
+/// The name in "Leibniz: ..." or "Menelaus (đảo): ...": a few words, the
+/// first capitalised, closed by a colon before any other punctuation.
+fn named_statement(chars: &[char]) -> Option<String> {
+    let colon = chars.iter().take(TITLE_REACH).position(|c| *c == ':')?;
+    let name: String = chars[..colon].iter().collect();
+    let name = name.trim();
+    let plain = name.chars().all(|c| {
+        c.is_alphanumeric() || c.is_whitespace() || matches!(c, '-' | '\'' | '’' | '(' | ')')
+    });
+    (plain && !name.is_empty() && name.split_whitespace().count() <= 6).then(|| name.to_owned())
+}
+
 fn proof_of(chars: &[char]) -> Option<Confidence> {
     let (folded, _) = fold_with_origin(&chars.iter().collect::<String>());
     let of = folded.starts_with("of ") || folded.starts_with("cua ");
@@ -286,6 +329,11 @@ fn heading(
     let line = block.lines.first()?;
     let text = texts.first()?.trim();
     if text.chars().count() > MAX_HEADING_CHARS {
+        return None;
+    }
+    // A running head or foot repeats on every page; it is not a section.
+    let [_, top, _, bottom] = normalised(line.bounds, page);
+    if top < RUNNING_EDGE || bottom > 1.0 - RUNNING_EDGE {
         return None;
     }
     let size = line
@@ -491,6 +539,17 @@ mod tests {
         assert_eq!(item.kind, Kind::Proof);
         let item = one("Bổ đề 3. Nếu a chia hết b.").expect("item");
         assert_eq!(item.kind, Kind::Lemma);
+    }
+
+    #[test]
+    fn a_named_statement_without_a_number_is_a_medium_match() {
+        let item = one("Định lý Leibniz: Gọi G là trọng tâm tam giác ABC.").expect("item");
+        assert_eq!(item.kind, Kind::Theorem);
+        assert_eq!(item.title.as_deref(), Some("Leibniz"));
+        assert_eq!(item.confidence, Confidence::Medium);
+        // A sentence that merely starts with the word is not one.
+        assert!(one("Định lý đảo của định lý Desargues được phát biểu như sau: Cho").is_none());
+        assert!(one("Theorem Let G be a group, then the order of a subgroup: divides").is_none());
     }
 
     #[test]

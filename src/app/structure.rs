@@ -8,12 +8,15 @@
 use crate::app::structure_store::{self, Correction, Corrections, StoredPage};
 use crate::app::*;
 use crate::math::structure::{Confidence, Kind, MathItem};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// Pages asked for per frame at most; the worker's background queue is small.
 const PAGES_PER_FRAME: usize = 2;
 /// Pages outstanding at once.
 const MAX_OUTSTANDING: usize = 3;
+/// A section label on this many pages is a running head.
+const RUNNING_HEAD_PAGES: usize = 3;
 /// Results are written at most this often while pages are read.
 const SAVE_EVERY: Duration = Duration::from_secs(3);
 
@@ -55,6 +58,24 @@ impl DocumentStructure {
             self.unsaved = false;
             self.saved_at = Some(Instant::now());
         }
+    }
+
+    /// Section labels that come back on several pages: running heads, which
+    /// the page-by-page detector cannot tell from a section.
+    fn running_heads(&self) -> HashSet<&str> {
+        let mut pages_of: HashMap<&str, usize> = HashMap::new();
+        for page in &self.pages {
+            if let PageStructure::Items(items) = page {
+                for item in items.iter().filter(|item| item.kind == Kind::Section) {
+                    *pages_of.entry(item.label.as_str()).or_default() += 1;
+                }
+            }
+        }
+        pages_of
+            .into_iter()
+            .filter(|(_, count)| *count >= RUNNING_HEAD_PAGES)
+            .map(|(label, _)| label)
+            .collect()
     }
 
     /// Pages not read yet, or being read.
@@ -151,6 +172,8 @@ impl StructureState {
         let Some(document) = self.documents.get(path) else {
             return Vec::new();
         };
+        let running = document.running_heads();
+        let mut started = HashSet::new();
         let mut found = Vec::new();
         for (page, entry) in document.pages.iter().enumerate() {
             let PageStructure::Items(items) = entry else {
@@ -162,6 +185,14 @@ impl StructureState {
                 let hidden = correction.is_some_and(|c| c.hidden);
                 let confirmed = correction.is_some_and(|c| c.confirmed);
                 let candidate = item.confidence == Confidence::Low && !confirmed;
+                // The first page with such a label is where the section starts.
+                if item.kind == Kind::Section
+                    && !confirmed
+                    && running.contains(item.label.as_str())
+                    && !started.insert(item.label.as_str())
+                {
+                    continue;
+                }
                 if (hidden && !self.filter.hidden)
                     || (candidate && !self.filter.candidates)
                     || self.filter.kind.is_some_and(|wanted| wanted != kind)
@@ -429,6 +460,30 @@ mod tests {
         assert_eq!(state.visible(path).len(), 1);
         state.filter.hidden = true;
         assert_eq!(state.visible(path).len(), 2);
+    }
+
+    #[test]
+    fn a_section_label_on_many_pages_is_a_running_head() {
+        let path = Path::new("book.pdf");
+        let head = |page| item(Kind::Section, page, 0.02, Confidence::High);
+        let mut pages: Vec<PageStructure> = (0..4)
+            .map(|page| {
+                PageStructure::Items(vec![MathItem {
+                    label: "CHAPTER 1".to_owned(),
+                    ..head(page)
+                }])
+            })
+            .collect();
+        pages.push(PageStructure::Items(vec![MathItem {
+            label: "2.1 Groups".to_owned(),
+            ..head(4)
+        }]));
+        let state = state_with(path, pages);
+        // The first page keeps the label, the repeats go.
+        assert_eq!(
+            state.visible(path),
+            vec![ItemRef { page: 0, index: 0 }, ItemRef { page: 4, index: 0 }]
+        );
     }
 
     #[test]
