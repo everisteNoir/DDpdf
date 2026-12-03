@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — Bibliography and contents
+
+- **Citations are links.** A bracketed number in the text (`[12]`, `[3, 5, 7]`, `[4–6]`; each number of a list is its own link) is underlined when it names an entry of the list of references, and works like the other references: rest on it to see the entry as printed, click to go there, right-click to pin. Entries are recognised as lines that begin `[12]`, or `12.` (also when the number stands apart from the text, as in some journals) with the lines that go on from them. A numbered list counts as a list of references when it is under a heading such as *References* or its entries carry years, so lists of exercises are not taken for one. Two-number brackets (`[0, 1]`, `[1, 2]`) and indices (`x[1]`) are left alone, since they are intervals and indices as often as citations. When a book has a list of references for each chapter, a number links to the next list after the mention (dashed underline).
+- **Contents for documents without an outline.** The Outline view of a PDF that has no bookmarks shows the sections found in the text instead (the same ones as in Structure), with the page of each; click to go there. All pages are read for it, as for the Structure view, and a counter shows how far.
+- **Fix:** the page number in the bar at the bottom of the window sat higher than the "/ 10" beside it; it is now centred.
+- The stored index has a new format, so a document is read once more.
+
 ## Unreleased — Magnifier
 
 - **Magnifier.** A third tool beside *Select text* and *Hand* (or press `M`): hold the mouse button on a page and a lens around the pointer enlarges what is under it; let go and it goes away. The lens shows a fresh render of that part of the page, so small print and formulas are sharp, not stretched pixels. Ctrl + mouse wheel (or a pinch) changes the enlargement while the lens is held. Settings → *Magnifier*: lens size, enlargement (3× by default) and round or rectangular.

@@ -11,8 +11,8 @@ mod labels;
 mod references;
 
 pub use self::detector::{detect_page, has_text};
-pub use self::graph::{Basis, Graph, Loc, PageView, Resolution, Spot};
-pub use self::references::{find_references, PageReferences};
+pub use self::graph::{Basis, Citation, Graph, Loc, PageView, Resolution, Spot};
+pub use self::references::{find_references, PageReferences, Target};
 
 use serde::{Deserialize, Serialize};
 

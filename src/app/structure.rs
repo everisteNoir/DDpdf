@@ -271,6 +271,47 @@ impl StructureState {
         }
     }
 
+    /// The sections found in the text, as the entries of a table of contents,
+    /// for a document that has no outline of its own.
+    pub(in crate::app) fn contents(&self, path: &Path) -> Vec<OutlineEntry> {
+        let Some(document) = self.documents.get(path) else {
+            return Vec::new();
+        };
+        let running = document.running_heads();
+        let mut started = HashSet::new();
+        let mut found = Vec::new();
+        for (page, entry) in document.pages.iter().enumerate() {
+            let PageStructure::Items(items) = entry else {
+                continue;
+            };
+            for item in items {
+                let correction = document.corrections.get(&item.id());
+                let kind = correction.and_then(|c| c.kind).unwrap_or(item.kind);
+                let confirmed = correction.is_some_and(|c| c.confirmed);
+                if kind != Kind::Section
+                    || correction.is_some_and(|c| c.hidden)
+                    || (item.confidence == Confidence::Low && !confirmed)
+                {
+                    continue;
+                }
+                // A heading repeated at the top of many pages is one section.
+                if item.kind == Kind::Section
+                    && !confirmed
+                    && running.contains(item.label.as_str())
+                    && !started.insert(item.label.as_str())
+                {
+                    continue;
+                }
+                found.push(OutlineEntry {
+                    title: item.label.clone(),
+                    page_index: Some(page),
+                    depth: usize::from(item.depth),
+                });
+            }
+        }
+        found
+    }
+
     /// The relations between the objects read so far, built when asked for and
     /// kept until another page is read.
     pub(in crate::app) fn graph(&mut self, path: &Path) -> Option<std::rc::Rc<Graph>> {
@@ -321,6 +362,10 @@ impl StructureState {
                 .references(path, page)
                 .and_then(|found| found.equations.get(index))
                 .map(|label| (format!("Equation ({})", label.number), page, label.bounds)),
+            Spot::Entry { page, index } => self
+                .references(path, page)
+                .and_then(|found| found.entries.get(index))
+                .map(|entry| (format!("Reference [{}]", entry.number), page, entry.bounds)),
         }
     }
 
@@ -405,10 +450,19 @@ impl DdPdfApp {
             && self.page_count > 0
     }
 
+    /// The Structure view is on screen, or the Outline view is standing in
+    /// with contents found in the text: both need every page.
     fn structure_view_open(&self) -> bool {
         self.settings.show_sidebar
             && !self.settings.sidebar_collapsed
-            && self.settings.sidebar_mode == SidebarMode::Structure
+            && (self.settings.sidebar_mode == SidebarMode::Structure || self.contents_shown())
+    }
+
+    /// The Outline view is open on a document that has no outline.
+    pub(in crate::app) fn contents_shown(&self) -> bool {
+        self.settings.sidebar_mode == SidebarMode::Outline
+            && self.details_loaded_mask & DETAILS_OUTLINE != 0
+            && self.outline.is_empty()
     }
 
     /// How many pages each side of the reading position are read now: all of
@@ -556,6 +610,32 @@ mod tests {
             },
         );
         state
+    }
+
+    #[test]
+    fn contents_are_the_sound_sections_in_reading_order() {
+        let path = Path::new("book.pdf");
+        let mut deep = item(Kind::Section, 2, 0.3, Confidence::Medium);
+        deep.depth = 2;
+        let state = state_with(
+            path,
+            vec![
+                PageStructure::Items(vec![
+                    item(Kind::Section, 0, 0.1, Confidence::High),
+                    item(Kind::Theorem, 0, 0.4, Confidence::High),
+                ]),
+                // A guess at a heading is not listed; nor is a page not read.
+                PageStructure::Items(vec![item(Kind::Section, 1, 0.1, Confidence::Low)]),
+                PageStructure::Items(vec![deep]),
+                PageStructure::Unknown,
+            ],
+        );
+        let entries = state.contents(path);
+        let pages: Vec<Option<usize>> = entries.iter().map(|entry| entry.page_index).collect();
+        assert_eq!(pages, vec![Some(0), Some(2)]);
+        assert_eq!(entries[0].title, "Section 0");
+        assert_eq!((entries[0].depth, entries[1].depth), (0, 2));
+        assert!(state.contents(Path::new("other.pdf")).is_empty());
     }
 
     #[test]

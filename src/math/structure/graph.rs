@@ -27,6 +27,11 @@ pub enum Spot {
         page: usize,
         index: usize,
     },
+    /// The `index`-th entry of the list of references on a page.
+    Entry {
+        page: usize,
+        index: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -252,6 +257,7 @@ struct Index<'a> {
     by_kind: HashMap<(Kind, &'a str), Vec<Loc>>,
     chapters: HashMap<&'a str, Vec<Loc>>,
     equations: HashMap<&'a str, Vec<Spot>>,
+    entries: HashMap<&'a str, Vec<Spot>>,
 }
 
 impl<'a> Index<'a> {
@@ -261,6 +267,7 @@ impl<'a> Index<'a> {
             by_kind: HashMap::new(),
             chapters: HashMap::new(),
             equations: HashMap::new(),
+            entries: HashMap::new(),
         };
         for (page, view) in pages.iter().enumerate() {
             for (at, item) in view.items.iter().enumerate() {
@@ -283,6 +290,13 @@ impl<'a> Index<'a> {
                     .entry(label.number.as_str())
                     .or_default()
                     .push(Spot::Equation { page, index: at });
+            }
+            for (at, entry) in view.references.entries.iter().enumerate() {
+                index
+                    .entries
+                    .entry(entry.number.as_str())
+                    .or_default()
+                    .push(Spot::Entry { page, index: at });
             }
         }
         index
@@ -316,6 +330,7 @@ impl<'a> Index<'a> {
             Target::Section => items(self.by_kind.get(&(Kind::Section, number))),
             Target::Chapter => items(self.chapters.get(number)),
             Target::Equation => self.equations.get(number).cloned().unwrap_or_default(),
+            Target::Citation => self.entries.get(number).cloned().unwrap_or_default(),
         };
         match spots.as_slice() {
             [] => Resolution::Unresolved,
@@ -351,10 +366,23 @@ impl<'a> Index<'a> {
         page: usize,
         top: f32,
     ) -> Option<Spot> {
+        // Several lists of references (one for each chapter): the next one
+        // after the mention, or failing that the last before it.
+        if spots.iter().all(|spot| matches!(spot, Spot::Entry { .. })) {
+            let page_of = |spot: &Spot| match spot {
+                Spot::Entry { page, .. } => *page,
+                _ => 0,
+            };
+            return spots
+                .iter()
+                .find(|spot| page_of(spot) >= page)
+                .or(spots.last())
+                .copied();
+        }
         let here = self.section_at(page, top)?;
         let section_of = |spot: &Spot| match spot {
             Spot::Item(loc) => sections.get(loc).copied(),
-            Spot::Equation { .. } => None,
+            Spot::Equation { .. } | Spot::Entry { .. } => None,
         };
         let same: Vec<&Spot> = spots
             .iter()
@@ -444,6 +472,7 @@ mod tests {
                 mention(Target::Statement(Kind::Theorem), "9.9", 2, 0.5, 0.3),
             ],
             equations: Vec::new(),
+            entries: Vec::new(),
         };
         let third = vec![item(Kind::Remark, "3", 2, 0.05)];
         let pages = [
@@ -505,6 +534,7 @@ mod tests {
                 mention(Target::Statement(Kind::Example), "5", 1, 0.7, 0.3),
             ],
             equations: Vec::new(),
+            entries: Vec::new(),
         };
         let none = PageReferences::default();
         let third = vec![item(Kind::Remark, "9", 2, 0.1)];
@@ -539,6 +569,7 @@ mod tests {
                 mention(Target::Section, "2", 0, 0.85, 0.3),
             ],
             equations: Vec::new(),
+            entries: Vec::new(),
         };
         let pages = [PageView {
             items: &items,
@@ -572,10 +603,12 @@ mod tests {
         let equations = PageReferences {
             mentions: Vec::new(),
             equations: vec![label("2.7", 0), label("2.8", 0)],
+            entries: Vec::new(),
         };
         let cites = PageReferences {
             mentions: vec![mention(Target::Equation, "2.8", 1, 0.2, 0.3)],
             equations: Vec::new(),
+            entries: Vec::new(),
         };
         let no_items: Vec<MathItem> = Vec::new();
         let pages = [page(&no_items, &equations), page(&no_items, &cites)];
@@ -585,6 +618,64 @@ mod tests {
             Resolution::Resolved(Spot::Equation { page: 0, index: 1 })
         );
         assert_eq!(graph.citations[0].source, None);
+    }
+
+    #[test]
+    fn a_bracketed_number_resolves_to_the_entry_of_the_list_of_references() {
+        use crate::math::structure::references::BibEntry;
+        let entry = |number: &str, page: u32| BibEntry {
+            number: number.to_owned(),
+            page,
+            bounds: [0.1, 0.2, 0.9, 0.25],
+            text: String::new(),
+        };
+        let no_items: Vec<MathItem> = Vec::new();
+        let cites = PageReferences {
+            mentions: vec![
+                mention(Target::Citation, "2", 0, 0.3, 0.3),
+                mention(Target::Citation, "7", 0, 0.4, 0.3),
+            ],
+            ..PageReferences::default()
+        };
+        let list = PageReferences {
+            entries: vec![entry("1", 1), entry("2", 1)],
+            ..PageReferences::default()
+        };
+        let pages = [page(&no_items, &cites), page(&no_items, &list)];
+        let graph = Graph::new(&pages);
+        assert_eq!(
+            graph.citations[0].resolution,
+            Resolution::Resolved(Spot::Entry { page: 1, index: 1 })
+        );
+        assert!(!graph.citations[0].by_context);
+        // No entry 7: a bracketed number that is no citation.
+        assert_eq!(graph.citations[1].resolution, Resolution::Unresolved);
+
+        // One list of references for each chapter: the next one after the mention.
+        let late = PageReferences {
+            mentions: vec![mention(Target::Citation, "2", 2, 0.3, 0.3)],
+            ..PageReferences::default()
+        };
+        let again = PageReferences {
+            entries: vec![entry("2", 3)],
+            ..PageReferences::default()
+        };
+        let pages = [
+            page(&no_items, &cites),
+            page(&no_items, &list),
+            page(&no_items, &late),
+            page(&no_items, &again),
+        ];
+        let graph = Graph::new(&pages);
+        assert_eq!(
+            graph.citations[0].resolution,
+            Resolution::Resolved(Spot::Entry { page: 1, index: 1 })
+        );
+        assert_eq!(
+            graph.citations[2].resolution,
+            Resolution::Resolved(Spot::Entry { page: 3, index: 0 })
+        );
+        assert!(graph.citations[2].by_context);
     }
 
     #[test]
@@ -608,6 +699,7 @@ mod tests {
                 0.3,
             )],
             equations: Vec::new(),
+            entries: Vec::new(),
         };
         let pages = [PageView {
             items: &items,

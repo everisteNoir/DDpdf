@@ -437,12 +437,45 @@ impl DdPdfApp {
                     ui.label("Loading outline…");
                 });
             } else {
-                ui.label("This document has no outline/bookmarks.");
+                self.contents_from_text(ui);
             }
             return;
         }
+        let outline = self.outline.clone();
+        self.outline_entries(ui, outline);
+    }
+
+    /// A document with no outline: the sections found in its text instead.
+    fn contents_from_text(&mut self, ui: &mut egui::Ui) {
+        let Some(path) = self.document_path.clone() else {
+            ui.label("This document has no outline/bookmarks.");
+            return;
+        };
+        ui.label(
+            egui::RichText::new("No bookmarks in this file. Sections found in the text:")
+                .small()
+                .color(ui.visuals().weak_text_color()),
+        );
+        let (done, total) = self.structure.progress(&path);
+        if done < total {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.small(format!("Reading pages… {done} of {total}"));
+            });
+        }
+        let entries = self.structure.contents(&path);
+        if entries.is_empty() {
+            if done == total {
+                ui.label("No numbered sections were found.");
+            }
+            return;
+        }
+        self.outline_entries(ui, entries);
+    }
+
+    fn outline_entries(&mut self, ui: &mut egui::Ui, entries: Vec<OutlineEntry>) {
         egui::ScrollArea::vertical().show(ui, |ui| {
-            for (index, entry) in self.outline.clone().into_iter().enumerate() {
+            for (index, entry) in entries.iter().cloned().enumerate() {
                 ui.horizontal(|ui| {
                     ui.add_space((entry.depth.min(8) as f32) * 12.0);
                     if entry.depth > 0 {
@@ -456,9 +489,8 @@ impl DdPdfApp {
                         }
                     }
                 });
-                if index + 1 < self.outline.len() {
-                    let next_depth = self.outline[index + 1].depth;
-                    if next_depth < entry.depth {
+                if let Some(next) = entries.get(index + 1) {
+                    if next.depth < entry.depth {
                         ui.add_space(1.0);
                     }
                 }

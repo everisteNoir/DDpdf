@@ -213,7 +213,8 @@ impl DdPdfApp {
                     [width, 26.0],
                     egui::TextEdit::singleline(&mut self.page_field)
                         .id(field_id)
-                        .horizontal_align(egui::Align::Center),
+                        .horizontal_align(egui::Align::Center)
+                        .vertical_align(egui::Align::Center),
                 )
                 .on_hover_text("Page: type a number or a label such as iii or 12L, then Enter")
             })

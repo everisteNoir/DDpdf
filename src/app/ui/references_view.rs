@@ -187,7 +187,7 @@ impl DdPdfApp {
         ));
         if target.by_context {
             ui.small(
-                "The number is used more than once; this is the one in the same section or chapter.",
+                "The number is used more than once; this one was chosen by position (same section or chapter, or the next list of references).",
             );
         }
         ui.small("Click to go there · right-click to pin");

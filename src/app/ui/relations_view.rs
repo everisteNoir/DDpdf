@@ -4,7 +4,7 @@
 
 use crate::app::structure::ItemRef;
 use crate::app::*;
-use crate::math::structure::{Basis, Loc, Resolution, Spot};
+use crate::math::structure::{Basis, Loc, Resolution, Spot, Target};
 use std::path::Path;
 
 /// Links listed per group; a hub such as a basic lemma may be cited hundreds
@@ -136,6 +136,12 @@ impl DdPdfApp {
             else {
                 continue;
             };
+            // A bracketed number that names no entry is most likely not a citation.
+            if mention.target == Target::Citation
+                && !matches!(citation.resolution, Resolution::Resolved(_))
+            {
+                continue;
+            }
             let here = (citation.page, mention.bounds);
             let context = format!("…{}…", mention.context.trim());
             match &citation.resolution {
@@ -151,7 +157,7 @@ impl DdPdfApp {
                             },
                             if citation.by_context {
                                 format!(
-                                    "The number is used more than once; this is the only one in the same section or chapter. {context}"
+                                    "The number is used more than once; this one was chosen by position (same section or chapter, or the next list of references). {context}"
                                 )
                             } else {
                                 context
