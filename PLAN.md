@@ -299,6 +299,18 @@ Structure index, formula search, notes with anchors, explicit references with a 
 - [ ] Metrics on the local corpus: precision and recall per structure type, reference resolution accuracy, note-anchor recovery after re-reading, time to first result, peak memory.
 - [ ] A regression fixture for each reported detector bug, where licensing permits (`examples/make_corpus.rs`).
 
+## M9 — Web reader (exploration, planned)
+
+A static page that opens a PDF in the browser, with only recolouring (the colour modes of the app) and simple text search. Nothing is uploaded: the file is read, drawn and searched in the browser. It must not change the desktop app.
+
+- [ ] Prototype apart from the app: a separate crate (not a member of the app's workspace, so `Cargo.lock` and the app's build do not move) that opens a PDF with Hayro, draws a page, recolours it and searches its text, built for `wasm32-unknown-unknown`.
+- [ ] Measure before committing: size of the `.wasm` (gzip), time to the first page, time per page, and memory on a large document, in a desktop and a phone browser.
+- [ ] Fonts: the app replaces fonts that are not embedded with the system's; a browser cannot list them, so decide on a small bundled fallback set (and its size and licences).
+- [ ] If the numbers are good: split the engine (open, draw, recolour, extract text, search) into a crate with no egui and no operating system code, used by the app and by the web page. Its own pull request, with the app's tests unchanged.
+- [ ] Web page: open by picker or drop, scroll and zoom, colour mode, search with jump to the result, remembered settings in `localStorage`. No Structure view, notes or Windows features.
+- [ ] Single thread or a Web Worker instead of the PDF thread and the analysis threads; no use of the file system.
+- [ ] Release: static files on GitHub Pages, built by CI from a tag, with the licence notices.
+
 ## Architecture principles
 
 - Rust owns application state, UI, navigation, settings, input and color policies.
