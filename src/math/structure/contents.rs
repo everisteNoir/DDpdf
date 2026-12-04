@@ -59,43 +59,51 @@ pub fn place<'a>(
 
 /// The entries of a page, when it has enough of them to be a page of contents.
 pub fn contents_entries(page: &ExtractedPage, lines: &[&TextLine]) -> Vec<ContentsEntry> {
-    let mut found: Vec<ContentsEntry> = lines
-        .iter()
-        .filter_map(|line| {
-            let text = line.text();
-            // The page number can be a line of its own, at the right edge.
-            let mut entry = parse_entry(&text).or_else(|| {
-                let number = page_beside(lines, line)?;
-                parse_entry(&format!("{} {number}", text.trim_end()))
-            })?;
-            entry.top = normalise(line.bounds, page)[1];
+    let mut found: Vec<ContentsEntry> = rows(lines)
+        .into_iter()
+        .filter_map(|(top, text)| {
+            let mut entry = parse_entry(&text)?;
+            entry.top = normalise([0.0, top, 0.0, top], page)[1];
             Some(entry)
         })
         .collect();
     if found.len() < MIN_ENTRIES {
         found.clear();
     }
-    found.sort_by(|a, b| a.top.total_cmp(&b.top));
     found
 }
 
-/// The line to the right of `line` on its baseline, if all it says is a page.
-fn page_beside(lines: &[&TextLine], line: &TextLine) -> Option<String> {
-    let height = (line.bounds[3] - line.bounds[1]).max(1.0);
-    let middle = 0.5 * (line.bounds[1] + line.bounds[3]);
-    lines
-        .iter()
-        .filter(|other| {
-            other.bounds[0] >= line.bounds[2] - 1.0
-                && (0.5 * (other.bounds[1] + other.bounds[3]) - middle).abs() <= 0.5 * height
+/// The lines level with each other joined into rows, left to right: a
+/// contents page is often set as columns (number, title, page), and the
+/// extraction gives each column its own lines. Each row comes with its top.
+fn rows(lines: &[&TextLine]) -> Vec<(f32, String)> {
+    let mut sorted: Vec<&TextLine> = lines.to_vec();
+    sorted.sort_by(|a, b| (a.bounds[1] + a.bounds[3]).total_cmp(&(b.bounds[1] + b.bounds[3])));
+    let mut rows: Vec<(f32, f32, Vec<&TextLine>)> = Vec::new();
+    for line in sorted {
+        let middle = 0.5 * (line.bounds[1] + line.bounds[3]);
+        let height = (line.bounds[3] - line.bounds[1]).max(1.0);
+        match rows.last_mut() {
+            Some((anchor, size, row)) if (middle - *anchor).abs() <= 0.5 * size.min(height) => {
+                row.push(line)
+            }
+            _ => rows.push((middle, height, vec![line])),
+        }
+    }
+    rows.into_iter()
+        .map(|(_, _, mut row)| {
+            row.sort_by(|a, b| a.bounds[0].total_cmp(&b.bounds[0]));
+            let top = row
+                .iter()
+                .map(|line| line.bounds[1])
+                .fold(f32::MAX, f32::min);
+            let text: Vec<String> = row
+                .iter()
+                .map(|line| line.text().trim().to_owned())
+                .collect();
+            (top, text.join(" "))
         })
-        .map(|other| other.text().trim().to_owned())
-        .find(|text| {
-            !text.is_empty()
-                && text.len() <= 7
-                && (text.chars().all(|c| c.is_ascii_digit())
-                    || text.chars().all(|c| "ivxlcdm".contains(c)))
-        })
+        .collect()
 }
 
 fn parse_entry(text: &str) -> Option<ContentsEntry> {
