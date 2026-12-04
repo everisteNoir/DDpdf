@@ -1,0 +1,4 @@
+# The page needs a browser with WebAssembly SIMD (all current ones): it makes
+# the rasterizer two to three times faster.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]

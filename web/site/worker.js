@@ -5,6 +5,7 @@ let file = null; // the bytes of the open document, kept to recover from a trap
 let sizes = [];
 const texts = new Map(); // page -> normalized text, for search
 let searchId = 0;
+let opened = 0; // counts documents, so an old background pass stops
 
 async function load() {
   const response = await fetch('ddpdf.wasm');
@@ -27,13 +28,27 @@ async function recover() {
 // Lower case, without accents; "đ" becomes "d" so Vietnamese is found typed
 // with or without marks.
 function fold(text) {
-  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
+  return text.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
 }
 
-function pageText(index) {
+// The text of a page, once as it is and once folded, with the map from each
+// folded UTF-16 unit back to the character (code point) it came from.
+function pageText(index, withBoxes) {
   const ptr = wasm.page_text(index);
-  if (!ptr) return '';
-  return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, ptr, wasm.text_len()));
+  if (!ptr) return { raw: '', folded: '', map: new Int32Array(0), boxes: new Float32Array(0) };
+  const raw = new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, ptr, wasm.text_len()));
+  if (!withBoxes) return { raw, folded: fold(raw) }; // search needs no map
+  let folded = '';
+  const map = [];
+  let cp = 0;
+  for (const ch of raw) {
+    const f = fold(ch);
+    folded += f;
+    for (let i = 0; i < f.length; i++) map.push(cp);
+    cp++;
+  }
+  const boxes = withBoxes ? new Float32Array(wasm.memory.buffer, wasm.page_boxes(), wasm.box_count()).slice() : null;
+  return { raw, folded, map, boxes };
 }
 
 async function guarded(action, fallback) {
@@ -54,6 +69,7 @@ const handlers = {
     if (pages < 0) return { error: 'Could not open this PDF.' };
     sizes = [];
     for (let i = 0; i < pages; i++) sizes.push([wasm.page_size(i, 0), wasm.page_size(i, 1)]);
+    indexText(++opened);
     return { pages, sizes };
   },
   async render({ page, width, mode }) {
@@ -64,10 +80,51 @@ const handlers = {
     }, null);
     return pixels ? { pixels, width } : { error: 'render' };
   },
-  async text({ page }) {
-    return { text: await guarded(() => pageText(page), '') };
+  // The boxes of every match of `query` on a page, one list of line boxes
+  // (`[x0, y0, x1, y1]`, page points) for each match.
+  async highlights({ page, query }) {
+    const needle = fold(query.trim());
+    const matches = await guarded(() => {
+      const { folded, map, boxes } = pageText(page, true);
+      const found = [];
+      for (let at = folded.indexOf(needle); needle && at >= 0; at = folded.indexOf(needle, at + needle.length)) {
+        found.push(lineBoxes(boxes, map[at], map[at + needle.length - 1]));
+      }
+      return found;
+    }, []);
+    return { matches };
   },
 };
+
+// Joins the boxes of characters `first..last` into one box for each line.
+function lineBoxes(boxes, first, last) {
+  const lines = [];
+  for (let c = first; c <= last; c++) {
+    const [x0, y0, x1, y1] = boxes.subarray(c * 4, c * 4 + 4);
+    if (x1 <= x0 || y1 <= y0) continue; // a space or a break the text added
+    const line = lines[lines.length - 1];
+    const sameLine = line && Math.abs((line[1] + line[3]) / 2 - (y0 + y1) / 2) < (y1 - y0) / 2 && x0 < line[2] + (y1 - y0);
+    if (sameLine) {
+      line[0] = Math.min(line[0], x0);
+      line[1] = Math.min(line[1], y0);
+      line[2] = Math.max(line[2], x1);
+      line[3] = Math.max(line[3], y1);
+    } else lines.push([x0, y0, x1, y1]);
+  }
+  return lines;
+}
+
+// Reads the text of every page in the background, one page at a time between
+// other requests, so the first search finds it ready.
+async function indexText(id) {
+  for (let page = 0; page < sizes.length; page++) {
+    await new Promise((resolve) => setTimeout(resolve));
+    if (id !== opened) return;
+    if (texts.has(page)) continue;
+    const { raw, folded } = await guarded(() => pageText(page, false), { raw: '', folded: '' });
+    texts.set(page, { raw, folded });
+  }
+}
 
 // Search runs in slices so a new query can interrupt it.
 async function search({ id, query }) {
@@ -79,9 +136,8 @@ async function search({ id, query }) {
     if (searchId !== id) return;
     let text = texts.get(page);
     if (text === undefined) {
-      const raw = await guarded(() => pageText(page), '');
-      // Folding keeps lengths for the letters we meet, so offsets map back.
-      text = { raw, folded: fold(raw) };
+      const { raw, folded } = await guarded(() => pageText(page, false), { raw: '', folded: '' });
+      text = { raw, folded };
       texts.set(page, text);
     }
     let from = 0;

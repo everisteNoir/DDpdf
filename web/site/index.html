@@ -28,6 +28,10 @@
   #results button:hover { background: #e9f0ff; }
   #results .where { font-weight: 600; font-size: 12px; color: #335; }
   #results .snip { color: #444; font-size: 12px; margin-top: 2px; }
+  .hl { position: absolute; inset: 0; pointer-events: none; }
+  .mark { position: absolute; background: rgba(255, 208, 0, .38); border-radius: 2px; }
+  .mark.now { background: rgba(255, 110, 0, .5); outline: 2px solid #ff6e00; }
+  #matchinfo { font-size: 12px; min-width: 4em; }
   #welcome { margin: auto; text-align: center; color: #555; padding: 40px 20px; }
   #welcome.drag { outline: 3px dashed var(--accent); }
   #status { font-size: 12px; opacity: .8; }
@@ -50,6 +54,9 @@
   <span><input class="pageno" id="goto" value="1" inputmode="numeric"> / <span id="total">–</span></span>
   <span class="grow"></span>
   <input id="query" type="search" placeholder="Search text" disabled>
+  <button id="prev" title="Previous match (Shift+Enter)">▲</button>
+  <button id="next" title="Next match (Enter)">▼</button>
+  <span id="matchinfo"></span>
   <span id="status"></span>
 </header>
 <main>

@@ -15,7 +15,7 @@ use hayro::hayro_interpret::{
     BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps,
     InterpreterCache, InterpreterSettings, RenderContent, SoftMask, interpret_page,
 };
-use hayro::kurbo::{Affine, BezPath, Rect};
+use hayro::kurbo::{Affine, BezPath, Point, Rect};
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::peniko::ImageAlphaType;
 use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
@@ -28,8 +28,11 @@ struct State {
     render_cache: RenderCache<'static>,
     text_cache: InterpreterCache<'static>,
     settings: InterpreterSettings,
+    context: RenderContext,
+    resources: Resources,
     out: Vec<u8>,
     text: Vec<u8>,
+    boxes: Vec<f32>,
 }
 
 thread_local! {
@@ -74,8 +77,11 @@ pub unsafe extern "C" fn open(ptr: *mut u8, len: usize) -> i32 {
             render_cache: RenderCache::new(),
             text_cache: InterpreterCache::new(),
             settings: InterpreterSettings::default(),
+            context: RenderContext::new(1, 1),
+            resources: Resources::default(),
             out: Vec::new(),
             text: Vec::new(),
+            boxes: Vec::new(),
         });
     });
     pages
@@ -107,7 +113,8 @@ pub extern "C" fn render(index: usize, width: u32, mode: u32) -> *const u8 {
         let (page_w, page_h) = page.render_dimensions();
         let width = width.clamp(1, 4096);
         let height = ((page_h / page_w) * width as f32).round().clamp(1.0, 8192.0) as u32;
-        let mut context = RenderContext::new(width as u16, height as u16);
+        let context = &mut state.context;
+        context.reset_and_resize(width as u16, height as u16);
         let scale = width as f64 / f64::from(page_w);
         let transform = Affine::scale(scale) * page.initial_transform(true).to_kurbo();
         hayro::render_into(
@@ -115,14 +122,14 @@ pub extern "C" fn render(index: usize, width: u32, mode: u32) -> *const u8 {
             &state.render_cache,
             &state.settings,
             &RenderSettings::default(),
-            &mut context,
+            context,
             transform,
         );
         context.flush();
         let mut pixmap = Pixmap::new(context.width(), context.height());
         context.render_with(
             &mut pixmap,
-            &mut Resources::default(),
+            &mut state.resources,
             RasterizerSettings {
                 target_init: TargetInit::Clear(WHITE),
                 ..Default::default()
@@ -150,10 +157,22 @@ pub extern "C" fn out_len() -> usize {
 
 /// Collects the characters of a page in content-stream order, with a space
 /// when the pen moves right of the previous glyph and a newline when it drops.
+/// Every character has a box (`left, top, right, bottom`, page points, top-left
+/// origin); the inserted spaces and newlines have an empty one.
 #[derive(Default)]
 struct TextCollector {
     text: String,
+    boxes: Vec<f32>,
     last: Option<(f64, f64)>,
+}
+
+impl TextCollector {
+    fn push(&mut self, text: &str, bounds: [f32; 4]) {
+        for c in text.chars() {
+            self.text.push(c);
+            self.boxes.extend_from_slice(&bounds);
+        }
+    }
 }
 
 impl<'a> Device<'a> for TextCollector {
@@ -172,28 +191,56 @@ impl<'a> Device<'a> for TextCollector {
                 continue;
             };
             let transform = props.transform * positioned.transform();
-            let [_, _, _, _, x, y] = transform.as_coeffs();
-            let advance = match &**positioned {
-                Glyph::Outline(outline) => outline.advance_width(),
-                Glyph::Type3(type3) => type3.advance_width(),
-            }
-            .map_or(500.0, f64::from);
+            let [a, b, _, _, x, y] = transform.as_coeffs();
+            let (advance, em) = match &**positioned {
+                Glyph::Outline(outline) => (outline.advance_width(), 1000.0),
+                Glyph::Type3(type3) => (type3.advance_width(), type3_em(&transform)),
+            };
+            let advance = advance.map_or(500.0, f64::from);
             if let Some((last_x, last_y)) = self.last {
                 if (y - last_y).abs() > 3.0 {
-                    self.text.push('\n');
+                    self.push("
+", [0.0; 4]);
                 } else if x - last_x > 1.0 && !self.text.ends_with(' ') {
-                    self.text.push(' ');
+                    self.push(" ", [0.0; 4]);
                 }
             }
+            // The box runs from the descender to the ascender of a typical
+            // Latin font, one advance wide.
+            let (bottom, top) = (-200.0 * em / 1000.0, 800.0 * em / 1000.0);
+            let corners = [
+                Point::new(0.0, bottom),
+                Point::new(advance, bottom),
+                Point::new(0.0, top),
+                Point::new(advance, top),
+            ]
+            .map(|corner| transform * corner);
+            let bounds = corners
+                .iter()
+                .skip(1)
+                .fold(Rect::from_points(corners[0], corners[0]), |rect, point| {
+                    rect.union_pt(*point)
+                });
+            let bounds = [bounds.x0 as f32, bounds.y0 as f32, bounds.x1 as f32, bounds.y1 as f32];
+            let bounds = if bounds.iter().all(|v| v.is_finite()) { bounds } else { [0.0; 4] };
             match text {
-                BfString::Char(c) => self.text.push(c),
-                BfString::String(s) => self.text.push_str(&s),
+                BfString::Char(c) => self.push(c.encode_utf8(&mut [0; 4]), bounds),
+                BfString::String(s) => self.push(&s, bounds),
             }
             // The next glyph of the same word starts about one advance on.
-            let [a, b, ..] = transform.as_coeffs();
             self.last = Some((x + (a * a + b * b).sqrt() * advance + 0.5, y));
         }
     }
+}
+
+/// Glyph units to the em of a Type3 font; see the app's `text.rs`.
+fn type3_em(transform: &Affine) -> f64 {
+    let points_per_unit =
+        ((*transform * Point::new(0.0, 1.0)) - (*transform * Point::ZERO)).hypot();
+    if !points_per_unit.is_finite() || points_per_unit <= 0.0 {
+        return 1000.0;
+    }
+    10_f64.powf((4.0 / points_per_unit).log10().ceil())
 }
 
 /// Extracts the text of a page; returns a pointer to UTF-8 (length by
@@ -215,6 +262,7 @@ pub extern "C" fn page_text(index: usize) -> *const u8 {
         let mut collector = TextCollector::default();
         interpret_page(page, &mut context, &mut collector);
         state.text = collector.text.into_bytes();
+        state.boxes = collector.boxes;
         Some(state.text.as_ptr())
     })
     .flatten()
@@ -224,4 +272,16 @@ pub extern "C" fn page_text(index: usize) -> *const u8 {
 #[unsafe(no_mangle)]
 pub extern "C" fn text_len() -> usize {
     with_state(|state| state.text.len()).unwrap_or(0)
+}
+
+/// The boxes of the characters of the page last given to `page_text`, four
+/// `f32` for each character (`box_count` of them in all).
+#[unsafe(no_mangle)]
+pub extern "C" fn page_boxes() -> *const f32 {
+    with_state(|state| state.boxes.as_ptr()).unwrap_or(std::ptr::null())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn box_count() -> usize {
+    with_state(|state| state.boxes.len()).unwrap_or(0)
 }

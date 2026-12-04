@@ -15,8 +15,10 @@ const PAGE_BG = ['#e9e9e9', '#14161a', '#d9d3c0', '#000'];
 const settings = Object.assign({ mode: 1, zoom: 0 }, JSON.parse(localStorage.getItem('ddpdf-web') || '{}'));
 const save = () => localStorage.setItem('ddpdf-web', JSON.stringify(settings));
 
+const GAP = 12;
 let sizes = [];
 let pageEls = [];
+let tops = []; // where each page starts inside the scroll area
 const rendered = new Map(); // page -> "width:mode" key of what its canvas shows
 let visible = new Set();
 let busy = false;
@@ -39,6 +41,12 @@ function layout() {
     el.style.width = `${(width * w) / widest}px`;
     el.style.height = `${(width * h) / widest}px`;
   });
+  let y = GAP;
+  tops = sizes.map(([, h]) => {
+    const top = y;
+    y += (width * h) / widest + GAP;
+    return top;
+  });
   invalidate();
 }
 function invalidate() {
@@ -57,14 +65,29 @@ function wanted() {
   const middle = $('scroll').scrollTop + $('scroll').clientHeight / 2;
   return [...visible].sort((a, b) => Math.abs(centre(a) - middle) - Math.abs(centre(b) - middle));
 }
-const centre = (i) => pageEls[i].offsetTop + pageEls[i].offsetHeight / 2;
+const centre = (i) => tops[i] + pageEls[i].offsetHeight / 2;
+
+// Pages far from the screen give their pixels back, so a long document does
+// not keep every page it has shown in memory.
+function evict() {
+  const middle = $('scroll').scrollTop + $('scroll').clientHeight / 2;
+  const reach = $('scroll').clientHeight * 4;
+  for (const page of [...rendered.keys()]) {
+    if (Math.abs(centre(page) - middle) > reach) {
+      pageEls[page].firstChild.width = 0;
+      rendered.delete(page);
+    }
+  }
+}
 
 async function pump() {
+  for (const page of visible) ensureHighlights(page);
   if (busy) return;
+  evict();
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   for (const page of wanted()) {
     const el = pageEls[page];
-    const width = Math.round(el.clientWidth * dpr);
+    const width = Math.min(Math.round(el.clientWidth * dpr), 2400);
     const key = `${width}:${settings.mode}`;
     if (rendered.get(page) === key) continue;
     busy = true;
@@ -112,6 +135,9 @@ async function openBytes(bytes, name) {
     const el = document.createElement('div');
     el.className = 'page';
     el.appendChild(document.createElement('canvas'));
+    const layer = document.createElement('div');
+    layer.className = 'hl';
+    el.appendChild(layer);
     $('pages').appendChild(el);
     observer.observe(el);
     return el;
@@ -151,54 +177,157 @@ $('fit').onclick = () => { settings.zoom = 0; save(); keepPage(layout); };
 addEventListener('resize', () => sizes.length && !settings.zoom && keepPage(layout));
 function currentPage() {
   const top = $('scroll').scrollTop + $('scroll').clientHeight / 3;
-  let best = 0;
-  pageEls.forEach((el, i) => { if (el.offsetTop <= top) best = i; });
-  return best;
+  let low = 0;
+  let high = tops.length - 1;
+  while (low < high) {
+    const mid = (low + high + 1) >> 1;
+    tops[mid] <= top ? (low = mid) : (high = mid - 1);
+  }
+  return low;
 }
 function keepPage(change) {
   const page = currentPage();
   const el = pageEls[page];
-  const into = el ? ($('scroll').scrollTop - el.offsetTop) / el.offsetHeight : 0;
+  const into = el ? ($('scroll').scrollTop - tops[page]) / el.offsetHeight : 0;
   change();
-  if (el) $('scroll').scrollTop = el.offsetTop + into * el.offsetHeight;
+  if (el) $('scroll').scrollTop = tops[page] + into * el.offsetHeight;
 }
 function goTo(page) {
   const i = Math.min(Math.max(page, 0), pageEls.length - 1);
-  if (pageEls[i]) $('scroll').scrollTop = pageEls[i].offsetTop - 8;
+  if (pageEls[i]) $('scroll').scrollTop = tops[i] - 8;
 }
 $('goto').onchange = () => goTo((parseInt($('goto').value, 10) || 1) - 1);
 $('scroll').addEventListener('scroll', () => { if (pageEls.length) $('goto').value = currentPage() + 1; pump(); }, { passive: true });
 
-// ---- search -------------------------------------------------------------
-function closeResults() { $('results').classList.remove('open'); $('query').value = ''; worker.postMessage({ type: 'cancel-search' }); }
+// ---- search and highlights ---------------------------------------------
+let query = '';
+let hits = []; // { page, count } in page order
+let hitPages = new Set();
+const marks = new Map(); // page -> matches, each a list of line boxes
+const asked = new Set();
+let current = null; // { page, k }
+
+function resetSearch() {
+  query = '';
+  hits = [];
+  hitPages = new Set();
+  marks.clear();
+  asked.clear();
+  current = null;
+  document.querySelectorAll('.hl').forEach((layer) => layer.replaceChildren());
+  $('matchinfo').textContent = '';
+  worker.postMessage({ type: 'cancel-search' });
+}
+function closeResults() { $('results').classList.remove('open'); $('query').value = ''; resetSearch(); }
+
+async function ensureHighlights(page) {
+  if (!hitPages.has(page) || marks.has(page) || asked.has(page)) return;
+  asked.add(page);
+  const asking = query;
+  const reply = await call('highlights', { page, query: asking });
+  if (asking !== query) return;
+  marks.set(page, reply.matches);
+  drawHighlights(page);
+}
+function drawHighlights(page) {
+  const layer = pageEls[page].lastChild;
+  layer.replaceChildren();
+  const [w, h] = sizes[page];
+  (marks.get(page) || []).forEach((lines, k) => {
+    for (const [x0, y0, x1, y1] of lines) {
+      const box = document.createElement('div');
+      box.className = current && current.page === page && current.k === k ? 'mark now' : 'mark';
+      box.style.cssText = `left:${(x0 / w) * 100}%;top:${(y0 / h) * 100}%;width:${((x1 - x0) / w) * 100}%;height:${((y1 - y0) / h) * 100}%`;
+      layer.appendChild(box);
+    }
+  });
+}
+async function showMatch(page, k) {
+  await ensureHighlightsNow(page);
+  const before = current;
+  current = { page, k };
+  if (before && before.page !== page && marks.has(before.page)) drawHighlights(before.page);
+  drawHighlights(page);
+  const [, h] = sizes[page];
+  const lines = (marks.get(page) || [])[k];
+  const y = lines && lines.length ? lines[0][1] : 0;
+  $('scroll').scrollTop = tops[page] + (y / h) * pageEls[page].offsetHeight - $('scroll').clientHeight / 3;
+  updateInfo();
+}
+async function ensureHighlightsNow(page) {
+  if (marks.has(page)) return;
+  asked.add(page);
+  const asking = query;
+  const reply = await call('highlights', { page, query: asking });
+  if (asking === query) marks.set(page, reply.matches);
+}
+function updateInfo() {
+  const all = hits.reduce((sum, hit) => sum + hit.count, 0);
+  if (!current) return ($('matchinfo').textContent = all ? `${all} found` : '');
+  let before = 0;
+  for (const hit of hits) {
+    if (hit.page === current.page) break;
+    before += hit.count;
+  }
+  $('matchinfo').textContent = `${before + current.k + 1} / ${all}`;
+}
+async function step(direction) {
+  if (!hits.length) return;
+  $('results').classList.remove('open');
+  let index = current ? hits.findIndex((hit) => hit.page === current.page) : -1;
+  let k = current ? current.k + direction : direction > 0 ? 0 : -1;
+  if (index < 0) {
+    // Start from the page being read.
+    const from = currentPage();
+    index = direction > 0 ? hits.findIndex((hit) => hit.page >= from) : hits.findLastIndex((hit) => hit.page <= from);
+    if (index < 0) index = direction > 0 ? 0 : hits.length - 1;
+    k = direction > 0 ? 0 : hits[index].count - 1;
+  } else if (k >= hits[index].count) {
+    index = (index + 1) % hits.length;
+    k = 0;
+  } else if (k < 0) {
+    index = (index - 1 + hits.length) % hits.length;
+    k = hits[index].count - 1;
+  }
+  showMatch(hits[index].page, k);
+}
+$('next').onclick = () => step(1);
+$('prev').onclick = () => step(-1);
+$('query').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1); } };
+
 let timer;
 $('query').oninput = () => {
   clearTimeout(timer);
   timer = setTimeout(() => {
-    const query = $('query').value;
+    const text = $('query').value;
     $('results-list').replaceChildren();
-    if (!query.trim()) { $('results').classList.remove('open'); worker.postMessage({ type: 'cancel-search' }); return; }
+    resetSearch();
+    if (!text.trim()) { $('results').classList.remove('open'); return; }
+    query = text;
     $('results').classList.add('open');
     $('results-title').textContent = 'Searching…';
-    worker.postMessage({ type: 'search', id: ++searchSeq, query });
+    worker.postMessage({ type: 'search', id: ++searchSeq, query: text });
   }, 250);
 };
-let total = 0;
 function onSearch(m) {
   if (m.id !== searchSeq) return;
   if (m.type === 'search-hit') {
-    total += m.count;
+    hits.push({ page: m.page, count: m.count });
+    hitPages.add(m.page);
+    if (visible.has(m.page)) ensureHighlights(m.page);
+    updateInfo();
     const b = document.createElement('button');
     b.innerHTML = '<div class="where"></div><div class="snip"></div>';
     b.firstChild.textContent = `Page ${m.page + 1} · ${m.count} match${m.count > 1 ? 'es' : ''}`;
     b.lastChild.textContent = m.snippet;
-    b.onclick = () => { goTo(m.page); $('results').classList.remove('open'); };
+    b.onclick = () => { showMatch(m.page, 0); $('results').classList.remove('open'); };
     $('results-list').appendChild(b);
-    $('results-title').textContent = `${$('results-list').children.length} pages…`;
+    $('results-title').textContent = `${hits.length} pages…`;
   } else if (m.type === 'search-progress') {
     $('results-title').textContent = `Searching… ${m.done}/${m.total}`;
   } else if (m.type === 'search-done') {
     $('results-title').textContent = m.hits.length ? `${m.hits.length} pages with the text` : 'Not found';
+    if (!m.hits.length) $('matchinfo').textContent = 'not found';
   }
 }
 worker.onmessage = ({ data }) => {
