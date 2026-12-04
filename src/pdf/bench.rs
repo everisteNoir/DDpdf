@@ -3,7 +3,7 @@
 //! ```text
 //! ddpdf --bench <file.pdf> [--width PX] [--pages N] [--search TEXT]
 //!       [--out DIR] [--tiles] [--margins] [--math-extract]
-//!       [--color original|smart-dark|warm-paper|full-invert|adaptive-invert]
+//!       [--color original|smart-dark|warm-paper|full-invert]
 //! ```
 //!
 //! Results go to stdout as `key=value` lines so runs can be diffed and
@@ -93,7 +93,6 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOption
                     "smart-dark" => ColorMode::SmartDark,
                     "warm-paper" => ColorMode::WarmPaper,
                     "full-invert" => ColorMode::FullInvert,
-                    "adaptive-invert" => ColorMode::AdaptiveInvert,
                     other => return Err(format!("unknown color mode {other:?}")),
                 };
             }
@@ -295,6 +294,26 @@ fn bench_math_extract(
             continue;
         };
         no_text += usize::from(page.status == ExtractionStatus::NoText);
+        // DDPDF_BENCH_LINES=N prints the lines of page N (1-based) as read.
+        if std::env::var("DDPDF_BENCH_LINES")
+            .ok()
+            .and_then(|n| n.parse::<usize>().ok())
+            == Some(page_index + 1)
+        {
+            for block in &page.blocks {
+                for line in &block.lines {
+                    println!(
+                        "line page={} [{:.3} {:.3} {:.3} {:.3}] {:?}",
+                        page_index + 1,
+                        line.bounds[0] / page.page_width.max(1.0),
+                        line.bounds[1] / page.page_height.max(1.0),
+                        line.bounds[2] / page.page_width.max(1.0),
+                        line.bounds[3] / page.page_height.max(1.0),
+                        line.text()
+                    );
+                }
+            }
+        }
         let detect_started = Instant::now();
         let items = crate::math::structure::detect_page(&page);
         detect_time += detect_started.elapsed();
@@ -303,6 +322,7 @@ fn bench_math_extract(
         reference_time += reference_started.elapsed();
         found.extend(items.iter().cloned());
         per_page.push((items, references));
+        let references = &per_page[per_page.len() - 1].1;
         blocks += page.blocks.len();
         fonts += page.fonts.len();
         for block in &page.blocks {
@@ -312,13 +332,23 @@ fn bench_math_extract(
                 spans_with_font += line.spans.iter().filter(|span| span.font.is_some()).count();
             }
         }
-        if let (Some(directory), true) = (&options.out_dir, page_index < OVERLAY_PAGES) {
+        // DDPDF_BENCH_OVERLAY=N draws page N (1-based) too, whatever its place.
+        let wanted = std::env::var("DDPDF_BENCH_OVERLAY")
+            .is_ok_and(|value| value.parse::<usize>().ok() == Some(page_index + 1));
+        if let (Some(directory), true) = (&options.out_dir, page_index < OVERLAY_PAGES || wanted) {
             if let Ok(rendered) = document.render(render_request(
                 page_index,
                 options.width,
                 ColorMode::Original,
             )) {
-                save_overlay(directory, page_index, &rendered.image, &page)?;
+                save_overlay(
+                    directory,
+                    page_index,
+                    &rendered.image,
+                    &page,
+                    references,
+                    &per_page[per_page.len() - 1].0,
+                )?;
             }
         }
     }
@@ -350,8 +380,19 @@ fn bench_math_extract(
         kinds.join(" "),
         millis(detect_time)
     );
+    // As the reader settles them once the whole document is read.
+    let mut settled: Vec<_> = per_page.iter().map(|(_, found)| found.clone()).collect();
+    crate::math::structure::settle_captions(&mut settled);
+    for ((_, found), settled) in per_page.iter_mut().zip(settled) {
+        *found = settled;
+    }
     report_references(&per_page, reference_time);
-    for item in found.iter().take(40) {
+    let shown = if std::env::var_os("DDPDF_BENCH_ITEMS").is_some() {
+        usize::MAX
+    } else {
+        40
+    };
+    for item in found.iter().take(shown) {
         println!(
             "item page={} {:?} {:?} {:?} {:?}",
             item.page + 1,
@@ -418,15 +459,129 @@ fn report_references(
         millis(reference_time),
         millis(graph_time),
     );
+    // How far, in pages, the equations chosen by position are from the mention.
+    let mut distance = [0_usize; 5];
+    for citation in graph.citations.iter().filter(|c| c.by_context) {
+        if let Resolution::Resolved(crate::math::structure::Spot::Equation { page, .. }) =
+            citation.resolution
+        {
+            let apart = page.abs_diff(citation.page);
+            distance[match apart {
+                0 => 0,
+                1 => 1,
+                2..=3 => 2,
+                4..=10 => 3,
+                _ => 4,
+            }] += 1;
+        }
+    }
+    println!(
+        "equations_by_position pages_apart: same={} 1={} 2-3={} 4-10={} more={}",
+        distance[0], distance[1], distance[2], distance[3], distance[4]
+    );
+    let objects = |citation: &&crate::math::structure::Citation| {
+        matches!(
+            per_page[citation.page].1.mentions[citation.mention].target,
+            crate::math::structure::Target::Figure | crate::math::structure::Target::Table
+        )
+    };
+    println!(
+        "figure_table_mentions={} resolved={} ambiguous={} unresolved={}",
+        graph.citations.iter().filter(objects).count(),
+        graph
+            .citations
+            .iter()
+            .filter(objects)
+            .filter(|c| matches!(c.resolution, Resolution::Resolved(_)))
+            .count(),
+        graph
+            .citations
+            .iter()
+            .filter(objects)
+            .filter(|c| matches!(c.resolution, Resolution::Ambiguous(_)))
+            .count(),
+        graph
+            .citations
+            .iter()
+            .filter(objects)
+            .filter(|c| matches!(c.resolution, Resolution::Unresolved))
+            .count(),
+    );
     let is_citation = |citation: &crate::math::structure::Citation| {
         per_page[citation.page].1.mentions[citation.mention].target
             == crate::math::structure::Target::Citation
     };
+    for (page, (_, references)) in per_page.iter().enumerate() {
+        for caption in &references.captions {
+            println!(
+                "caption page={} {} [{:.3} {:.3} {:.3} {:.3}] below={} sure={} {:?}",
+                page + 1,
+                caption.label(),
+                caption.bounds[0],
+                caption.bounds[1],
+                caption.bounds[2],
+                caption.bounds[3],
+                caption.object_below,
+                caption.sure,
+                caption.text.chars().take(40).collect::<String>()
+            );
+        }
+        if !references.equations.is_empty() {
+            let numbers: Vec<&str> = references
+                .equations
+                .iter()
+                .map(|label| label.number.as_str())
+                .collect();
+            println!("equation_numbers page={} {}", page + 1, numbers.join(" "));
+            if std::env::var_os("DDPDF_BENCH_BOXES").is_some() {
+                for label in &references.equations {
+                    println!(
+                        "equation_box page={} {} {:.3} {:.3} {:.3} {:.3}",
+                        page + 1,
+                        label.number,
+                        label.bounds[0],
+                        label.bounds[1],
+                        label.bounds[2],
+                        label.bounds[3]
+                    );
+                }
+            }
+        }
+    }
+    let toc: Vec<(usize, &crate::math::structure::ContentsEntry)> = per_page
+        .iter()
+        .enumerate()
+        .flat_map(|(page, (_, references))| references.contents.iter().map(move |e| (page, e)))
+        .collect();
+    println!("contents_entries={}", toc.len());
+    for (page, entry) in toc.iter().step_by((toc.len() / 8).max(1)) {
+        println!(
+            "contents page={} depth={} {:?} {:?} -> {}",
+            page + 1,
+            entry.depth,
+            entry.number,
+            entry.title,
+            entry.printed
+        );
+    }
     let printed: Vec<&[crate::math::structure::PrintedNumber]> = per_page
         .iter()
         .map(|(_, references)| references.numbers.as_slice())
         .collect();
     let labels = crate::math::structure::infer_labels(&printed);
+    let shown: Vec<String> = labels
+        .iter()
+        .enumerate()
+        .map(|(page, label)| label.clone().unwrap_or_else(|| format!("({})", page + 1)))
+        .collect();
+    match crate::math::structure::place(toc.iter().map(|(_, entry)| *entry), &shown) {
+        Some(placed) => println!(
+            "contents_placed={}/{}",
+            placed.iter().filter(|found| found.page.is_some()).count(),
+            placed.len()
+        ),
+        None => println!("contents_placed=none"),
+    }
     let named = labels.iter().filter(|label| label.is_some()).count();
     let sample: Vec<String> = labels
         .iter()
@@ -480,14 +635,31 @@ fn report_references(
             mention.text
         );
     }
+    if std::env::var_os("DDPDF_BENCH_ITEMS").is_some() {
+        for citation in graph
+            .citations
+            .iter()
+            .filter(|citation| is_citation(citation))
+            .filter(|citation| !matches!(citation.resolution, Resolution::Resolved(_)))
+        {
+            let mention = &per_page[citation.page].1.mentions[citation.mention];
+            println!(
+                "unresolved_bracket page={} {:?} number={:?}",
+                citation.page + 1,
+                mention.text,
+                mention.number
+            );
+        }
+    }
+    let all = std::env::var_os("DDPDF_BENCH_ITEMS").is_some();
     // The mentions that did not resolve are the ones worth reading.
     for citation in graph
         .citations
         .iter()
         .filter(|citation| !matches!(citation.resolution, Resolution::Resolved(_)))
         .filter(|citation| !is_citation(citation))
-        .step_by(5)
-        .take(20)
+        .step_by(if all { 1 } else { 5 })
+        .take(if all { usize::MAX } else { 20 })
     {
         let mention = &per_page[citation.page].1.mentions[citation.mention];
         println!(
@@ -496,7 +668,21 @@ fn report_references(
             mention.text,
             match &citation.resolution {
                 Resolution::Resolved(_) => "resolved".to_owned(),
-                Resolution::Ambiguous(spots) => format!("ambiguous({})", spots.len()),
+                Resolution::Ambiguous(spots) => format!(
+                    "ambiguous({}) on pages {}",
+                    spots.len(),
+                    spots
+                        .iter()
+                        .map(|spot| match spot {
+                            crate::math::structure::Spot::Item(loc) => loc.page + 1,
+                            crate::math::structure::Spot::Equation { page, .. }
+                            | crate::math::structure::Spot::Entry { page, .. }
+                            | crate::math::structure::Spot::Caption { page, .. } => page + 1,
+                        })
+                        .map(|page| page.to_string())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ),
                 Resolution::Unresolved => "unresolved".to_owned(),
             }
         );
@@ -508,6 +694,8 @@ fn save_overlay(
     page_index: usize,
     image: &ColorImage,
     page: &crate::math::ExtractedPage,
+    references: &crate::math::structure::PageReferences,
+    items: &[crate::math::structure::MathItem],
 ) -> Result<(), String> {
     std::fs::create_dir_all(directory)
         .map_err(|error| format!("could not create {}: {error}", directory.display()))?;
@@ -537,6 +725,19 @@ fn save_overlay(
             outline(line.bounds, [30, 80, 255, 255]);
         }
         outline(block.bounds, [255, 0, 0, 255]);
+    }
+    // What the reader takes a peek at: captions with their figure or table
+    // (green) and numbered equations (magenta), as shares of the page.
+    let (width, height) = (page.page_width, page.page_height);
+    let scaled = |b: [f32; 4]| [b[0] * width, b[1] * height, b[2] * width, b[3] * height];
+    for item in items {
+        outline(scaled(item.bounds), [255, 140, 0, 255]);
+    }
+    for caption in &references.captions {
+        outline(scaled(caption.bounds), [0, 170, 0, 255]);
+    }
+    for label in &references.equations {
+        outline(scaled(label.bounds), [220, 0, 220, 255]);
     }
     let path = directory.join(format!("structure-{:04}.png", page_index + 1));
     buffer

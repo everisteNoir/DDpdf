@@ -393,6 +393,23 @@ impl StructureState {
                 ));
             }
         }
+        // Where the headings say "Chapter 4", a heading numbered "1." or "2."
+        // is a section of the chapter above it, whatever its own number.
+        if candidates
+            .iter()
+            .any(|(_, entry)| crate::math::structure::is_chapter_label(&entry.title))
+        {
+            let mut current: Option<u32> = None;
+            for ((chapter, part, _), entry) in &mut candidates {
+                if crate::math::structure::is_chapter_label(&entry.title) {
+                    current = *chapter;
+                } else if let (1, Some(number), Some(_)) = (entry.depth, *chapter, current) {
+                    *part = Some(number);
+                    *chapter = current;
+                    entry.depth = 2;
+                }
+            }
+        }
         // Chapters count up from the first one found: "17. Prove that ..." in
         // a list of exercises, or the entries of a table of contents ("13.4"
         // before chapter 1), do not continue the count and are left out. When
@@ -455,6 +472,46 @@ impl StructureState {
             return candidates.into_iter().map(|(_, entry)| entry).collect();
         }
         found
+    }
+
+    /// Whether any page read so far has the lines of a table of contents.
+    pub(in crate::app) fn has_contents(&self, path: &Path) -> bool {
+        self.documents.get(path).is_some_and(|document| {
+            document
+                .references
+                .iter()
+                .any(|page| !page.contents.is_empty())
+        })
+    }
+
+    /// The table of contents the document prints for itself, as outline
+    /// entries. `labels` is what each page shows as its number; an entry goes
+    /// to the page that shows the number it names. `None` when the text has no
+    /// such table, or too few of its entries can be placed.
+    pub(in crate::app) fn document_contents(
+        &self,
+        path: &Path,
+        labels: &[String],
+    ) -> Option<Vec<OutlineEntry>> {
+        let document = self.documents.get(path)?;
+        let placed = crate::math::structure::place(
+            document.references.iter().flat_map(|page| &page.contents),
+            labels,
+        )?;
+        Some(
+            placed
+                .into_iter()
+                .map(|found| OutlineEntry {
+                    title: if found.entry.number.is_empty() {
+                        found.entry.title.clone()
+                    } else {
+                        format!("{} {}", found.entry.number, found.entry.title)
+                    },
+                    page_index: found.page,
+                    depth: usize::from(found.entry.depth),
+                })
+                .collect(),
+        )
     }
 
     /// The bookmarks of a document, made fuller with what the text says: a
@@ -522,6 +579,7 @@ impl StructureState {
         let usable =
             document.graph.is_some() && (!document.graph_stale || (document.pending() && recent));
         if !usable {
+            crate::math::structure::settle_captions(&mut document.references);
             let empty = PageReferences::default();
             let views: Vec<PageView<'_>> = document
                 .pages
@@ -566,6 +624,10 @@ impl StructureState {
                 .references(path, page)
                 .and_then(|found| found.entries.get(index))
                 .map(|entry| (format!("Reference [{}]", entry.number), page, entry.bounds)),
+            Spot::Caption { page, index } => self
+                .references(path, page)
+                .and_then(|found| found.captions.get(index))
+                .map(|caption| (caption.label(), page, caption.bounds)),
         }
     }
 
@@ -584,6 +646,16 @@ impl StructureState {
             );
         }
         if let Some(references) = document.references.get(page) {
+            // A link to a figure or table lands on its caption or on the
+            // object (hyperref puts the anchor where the float starts), and
+            // what it names is all of it.
+            if let Some(caption) = references
+                .captions
+                .iter()
+                .find(|caption| top >= caption.bounds[1] - 0.03 && top <= caption.bounds[3])
+            {
+                return Some(caption.bounds);
+            }
             found.extend(references.entries.iter().map(|entry| entry.bounds));
             found.extend(references.equations.iter().map(|label| label.bounds));
         }
@@ -592,6 +664,29 @@ impl StructureState {
             .into_iter()
             .filter(|bounds| bounds[1] >= top - 0.03 && bounds[1] <= top + 0.06)
             .min_by(|a, b| (a[1] - top).abs().total_cmp(&(b[1] - top).abs()))
+    }
+
+    /// Whether a link of the PDF that names `top` on `page` lands on an entry
+    /// of the list of references (a citation, whatever its text looks like:
+    /// "Smith (2010)", "[Ri2]", a bare number).
+    pub(in crate::app) fn lands_on_entry(
+        &self,
+        path: &Path,
+        page: usize,
+        top: Option<f32>,
+    ) -> bool {
+        self.documents
+            .get(path)
+            .and_then(|document| document.references.get(page))
+            .is_some_and(|references| match top {
+                Some(top) => references
+                    .entries
+                    .iter()
+                    .any(|entry| entry.bounds[1] >= top - 0.03 && entry.bounds[1] <= top + 0.06),
+                // A link to a page as a whole: a list of references is what it
+                // names when the page is mostly one.
+                None => references.entries.len() >= 5,
+            })
     }
 
     /// Keeps a statement on screen; the same place is kept once and the
@@ -703,6 +798,22 @@ impl DdPdfApp {
             && (self.settings.sidebar_mode == SidebarMode::Structure
                 || (self.settings.sidebar_mode == SidebarMode::Outline
                     && self.details_loaded_mask & DETAILS_OUTLINE != 0))
+    }
+
+    /// The document's own table of contents, when its page numbers can be
+    /// told: what each page shows is the number its entries name.
+    pub(in crate::app) fn printed_contents(&self) -> Option<Vec<OutlineEntry>> {
+        let path = self.document_path.as_ref()?;
+        if !self.structure.has_contents(path) {
+            return None;
+        }
+        if !self.pdf_names_pages && !self.printed_labels.iter().any(Option::is_some) {
+            return None;
+        }
+        let labels: Vec<String> = (0..self.page_count)
+            .map(|page| self.page_label(page))
+            .collect();
+        self.structure.document_contents(path, &labels)
     }
 
     /// The PDF names no pages, so what each page prints is read from the text
@@ -875,6 +986,90 @@ mod tests {
             },
         );
         state
+    }
+
+    #[test]
+    fn a_link_that_lands_in_a_table_names_the_whole_table() {
+        use crate::math::structure::{Caption, Target};
+        let path = Path::new("paper.pdf");
+        let mut state = state_with(path, vec![PageStructure::Items(Vec::new()); 2]);
+        let table = [0.13, 0.24, 0.87, 0.39];
+        state.documents.get_mut(path).expect("document").references = vec![
+            PageReferences::default(),
+            PageReferences {
+                captions: vec![Caption {
+                    target: Target::Table,
+                    number: "3".to_owned(),
+                    page: 1,
+                    bounds: table,
+                    text: String::new(),
+                    above: table,
+                    below: table,
+                    object_below: false,
+                    weak: false,
+                    sure: false,
+                }],
+                ..PageReferences::default()
+            },
+        ];
+        // At the caption, in the rows and a little above the table.
+        for top in [0.37, 0.3, 0.22] {
+            assert_eq!(state.spot_at(path, 1, top), Some(table), "{top}");
+        }
+        assert_eq!(state.spot_at(path, 1, 0.6), None);
+        assert_eq!(state.spot_at(path, 0, 0.3), None);
+    }
+
+    #[test]
+    fn the_contents_the_document_prints_are_placed_by_the_numbers_pages_show() {
+        use crate::math::structure::ContentsEntry;
+        let path = Path::new("book.pdf");
+        let entry = |number: &str, title: &str, printed: &str, depth: u8| ContentsEntry {
+            number: number.to_owned(),
+            title: title.to_owned(),
+            printed: printed.to_owned(),
+            depth,
+            top: 0.0,
+        };
+        let mut state = state_with(path, vec![PageStructure::Unreadable; 8]);
+        assert!(!state.has_contents(path));
+        // Page 2 (index 1) is the contents; page 3 shows "1".
+        state.documents.get_mut(path).expect("document").references = (0..8)
+            .map(|page| PageReferences {
+                contents: if page == 1 {
+                    vec![
+                        entry("", "Preface", "i", 1),
+                        entry("1", "Rings", "1", 1),
+                        entry("1.1", "Ideals", "2", 2),
+                        entry("2", "Modules", "4", 1),
+                        entry("3", "Fields", "6", 1),
+                    ]
+                } else {
+                    PageReferences::default().contents
+                },
+                ..PageReferences::default()
+            })
+            .collect();
+        assert!(state.has_contents(path));
+        let labels: Vec<String> = ["", "ii", "1", "2", "3", "4", "5", "6"]
+            .iter()
+            .map(|label| (*label).to_owned())
+            .collect();
+        let found = state.document_contents(path, &labels).expect("a table");
+        let shown: Vec<(&str, Option<usize>, usize)> = found
+            .iter()
+            .map(|entry| (entry.title.as_str(), entry.page_index, entry.depth))
+            .collect();
+        assert_eq!(
+            shown,
+            vec![
+                ("Preface", None, 1),
+                ("1 Rings", Some(2), 1),
+                ("1.1 Ideals", Some(3), 2),
+                ("2 Modules", Some(5), 1),
+                ("3 Fields", Some(7), 1),
+            ]
+        );
     }
 
     #[test]
@@ -1129,5 +1324,57 @@ mod tests {
         assert_eq!(labels[9].as_deref(), Some("8"));
         // The pages before the first number would be 0 and below: unnamed.
         assert_eq!(labels[0], None);
+    }
+
+    #[test]
+    fn sections_numbered_one_two_three_under_each_chapter_heading_do_not_hide_the_chapters() {
+        use crate::math::structure::{Confidence, MathItem, Method};
+        let path = Path::new("book.pdf");
+        let heading = |label: &str, number: &str, depth: u8, page: u32| MathItem {
+            kind: Kind::Section,
+            label: label.to_owned(),
+            number: Some(number.to_owned()),
+            title: None,
+            page,
+            bounds: [0.1, 0.1, 0.9, 0.15],
+            confidence: Confidence::Medium,
+            method: Method::NumberedHeading,
+            evidence: String::new(),
+            depth,
+        };
+        let pages = vec![
+            PageStructure::Items(vec![
+                heading("Chapter 1", "1", 0, 0),
+                heading("1. Deformations", "1", 1, 0),
+            ]),
+            PageStructure::Items(vec![heading("2. Computations", "2", 1, 1)]),
+            PageStructure::Items(vec![
+                heading("3. Subgroups", "3", 1, 2),
+                heading("Chapter 2", "2", 0, 2),
+                heading("1. Gorenstein", "1", 1, 2),
+            ]),
+            PageStructure::Items(vec![
+                heading("2. Congruences", "2", 1, 3),
+                heading("Chapter 3", "3", 0, 3),
+                heading("Chapter 4", "4", 0, 3),
+                heading("1. Ordinary", "1", 1, 3),
+            ]),
+        ];
+        let state = state_with(path, pages);
+        let titles: Vec<(String, usize)> = state
+            .contents(path)
+            .into_iter()
+            .map(|entry| (entry.title, entry.depth))
+            .collect();
+        let chapters: Vec<&str> = titles
+            .iter()
+            .filter(|(_, depth)| *depth <= 1)
+            .map(|(title, _)| title.as_str())
+            .collect();
+        assert_eq!(
+            chapters,
+            ["Chapter 1", "Chapter 2", "Chapter 3", "Chapter 4"]
+        );
+        assert_eq!(titles.len(), 10, "{titles:?}");
     }
 }

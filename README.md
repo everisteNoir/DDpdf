@@ -26,7 +26,7 @@ The project is inspired by the everyday reading workflow of [SumatraPDF](https:/
 
 - **Smart Margin** trims blank margins page by page inside every view mode (Off, Auto, Tight, Manual), keeps headers, page numbers and the gutter, and remembers its analysis of each document between sessions.
 - **Split columns** (`V`) turn each two-column page into virtual pages (`5L`, `5R`) that scroll, page and search like normal pages; the page counter also shows the PDF's own page labels (`i`, `ii`, `Cover`).
-- Smart Dark and Adaptive Inversion colour modes that keep graph lines and hues readable.
+- A Smart Dark colour mode that keeps graph lines, hues and the colours of photographs readable.
 - A document can keep its own colour profile, margins and zoom.
 - Details: [docs/math-reading.md](docs/math-reading.md).
 
@@ -65,11 +65,10 @@ The project is inspired by the everyday reading workflow of [SumatraPDF](https:/
 DDpdf changes rendered pixels for on-screen viewing. It does **not** rewrite or modify the source PDF when applying colors.
 
 - **Original** — preserve the rendered colors.
-- **Smart Dark** — dark rendering that also lifts dark graph lines and coloured terms so they stay readable, with optional saturated-color preservation.
+- **Smart Dark** — dark rendering in which coloured lines and terms turn the other way in lightness and keep their hue (dark blue becomes light blue, red stays red), and colour photographs are left as they are, with optional saturated-color preservation.
 - **Warm Paper** — map neutral pixels to a warm palette.
 - **Full Invert** — invert the rendered bitmap.
 - **Custom** — map neutral pixels between selected foreground and background colors.
-- **Adaptive Inversion** — inverts lightness only, so hues survive (see [docs/math-reading.md](docs/math-reading.md)).
 
 The current recoloring engine is a bitmap-level prototype, not semantic or PDF-object-aware recoloring. A scanned page is commonly one raster image; a normal PDF can contain text, vector paths, shadings, and image objects. Recoloring these object classes independently remains future work.
 

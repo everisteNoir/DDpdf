@@ -258,6 +258,43 @@ Implement only after the M5 stability baseline is satisfied. Reuse PDFium capabi
 - [ ] Check for updates using a transparent, user-controlled mechanism; do not silently download or install updates.
 - [ ] Ensure file associations, shell registrations and shortcuts are opt-in or clearly disclosed.
 
+## M8 — Math Intelligence: what is left (planned)
+
+Structure index, formula search, notes with anchors, explicit references with a local map, figures and tables, and the contents from the document's own table of contents are done (see `CHANGELOG.md`, `docs/math-reading.md`). What remains of the original proposal:
+
+### Export
+- [ ] Export selected notes, excerpts and formula text to Typst, LaTeX and Markdown, grouped by chapter or section, with page references.
+- [ ] Mark lossy or uncertain formula text in the export; escape special characters; deterministic templates; tests with Unicode and Vietnamese text and common notation.
+- [ ] Export only what the user selected; notes export/import as a backup.
+
+### Notes
+- [ ] Link a note to another note or to an object; filters by section and object type.
+
+### Index views and relations
+- [ ] Equations view (numbered and, where reliable, unnumbered displays) and Symbols view (frequent symbols with the nearby explanation); a user collection of pinned results.
+- [ ] Filter the Structure list by chapter and confidence.
+- [ ] Links added or removed by hand; show every link's basis.
+- [ ] Relationship kinds beyond mention/contains/proof: `uses`, `defines`, `same_symbol`, `related_to` (each marked as inferred).
+- [ ] Mentions not recognised yet: plural keywords ("Lemmas 1 and 2"), "by the previous proposition" where the target is certain.
+- [ ] Chapter map and document map next to the local map (collapsible, with a list alternative).
+- [ ] Statements, proofs and tables that continue on the next page: the peek and the box show only the part on the page of the label.
+
+### Formula search
+- [ ] Small syntax tree for structural and subexpression matching; search from a symbol to the pages and statements that use it.
+
+### Analysis control
+- [ ] A status for the document (not read, reading, partly read, ready, needs review) with pause, cancel and restart.
+- [ ] Settings: automatic or manual analysis, background workload, size of the stored index.
+- [ ] Further speed: fewer per-line allocations in the mention scan, pages analysed on several threads.
+
+### OCR and advanced recognition
+- [ ] Optional OCR for pages with no text layer (explicit action, cancellable, replaceable backend, confidence and coordinates kept, review and correction UI).
+- [ ] Mathematical formula recognition from images, never shown as verified LaTeX without review; AI-assisted features only opt-in and separate from deterministic ones.
+
+### Quality
+- [ ] Metrics on the local corpus: precision and recall per structure type, reference resolution accuracy, note-anchor recovery after re-reading, time to first result, peak memory.
+- [ ] A regression fixture for each reported detector bug, where licensing permits (`examples/make_corpus.rs`).
+
 ## Architecture principles
 
 - Rust owns application state, UI, navigation, settings, input and color policies.

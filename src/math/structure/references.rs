@@ -4,7 +4,7 @@
 //! number, nothing is guessed from the sense of the sentence.
 
 use super::detector::parse_number;
-use super::labels::{fold_with_origin, keyword_at_start, HEADING_WORDS};
+use super::labels::{fold_with_origin, keyword_at_start, keyword_words, HEADING_WORDS};
 use super::{Kind, MathItem};
 use crate::math::{ExtractedPage, TextLine};
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,10 @@ pub enum Target {
     Equation,
     /// An entry of the list of references: "[12]".
     Citation,
+    /// A table, found by its caption: "Table 2", "Tab. 2".
+    Table,
+    /// A figure, found by its caption: "Figure 3", "Fig. 3".
+    Figure,
 }
 
 /// One mention of a numbered object.
@@ -45,6 +49,52 @@ pub struct EquationLabel {
     pub bounds: [f32; 4],
     /// The equation as extracted, shortened.
     pub text: String,
+    /// A plain number ("(36)") at the left margin. Lists restart such numbers
+    /// over and over, so one that repeats in a document is not an equation's.
+    #[serde(default)]
+    pub plain_left: bool,
+}
+
+/// The caption of a figure or a table ("Figure 3. Plot of ..."), with the
+/// picture or the table it belongs to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Caption {
+    /// `Target::Figure` or `Target::Table`.
+    pub target: Target,
+    pub number: String,
+    pub page: u32,
+    /// The caption and the picture or table, as fractions of the page.
+    pub bounds: [f32; 4],
+    /// The start of the caption as extracted.
+    pub text: String,
+    /// The caption with the object when it is above it, and when below it.
+    #[serde(default)]
+    pub above: [f32; 4],
+    #[serde(default)]
+    pub below: [f32; 4],
+    /// Whether `bounds` is the one below.
+    #[serde(default)]
+    pub object_below: bool,
+    /// Taken for a caption from where it stands, with no mark after its
+    /// number: a sentence "Table 3 shows ..." may be taken for one too, so it
+    /// counts only when nothing else carries the number.
+    #[serde(default)]
+    pub weak: bool,
+    /// The text itself says which side (the rows of a table touch the
+    /// caption on one side only), and not the usual place of such captions.
+    #[serde(default)]
+    pub sure: bool,
+}
+
+impl Caption {
+    pub fn label(&self) -> String {
+        let word = if self.target == Target::Table {
+            "Table"
+        } else {
+            "Figure"
+        };
+        format!("{word} {}", self.number)
+    }
 }
 
 /// An entry of a list of references: "[12] A. Author, Title, 2010."
@@ -67,11 +117,20 @@ pub struct PageReferences {
     /// The numbers the page prints at its head and foot.
     #[serde(default)]
     pub numbers: Vec<super::PrintedNumber>,
+    /// The lines of a table of contents, when the page is one.
+    #[serde(default)]
+    pub contents: Vec<super::ContentsEntry>,
+    /// The captions of the figures and tables of the page.
+    #[serde(default)]
+    pub captions: Vec<Caption>,
 }
 
 /// Words that introduce a section or a chapter, besides the headings' own.
 const SECTION_WORDS: [&str; 5] = ["section", "sect.", "sec.", "muc", "§"];
 const CHAPTER_WORDS: [&str; 2] = ["chapter", "chuong"];
+/// Words that introduce a figure or a table.
+const FIGURE_WORDS: [&str; 4] = ["figure", "figures", "fig.", "figs."];
+const TABLE_WORDS: [&str; 4] = ["table", "tables", "tab.", "tabs."];
 /// Words that introduce an equation.
 const EQUATION_WORDS: [&str; 6] = [
     "equation",
@@ -148,6 +207,15 @@ impl Columns {
         }
     }
 
+    /// The extent of the column a box (as shares of the page) stands in.
+    fn around_box(&self, bounds: [f32; 4]) -> [f32; 2] {
+        match self.split {
+            Some((at, first, _)) if bounds[2] <= at => first,
+            Some((at, _, second)) if bounds[0] >= at => second,
+            _ => [0.0, 1.0],
+        }
+    }
+
     /// `x` (a share of the page) as a share of the width of `column`.
     fn within(column: [f32; 2], x: f32) -> f32 {
         (x - column[0]) / (column[1] - column[0]).max(0.05)
@@ -159,19 +227,63 @@ pub fn find_references(page: &ExtractedPage, items: &[MathItem]) -> PageReferenc
     let all_lines: Vec<&TextLine> = page.blocks.iter().flat_map(|block| &block.lines).collect();
     found.entries = bibliography_entries(page, &all_lines);
     found.numbers = super::printed_numbers(page);
+    found.contents = super::contents::contents_entries(page, &all_lines);
     let columns = Columns::of(page, &all_lines);
+    // Where the text of a column ends, found once for each column.
+    let mut right_edges: Vec<([f32; 2], f32)> = Vec::new();
     for block in &page.blocks {
-        for line in &block.lines {
+        let texts: Vec<String> = block.lines.iter().map(TextLine::text).collect();
+        for (at, line) in block.lines.iter().enumerate() {
             let [_, top, _, bottom] = normalise(line.bounds, page);
             if top < RUNNING_EDGE || bottom > 1.0 - FOOT_EDGE {
                 continue;
             }
-            let text = line.text();
+            let text = texts[at].clone();
             let labels = found.equations.len();
+            // "Fig. 2. The ..." under "as shown in" goes on a sentence: the
+            // line before it is a line of prose that runs to the right margin
+            // and does not end a sentence.
+            let open_sentence = at > 0 && {
+                let previous_text = &texts[at - 1];
+                prose_words(previous_text) >= 6
+                    && !previous_text
+                        .trim_end()
+                        .ends_with(['.', ':', ';', '?', '!', ')', '"', '”'])
+                    && {
+                        let column = columns.around(page, line);
+                        let right = match right_edges.iter().find(|(known, _)| *known == column) {
+                            Some((_, right)) => *right,
+                            None => {
+                                let right = text_right(page, column, &all_lines);
+                                right_edges.push((column, right));
+                                right
+                            }
+                        };
+                        normalise(block.lines[at - 1].bounds, page)[2] >= right - 0.03
+                    }
+            };
+            // A caption starts its block, which is short.
+            let short_block = at == 0 && block.lines.len() <= SHORT_BLOCK;
             // "k = 0, 1, 2, . . . , (1.17)" has dots like a contents line but
             // ends in a number in brackets, which a contents line does not.
             if has_leader_dots(&text) {
-                if text.trim_end().ends_with(')') {
+                // "Table 2: Values for k = 1, 2, . . . , 7" is a caption all the
+                // same; a contents line has a long run of dots.
+                if text.matches('.').count() < LEADER_DOTS {
+                    mentions(
+                        page,
+                        line,
+                        &text,
+                        items,
+                        Placement {
+                            open_sentence,
+                            short_block,
+                        },
+                        &mut Vec::new(),
+                        &mut found.captions,
+                    );
+                }
+                if text.trim_end().ends_with(')') || text.trim_start().starts_with('(') {
                     equation_label(
                         page,
                         &columns,
@@ -192,7 +304,18 @@ pub fn find_references(page: &ExtractedPage, items: &[MathItem]) -> PageReferenc
                 &mut found.equations,
             );
             let before = found.mentions.len();
-            mentions(page, line, &text, items, &mut found.mentions);
+            mentions(
+                page,
+                line,
+                &text,
+                items,
+                Placement {
+                    open_sentence,
+                    short_block,
+                },
+                &mut found.mentions,
+                &mut found.captions,
+            );
             // The number that ends an equation's line is its label, not a mention.
             if found.equations.len() > labels {
                 let label = &found.equations[labels];
@@ -215,7 +338,339 @@ pub fn find_references(page: &ExtractedPage, items: &[MathItem]) -> PageReferenc
             citations(page, line, &text, &found.entries, &mut found.mentions);
         }
     }
+    let captions: Vec<[f32; 4]> = found
+        .captions
+        .iter()
+        .map(|caption| caption.bounds)
+        .collect();
+    for (caption, own) in found.captions.iter_mut().zip(&captions) {
+        let others: Vec<[f32; 4]> = captions.iter().copied().filter(|b| b != own).collect();
+        let placed = whole_caption(
+            page,
+            &columns,
+            &all_lines,
+            caption.target,
+            caption.bounds,
+            &others,
+        );
+        caption.above = placed.above;
+        caption.below = placed.below;
+        caption.object_below = placed.object_below;
+        caption.sure = placed.sure;
+        caption.bounds = if placed.object_below {
+            placed.below
+        } else {
+            placed.above
+        };
+    }
+    let labelled: Vec<[f32; 4]> = found.equations.iter().map(|label| label.bounds).collect();
+    for (label, own) in found.equations.iter_mut().zip(&labelled) {
+        let others: Vec<[f32; 4]> = labelled.iter().copied().filter(|b| b != own).collect();
+        label.bounds = whole_display(page, &columns, &all_lines, label.bounds, &others);
+    }
     found
+}
+
+/// Lines closer than this (a share of the page) to a display belong to it.
+const DISPLAY_GAP: f32 = 0.016;
+/// A line of a display starts at least this far in (a share of the column).
+const DISPLAY_LINE_INDENT: f32 = 0.06;
+/// A display takes in at most this many lines besides its own.
+const DISPLAY_MAX_LINES: usize = 8;
+/// A display is never taller than this share of the page.
+const DISPLAY_MAX_HEIGHT: f32 = 0.3;
+
+/// The box of a numbered equation grown to take in the lines that belong to
+/// it: the rows of a matrix, the numerator and the denominator, the limits of
+/// a sum. They are indented like the equation and close to it; the lines of
+/// the text start at the margin, and another equation's lines are not taken.
+fn whole_display(
+    page: &ExtractedPage,
+    columns: &Columns,
+    all_lines: &[&TextLine],
+    bounds: [f32; 4],
+    others: &[[f32; 4]],
+) -> [f32; 4] {
+    let column = columns.around_box(bounds);
+    let width = (column[1] - column[0]).max(0.05);
+    let margin = text_margin(page, column, all_lines);
+    let mut grown = bounds;
+    let mut boxes: Vec<[f32; 4]> = all_lines
+        .iter()
+        .map(|line| normalise(line.bounds, page))
+        .filter(|b| {
+            b[0] >= margin + DISPLAY_LINE_INDENT * width
+                && b[2] <= column[1] + 0.01
+                && b[1] >= RUNNING_EDGE
+                && b[3] <= 1.0 - FOOT_EDGE
+                && !overlaps(*b, bounds)
+                && !others.iter().any(|other| overlaps(*b, *other))
+        })
+        .collect();
+    for _ in 0..DISPLAY_MAX_LINES {
+        let next = boxes.iter().position(|b| {
+            b[1] <= grown[3] + DISPLAY_GAP
+                && b[3] >= grown[1] - DISPLAY_GAP
+                && b[3].max(grown[3]) - b[1].min(grown[1]) <= DISPLAY_MAX_HEIGHT
+        });
+        let Some(next) = next else {
+            return grown;
+        };
+        let b = boxes.swap_remove(next);
+        grown = [
+            grown[0].min(b[0]),
+            grown[1].min(b[1]),
+            grown[2].max(b[2]),
+            grown[3].max(b[3]),
+        ];
+    }
+    grown
+}
+
+/// A caption goes on for at most this many lines.
+const CAPTION_MAX_LINES: usize = 6;
+/// Lines of a caption are this close (a share of the page).
+const CAPTION_LINE_GAP: f32 = 0.008;
+/// A picture or a table this close to its caption is on that side of it.
+const CAPTION_NEAR: f32 = 0.04;
+/// Text this close to a caption (not prose) belongs to its figure or table.
+const CAPTION_TOUCH: f32 = 0.03;
+/// A picture or a table is never taller than this share of the page.
+const CAPTION_MAX_HEIGHT: f32 = 0.7;
+
+/// How many words of letters a line has: prose has many, a table row, the
+/// labels of a plot and a formula few.
+pub(super) fn prose_words(text: &str) -> usize {
+    text.split_whitespace()
+        .filter(|word| {
+            let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+            word.chars().count() >= 2 && word.chars().all(char::is_alphabetic)
+        })
+        .count()
+}
+
+/// Where the object of a caption is.
+struct Placed {
+    above: [f32; 4],
+    below: [f32; 4],
+    object_below: bool,
+    sure: bool,
+}
+
+/// Captions of a kind that the text itself placed fix the habit of the
+/// document: where the rest of them have their object (a table's rows touch
+/// its caption on one side only; a picture without text says nothing).
+pub fn settle_captions(pages: &mut [PageReferences]) {
+    for target in [Target::Figure, Target::Table] {
+        let side = |caption: &&mut Caption| caption.target == target && caption.sure;
+        let mut below = 0_usize;
+        let mut above = 0_usize;
+        for caption in pages
+            .iter_mut()
+            .flat_map(|page| page.captions.iter_mut())
+            .filter(side)
+        {
+            if caption.object_below {
+                below += 1;
+            } else {
+                above += 1;
+            }
+        }
+        if below == above {
+            continue;
+        }
+        let object_below = below > above;
+        for caption in pages
+            .iter_mut()
+            .flat_map(|page| page.captions.iter_mut())
+            .filter(|caption| caption.target == target && !caption.sure)
+        {
+            caption.object_below = object_below;
+            caption.bounds = if object_below {
+                caption.below
+            } else {
+                caption.above
+            };
+        }
+    }
+}
+
+/// A caption box grown over the lines that continue its text: a few words,
+/// right under it, begun at the same place.
+fn caption_text(
+    lines: &[([f32; 4], bool, bool)],
+    caption: [f32; 4],
+    others: &[[f32; 4]],
+) -> [f32; 4] {
+    let mut grown = caption;
+    let mut used = Vec::new();
+    for _ in 0..CAPTION_MAX_LINES {
+        let next = lines.iter().enumerate().position(|(index, (b, _, soft))| {
+            *soft
+                && !used.contains(&index)
+                && b[1] >= grown[3] - 0.002
+                && b[1] - grown[3] <= CAPTION_LINE_GAP
+                && (b[0] - caption[0]).abs() <= 0.04
+                && !others.iter().any(|other| overlaps(*b, *other))
+        });
+        let Some(next) = next else {
+            break;
+        };
+        used.push(next);
+        let b = lines[next].0;
+        grown = [
+            grown[0].min(b[0]),
+            grown[1],
+            grown[2].max(b[2]),
+            grown[3].max(b[3]),
+        ];
+    }
+    grown
+}
+
+/// The box of a caption grown to take in the rest of its text and the figure
+/// or the table it belongs to. Text that is not prose touching the caption on
+/// one side only is the object (the rows of a table, the labels of a plot);
+/// failing that a figure is above its caption and a table below it, unless
+/// the caption sits against the text on that side. The object reaches to the
+/// text (or the caption of another object) on its side.
+fn whole_caption(
+    page: &ExtractedPage,
+    columns: &Columns,
+    all_lines: &[&TextLine],
+    target: Target,
+    caption: [f32; 4],
+    others: &[[f32; 4]],
+) -> Placed {
+    let column = columns.around_box(caption);
+    let width = (column[1] - column[0]).max(0.05);
+    // Every other line of the column: its box, whether it is prose, and
+    // whether it has a few words at least.
+    let mut lines: Vec<([f32; 4], bool, bool)> = all_lines
+        .iter()
+        .filter_map(|line| {
+            let b = normalise(line.bounds, page);
+            let inside = b[0] >= column[0] - 0.01
+                && b[2] <= column[1] + 0.01
+                && b[1] >= RUNNING_EDGE
+                && b[3] <= 1.0 - FOOT_EDGE;
+            if !inside || overlaps(b, caption) {
+                return None;
+            }
+            let words = prose_words(&line.text());
+            let across = (b[2] - b[0]) / width;
+            // A line that fills the column with a few words is text too.
+            let prose = (words >= 6 && across >= 0.4) || (words >= 4 && across >= 0.6);
+            Some((b, prose, words >= 3))
+        })
+        .collect();
+    // What the other captions say reaches to their last line, and those lines
+    // are theirs: not text that stops this object, not the rows of its own.
+    let others: Vec<[f32; 4]> = others
+        .iter()
+        .map(|other| caption_text(&lines, *other, &[]))
+        .collect();
+    lines.retain(|(b, ..)| !others.iter().any(|other| overlaps(*b, *other)));
+    let grown = caption_text(&lines, caption, &others);
+    lines.retain(|(b, ..)| !overlaps(*b, grown));
+    let others = others.as_slice();
+    let (top, bottom) = (grown[1], grown[3]);
+    // The nearest text (or caption of another object) on each side.
+    let above = lines
+        .iter()
+        .filter(|(b, prose, _)| *prose && b[3] <= top + 0.002)
+        .map(|(b, ..)| b[3])
+        .chain(
+            others
+                .iter()
+                .map(|b| b[3])
+                .filter(|end| *end <= top + 0.002),
+        )
+        .fold(RUNNING_EDGE, f32::max);
+    let below = lines
+        .iter()
+        .filter(|(b, prose, _)| *prose && b[1] >= bottom - 0.002)
+        .map(|(b, ..)| b[1])
+        .chain(
+            others
+                .iter()
+                .map(|b| b[1])
+                .filter(|start| *start >= bottom - 0.002),
+        )
+        .fold(1.0 - FOOT_EDGE, f32::min);
+    let (up_gap, down_gap) = (top - above, below - bottom);
+    // The nearest line on each side, when it is close and not prose: on one
+    // side only is the object of the caption.
+    let touches_above = lines
+        .iter()
+        .filter(|(b, ..)| b[3] <= top + 0.002)
+        .max_by(|(a, ..), (b, ..)| a[3].total_cmp(&b[3]))
+        .is_some_and(|(b, prose, _)| !*prose && top - b[3] <= CAPTION_TOUCH);
+    let touches_below = lines
+        .iter()
+        .filter(|(b, ..)| b[1] >= bottom - 0.002)
+        .min_by(|(a, ..), (b, ..)| a[1].total_cmp(&b[1]))
+        .is_some_and(|(b, prose, _)| !*prose && b[1] - bottom <= CAPTION_TOUCH);
+    let sure = touches_above != touches_below;
+    let object_below = if sure {
+        touches_below
+    } else if target == Target::Table {
+        !(down_gap < CAPTION_NEAR && up_gap > down_gap + 0.02)
+    } else {
+        up_gap < CAPTION_NEAR && down_gap > up_gap + 0.02
+    };
+    // Across the width of what is there, not of the whole column.
+    let margin = text_margin(page, column, all_lines);
+    let region = |from: f32, to: f32| {
+        let (left, right) = lines
+            .iter()
+            .filter(|(b, ..)| b[1] >= from && b[3] <= to)
+            .fold((grown[0], grown[2]), |(left, right), (b, ..)| {
+                (left.min(b[0]), right.max(b[2]))
+            });
+        [
+            left.min(margin).max(column[0]),
+            from,
+            right.max(grown[2]),
+            to,
+        ]
+    };
+    // With no text to stop at (the foot of the page, the head), the object
+    // ends where its last line does; a picture with no lines goes on.
+    let reach_down = lines
+        .iter()
+        .filter(|(b, ..)| b[1] >= bottom - 0.002 && b[3] <= below)
+        .map(|(b, ..)| b[3])
+        .fold(None, |end: Option<f32>, b| {
+            Some(end.map_or(b, |end| end.max(b)))
+        });
+    let reach_up = lines
+        .iter()
+        .filter(|(b, ..)| b[3] <= top + 0.002 && b[1] >= above)
+        .map(|(b, ..)| b[1])
+        .fold(None, |start: Option<f32>, b| {
+            Some(start.map_or(b, |start| start.min(b)))
+        });
+    let open_below = below >= 1.0 - FOOT_EDGE - 1e-4;
+    let open_above = above <= RUNNING_EDGE + 1e-4;
+    let to = match reach_down {
+        Some(end) if open_below => (end + CAPTION_TOUCH).min(below),
+        _ => below,
+    };
+    let from = match reach_up {
+        Some(start) if open_above => (start - CAPTION_TOUCH).max(above),
+        _ => above,
+    };
+    Placed {
+        above: region(from.max(top - CAPTION_MAX_HEIGHT), bottom),
+        below: region(top, to.min(bottom + CAPTION_MAX_HEIGHT)),
+        object_below,
+        sure,
+    }
+}
+
+fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 }
 
 /// Words that head a list of references.
@@ -247,6 +702,12 @@ fn entry_label(text: &str) -> Option<(String, Numbering, usize)> {
     let start = skip_spaces(&chars, 0);
     let bracket = chars.get(start) == Some(&'[');
     let from = start + usize::from(bracket);
+    // "[Ri2]", "[Ray 1]": a list named by letters and not by numbers.
+    if bracket {
+        if let Some((name, end)) = named_label(&chars, from) {
+            return Some((name, Numbering::Bracket, end + 1));
+        }
+    }
     let digits: String = chars[from..]
         .iter()
         .take_while(|c| c.is_ascii_digit())
@@ -264,6 +725,57 @@ fn entry_label(text: &str) -> Option<(String, Numbering, usize)> {
             .get(end + 1)
             .is_none_or(|character| character.is_whitespace()))
     .then(|| (digits, Numbering::Dotted, end + 1))
+}
+
+/// Words that open a locator, not a name: "[Dia, Prop. 6.1]", "[Section 5]".
+const LOCATOR_WORDS: [&str; 22] = [
+    "theorem",
+    "thm",
+    "lemma",
+    "lem",
+    "proposition",
+    "prop",
+    "corollary",
+    "cor",
+    "section",
+    "sect",
+    "sec",
+    "chapter",
+    "chap",
+    "remark",
+    "definition",
+    "example",
+    "equation",
+    "eq",
+    "figure",
+    "fig",
+    "table",
+    "page",
+];
+
+/// A name that labels a work, at `from`: a capital letter, then letters and
+/// digits, perhaps a space and digits ("Ray 1"); spaces are dropped. Where
+/// the bracket closes is returned with it.
+fn named_label(chars: &[char], from: usize) -> Option<(String, usize)> {
+    let end = (from..chars.len().min(from + 14)).find(|index| chars[*index] == ']')?;
+    let name = label_name(&chars[from..end])?;
+    Some((name, end))
+}
+
+/// "Ri2", "Ray 1", "BCDT": one name, not a word of a sentence or a locator.
+fn label_name(chars: &[char]) -> Option<String> {
+    let text: String = chars.iter().collect();
+    let text = text.trim();
+    let first = text.chars().next()?;
+    let letters = text.chars().take_while(|c| c.is_ascii_alphabetic()).count();
+    let tail = &text[letters..];
+    let tail = tail.strip_prefix(' ').unwrap_or(tail);
+    let valid = first.is_ascii_uppercase()
+        && (1..=8).contains(&letters)
+        && tail.len() <= 3
+        && tail.chars().all(|c| c.is_ascii_digit())
+        && !LOCATOR_WORDS.contains(&text[..letters].to_ascii_lowercase().as_str());
+    valid.then(|| text.chars().filter(|c| !c.is_whitespace()).collect())
 }
 
 /// Whether `text` has a year in it: four digits from 1500 to 2100 standing alone.
@@ -324,8 +836,7 @@ fn bibliography_entries(page: &ExtractedPage, lines: &[&TextLine]) -> Vec<BibEnt
                 .filter(|c| !c.is_whitespace())
                 .count();
             let fits = match numbering {
-                Numbering::Bracket => rest >= 4,
-                Numbering::Dotted => rest >= 4 || rest == 0,
+                Numbering::Bracket | Numbering::Dotted => rest >= 4 || rest == 0,
             };
             fits.then_some((at, number, numbering, rest == 0))
         })
@@ -499,6 +1010,33 @@ fn reads_as_element(chars: &[char], begin: usize, close: usize) -> bool {
     sign_before || math_after
 }
 
+/// The names of a bracket's content: "Ri2", "Ray 1, Thm 3.1", "Wi1, Wi2". The
+/// first part must be a name; the parts after it are names or locators, and
+/// only the names are taken. Each is a name, where it starts and where it ends.
+#[allow(clippy::type_complexity)]
+fn citation_names(
+    chars: &[char],
+    from: usize,
+    to: usize,
+) -> Option<(Vec<(String, usize, usize)>, bool)> {
+    let mut names = Vec::new();
+    let mut start = from;
+    for (position, part) in chars[from..to]
+        .split(|c| matches!(c, ',' | ';'))
+        .enumerate()
+    {
+        let end = start + part.len();
+        match label_name(part) {
+            Some(name) => names.push((name, start, end)),
+            // A first part that is no name makes the bracket no citation.
+            None if position == 0 => return None,
+            None => {}
+        }
+        start = end + 1;
+    }
+    (!names.is_empty()).then_some((names, false))
+}
+
 /// The numbers of a bracket's content: "12", "3, 5, 7", "4-6", and whether it
 /// is a list of exactly two numbers ("[1, 2]": an interval as often as two
 /// citations). Each is a number, where it starts and where it ends in `chars`.
@@ -578,7 +1116,9 @@ fn citations(
         };
         let begin = at;
         at = close + 1;
-        let Some((numbers, pair)) = citation_numbers(&chars, begin + 1, close) else {
+        let Some((numbers, pair)) = citation_numbers(&chars, begin + 1, close)
+            .or_else(|| citation_names(&chars, begin + 1, close))
+        else {
             continue;
         };
         if (pair && reads_as_interval(&chars, begin)) || reads_as_element(&chars, begin, close) {
@@ -611,7 +1151,7 @@ fn citations(
     }
 }
 
-fn has_leader_dots(text: &str) -> bool {
+pub(super) fn has_leader_dots(text: &str) -> bool {
     text.contains(". .") || text.contains("...") || text.contains('…')
 }
 
@@ -710,9 +1250,11 @@ fn skip_spaces(chars: &[char], mut at: usize) -> usize {
 }
 
 /// What a keyword at `folded[at..]` introduces.
-fn keyword_target(folded: &[char], at: usize) -> Option<(Target, usize)> {
-    let head: String = folded[at..].iter().take(16).collect();
-    if let Some((kind, length)) = keyword_at_start(&head) {
+fn keyword_target(head: &str) -> Option<(Target, usize)> {
+    if !could_start_keyword(head) {
+        return None;
+    }
+    if let Some((kind, length)) = keyword_at_start(head) {
         return (kind != Kind::Proof).then_some((Target::Statement(kind), length));
     }
     let starts = |words: &[&str]| {
@@ -732,7 +1274,67 @@ fn keyword_target(folded: &[char], at: usize) -> Option<(Target, usize)> {
     if let Some(length) = starts(&SECTION_WORDS) {
         return Some((Target::Section, length));
     }
+    if let Some(length) = starts(&FIGURE_WORDS) {
+        return Some((Target::Figure, length));
+    }
+    if let Some(length) = starts(&TABLE_WORDS) {
+        return Some((Target::Table, length));
+    }
     starts(&EQUATION_WORDS).map(|length| (Target::Equation, length))
+}
+
+/// Whether `head` begins with the first two letters of some keyword: a quick
+/// no for the words of a line that name nothing, which are nearly all of them.
+fn could_start_keyword(head: &str) -> bool {
+    static PAIRS: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+    let pairs = PAIRS.get_or_init(|| {
+        let mut pairs = vec![false; 128 * 128];
+        let words = keyword_words()
+            .chain(CHAPTER_WORDS)
+            .chain(SECTION_WORDS)
+            .chain(FIGURE_WORDS)
+            .chain(TABLE_WORDS)
+            .chain(EQUATION_WORDS);
+        for word in words {
+            if let [first, second, ..] = word.as_bytes() {
+                if first.is_ascii() && second.is_ascii() {
+                    pairs[usize::from(*first) * 128 + usize::from(*second)] = true;
+                }
+            }
+        }
+        pairs
+    });
+    match head.as_bytes() {
+        [first, second, ..] if first.is_ascii() && second.is_ascii() => {
+            pairs[usize::from(*first) * 128 + usize::from(*second)]
+        }
+        _ => true,
+    }
+}
+
+/// Whether the text before a mention ends in the start of a citation:
+/// "[4, " or "([4], ".
+fn follows_a_citation(before: &[char]) -> bool {
+    let before: String = before.iter().collect();
+    let Some(before) = before.trim_end().strip_suffix(',') else {
+        return false;
+    };
+    let Some(open) = before.rfind('[') else {
+        return false;
+    };
+    let inside = &before[open + 1..];
+    let inside = inside.strip_suffix(']').unwrap_or(inside);
+    !inside.is_empty()
+        && inside
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ',' | ' ' | '-' | '–'))
+        && inside.split(',').next().is_some_and(|first| {
+            let first: Vec<char> = first.chars().collect();
+            first
+                .iter()
+                .all(|c| c.is_ascii_digit() || matches!(c, ' ' | '-' | '–'))
+                || label_name(&first).is_some()
+        })
 }
 
 fn mentions(
@@ -740,23 +1342,40 @@ fn mentions(
     line: &TextLine,
     text: &str,
     items: &[MathItem],
+    placement: Placement,
     out: &mut Vec<Reference>,
+    captions: &mut Vec<Caption>,
 ) {
     let chars: Vec<char> = text.chars().collect();
-    let (folded, origin) = fold_with_origin(text);
-    let folded: Vec<char> = folded.chars().collect();
+    let (folded_text, origin) = fold_with_origin(text);
+    let folded: Vec<char> = folded_text.chars().collect();
+    // Plain text is cut by bytes; the head of a word is not copied then.
+    let ascii = folded_text.is_ascii();
     let line_box = normalise(line.bounds, page);
     let first_visible = chars.iter().position(|c| !c.is_whitespace()).unwrap_or(0);
     let mut covered: Vec<(usize, usize)> = Vec::new();
     let mut index = 0;
     while index < folded.len() {
         let word_start = index == 0 || !folded[index - 1].is_alphanumeric();
-        let Some((target, length)) = word_start.then(|| keyword_target(&folded, index)).flatten()
+        let Some((target, length)) = word_start
+            .then(|| {
+                if ascii {
+                    keyword_target(&folded_text[index..(index + 16).min(folded_text.len())])
+                } else {
+                    keyword_target(&folded[index..].iter().take(16).collect::<String>())
+                }
+            })
+            .flatten()
         else {
             index += 1;
             continue;
         };
         let begin = origin[index];
+        // "[4, Theorem 2.3]" is a theorem of the work cited, not of this text.
+        if follows_a_citation(&chars[..begin]) {
+            index += length.max(1);
+            continue;
+        }
         // The number follows, perhaps in brackets: "Theorem 2.3", "Equation (5)".
         let after = origin.get(index + length).copied().unwrap_or(chars.len());
         let mut at = skip_spaces(&chars, after);
@@ -766,8 +1385,8 @@ fn mentions(
         }
         let rest = &chars[at.min(chars.len())..];
         let numbered = reference_number(rest).or_else(|| {
-            // "Sect. IV", "Section IV-B": papers that number sections in Roman.
-            (target == Target::Section && !bracketed)
+            // "Sect. IV", "Section IV-B", "TABLE II": Roman numbers.
+            (matches!(target, Target::Section | Target::Table) && !bracketed)
                 .then(|| roman_section(rest))
                 .flatten()
         });
@@ -800,6 +1419,37 @@ fn mentions(
         // entry of the contents far more often than a sentence.
         let heading_like =
             begin == first_visible && matches!(target, Target::Chapter | Target::Section);
+        // "Figure 3. Plot of ..." at the start of a line is a caption: the
+        // figure or table itself, which "Figure 3 shows" is not.
+        let looks_like = matches!(target, Target::Figure | Target::Table)
+            && begin == first_visible
+            && !placement.open_sentence;
+        let strong = looks_like && caption_follows(&chars, end);
+        // "Table 10.1 g(p) is the smallest ...": a caption with no mark after
+        // the number, at the head of a block of a line or two, whose first word
+        // is not a verb of a sentence about the table.
+        let weak =
+            looks_like && !strong && placement.short_block && !starts_a_sentence(&chars, end);
+        let caption = strong || weak;
+        if caption {
+            captions.push(Caption {
+                target,
+                number: number.clone(),
+                page: page.page_index,
+                bounds: line_box,
+                text: chars[begin..]
+                    .iter()
+                    .collect::<String>()
+                    .chars()
+                    .take(TEXT_CHARS)
+                    .collect(),
+                above: line_box,
+                below: line_box,
+                object_below: false,
+                sure: false,
+                weak,
+            });
+        }
         let mut numbers = vec![(number, begin, end)];
         // "Lemma 1.4 and 1.5", "Theorems 2.1, 2.2": more numbers of the same kind.
         let mut tail = end;
@@ -808,7 +1458,9 @@ fn mentions(
             tail = next_end;
         }
         covered.push((begin, tail));
-        if !is_label && !heading_like {
+        // "Theorem 2.1.4 of [Wi1]" is a theorem of the work cited.
+        let external = names_a_work_after(&chars, tail);
+        if !is_label && !heading_like && !caption && !external {
             for (number, from, to) in numbers {
                 let shown = if from == begin {
                     begin
@@ -834,6 +1486,93 @@ fn mentions(
         index += length.max(1);
     }
     bare_equations(page, line, &chars, &covered, out);
+}
+
+/// Whether the words after a mention are "of [12]", "in [Ri2]": the thing is in
+/// another work.
+fn names_a_work_after(chars: &[char], at: usize) -> bool {
+    let at = skip_spaces(chars, at);
+    let word: String = chars[at.min(chars.len())..]
+        .iter()
+        .take_while(|c| c.is_alphabetic())
+        .collect();
+    matches!(word.as_str(), "of" | "in" | "from")
+        && chars.get(skip_spaces(chars, at + word.len())) == Some(&'[')
+}
+
+/// What a line is told besides its text: where it stands.
+#[derive(Clone, Copy)]
+struct Placement {
+    /// The line before goes on to this one.
+    open_sentence: bool,
+    /// The line starts a block of a few lines.
+    short_block: bool,
+}
+
+/// A block of at most this many lines may be a caption.
+const SHORT_BLOCK: usize = 2;
+/// A line with this many dots has a leader, as a contents line does.
+const LEADER_DOTS: usize = 8;
+
+/// Whether the word after the number of "Table 3" is the verb of a sentence
+/// about it ("Table 3 shows", "Figure 2 and ...") and not the words of a title.
+fn starts_a_sentence(chars: &[char], end: usize) -> bool {
+    let at = skip_spaces(chars, end);
+    let word: String = chars[at.min(chars.len())..]
+        .iter()
+        .take_while(|c| c.is_alphabetic())
+        .collect();
+    // Anything that is not a plain lower-case word ("g(p)", "(a)") is no verb.
+    word.is_empty()
+        || !word.chars().all(char::is_lowercase)
+        || SENTENCE_WORDS.contains(&word.as_str())
+}
+
+const SENTENCE_WORDS: [&str; 34] = [
+    "shows",
+    "show",
+    "lists",
+    "list",
+    "gives",
+    "give",
+    "presents",
+    "present",
+    "summarizes",
+    "summarises",
+    "displays",
+    "contains",
+    "compares",
+    "illustrates",
+    "provides",
+    "reports",
+    "indicates",
+    "is",
+    "are",
+    "was",
+    "were",
+    "has",
+    "have",
+    "and",
+    "or",
+    "to",
+    "in",
+    "for",
+    "of",
+    "can",
+    "will",
+    "we",
+    "also",
+    "the",
+];
+
+/// Whether what follows the number of "Figure 3" starts a caption: a stop, a
+/// colon, a dash or a capital, not a verb ("Figure 3 shows").
+fn caption_follows(chars: &[char], end: usize) -> bool {
+    let at = skip_spaces(chars, end);
+    match chars.get(at) {
+        None => true,
+        Some(c) => matches!(c, '.' | ':' | '|' | '—' | '–' | '-') || c.is_uppercase(),
+    }
 }
 
 /// "(12.45)" and "(1)" in running text, with no word before: a number in
@@ -920,6 +1659,18 @@ fn equation_label(
         trailing_equation_label(page, columns, line, text, out);
         return;
     }
+    if chars.first() == Some(&'(')
+        && leading_equation_label(
+            page,
+            columns.around(page, line),
+            all_lines,
+            line,
+            &chars,
+            out,
+        )
+    {
+        return;
+    }
     if chars.first() != Some(&'(') || chars.last() != Some(&')') {
         return;
     }
@@ -964,7 +1715,139 @@ fn equation_label(
         page: page.page_index,
         bounds: normalise(bounds, page),
         text: equation.text().trim().chars().take(TEXT_CHARS).collect(),
+        plain_left: false,
     });
+}
+
+/// Where the long lines of `column` end: the right edge of the text.
+fn text_right(page: &ExtractedPage, column: [f32; 2], all_lines: &[&TextLine]) -> f32 {
+    let width = (column[1] - column[0]).max(0.05);
+    all_lines
+        .iter()
+        .map(|other| normalise(other.bounds, page))
+        .filter(|[l, _, r, _]| {
+            r - l > 0.3 * width && *l >= column[0] - 0.01 && *r <= column[1] + 0.01
+        })
+        .map(|b| b[2])
+        .fold(0.0, f32::max)
+}
+
+/// Where the long lines of `column` start: the left edge of the text.
+fn text_margin(page: &ExtractedPage, column: [f32; 2], all_lines: &[&TextLine]) -> f32 {
+    let width = (column[1] - column[0]).max(0.05);
+    let margin = all_lines
+        .iter()
+        .map(|other| normalise(other.bounds, page))
+        .filter(|[l, _, r, _]| {
+            r - l > 0.3 * width && *l >= column[0] - 0.01 && *r <= column[1] + 0.01
+        })
+        .map(|b| b[0])
+        .fold(f32::MAX, f32::min)
+        .min(column[1]);
+    if margin == column[1] {
+        column[0]
+    } else {
+        margin
+    }
+}
+
+/// Whether `line` starts where the long lines of its column start.
+fn at_left_margin(
+    page: &ExtractedPage,
+    column: [f32; 2],
+    all_lines: &[&TextLine],
+    line: &TextLine,
+) -> bool {
+    let left = normalise(line.bounds, page)[0];
+    let width = (column[1] - column[0]).max(0.05);
+    (left - text_margin(page, column, all_lines)) / width <= LEFT_LABEL_EDGE
+}
+
+/// "(1.11) H1(Qp, Vr) = ...": the number at the left margin and the equation
+/// on the same line. Prose would have a word after a number like that
+/// ("(2.1) holds for ..."), a display has only symbols and short names.
+fn leading_equation_label(
+    page: &ExtractedPage,
+    column: [f32; 2],
+    all_lines: &[&TextLine],
+    line: &TextLine,
+    chars: &[char],
+    out: &mut Vec<EquationLabel>,
+) -> bool {
+    let Some(close) = chars.iter().position(|c| *c == ')') else {
+        return false;
+    };
+    let Some((number, used)) = reference_number(&chars[1..close]) else {
+        return false;
+    };
+    let rest: String = chars[close + 1..].iter().collect();
+    let rest = rest.trim();
+    // A plain "(36)" is a list item unless what follows is a formula.
+    let formula = looks_like_formula(rest);
+    if used != close - 1
+        || !(number.contains('.') || formula)
+        || rest.is_empty()
+        || !chars.get(close + 1).is_some_and(|c| c.is_whitespace())
+        || reads_like_a_sentence(rest)
+        || (has_long_word(rest) && !has_math_sign(rest))
+        || !at_left_margin(page, column, all_lines, line)
+    {
+        return false;
+    }
+    let plain_left = !number.contains('.');
+    out.push(EquationLabel {
+        number,
+        page: page.page_index,
+        bounds: normalise(line.bounds, page),
+        text: rest.chars().take(TEXT_CHARS).collect(),
+        plain_left,
+    });
+    true
+}
+
+/// An equals sign or a symbol outside ASCII that is not a letter.
+fn has_math_sign(text: &str) -> bool {
+    text.chars()
+        .any(|c| c == '=' || (!c.is_ascii() && !c.is_alphabetic()))
+}
+
+/// Two of the little words of a sentence ("and", "that", "we", "have"): a
+/// formula has hardly any.
+fn reads_like_a_sentence(text: &str) -> bool {
+    const SENTENCE_WORDS: [&str; 14] = [
+        "and", "the", "that", "we", "have", "has", "is", "are", "then", "which", "this", "with",
+        "can", "be",
+    ];
+    text.split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|word| SENTENCE_WORDS.contains(&word.to_ascii_lowercase().as_str()))
+        .take(2)
+        .count()
+        >= 2
+}
+
+/// What a display looks like, as opposed to prose: a sign of mathematics and
+/// at most one word the length of "arctan".
+fn looks_like_formula(text: &str) -> bool {
+    if reads_like_a_sentence(text) {
+        return false;
+    }
+    let words = text
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|word| word.len() >= 4)
+        .count();
+    has_math_sign(text) && words <= 1
+}
+
+/// A run of four letters or more: a word of prose, not a name in a formula.
+fn has_long_word(text: &str) -> bool {
+    let mut run = 0;
+    for c in text.chars() {
+        run = if c.is_ascii_alphabetic() { run + 1 } else { 0 };
+        if run >= 4 {
+            return true;
+        }
+    }
+    false
 }
 
 /// An equation numbered at the left margin: "(2.27)" on a line of its own at
@@ -978,34 +1861,33 @@ fn left_equation_label(
     number: String,
     out: &mut Vec<EquationLabel>,
 ) {
-    // A plain "(3)" at the left margin is a list item far more often than an
-    // equation number; "(2.27)" is not.
-    if !number.contains('.') {
-        return;
-    }
-    let [left, _, right, _] = normalise(line.bounds, page);
+    let [_, _, right, _] = normalise(line.bounds, page);
     let width = (column[1] - column[0]).max(0.05);
-    // The left edge of the text: where the long lines start.
-    let margin = all_lines
-        .iter()
-        .map(|other| normalise(other.bounds, page))
-        .filter(|[l, _, r, _]| {
-            r - l > 0.3 * width && *l >= column[0] - 0.01 && *r <= column[1] + 0.01
-        })
-        .map(|b| b[0])
-        .fold(f32::MAX, f32::min)
-        .min(column[1]);
-    let margin = if margin == column[1] {
-        column[0]
-    } else {
-        margin
-    };
-    if (left - margin) / width > LEFT_LABEL_EDGE {
+    if !at_left_margin(page, column, all_lines, line) {
         return;
     }
-    let room = 0.05;
+    let room = 0.012;
     let height = (line.bounds[3] - line.bounds[1]).max(1.0);
     let middle = 0.5 * (line.bounds[1] + line.bounds[3]);
+    // A plain "(3)" with text beside it is a list item far more often than an
+    // equation number; "(2.27)" is not. A plain number standing alone, with a
+    // display near it, is a label.
+    let plain = !number.contains('.');
+    if plain {
+        let beside: String = all_lines
+            .iter()
+            .filter(|other| {
+                other.bounds[0] >= line.bounds[2] - 1.0
+                    && other.bounds[1] - 0.2 * height <= middle
+                    && middle <= other.bounds[3] + 0.2 * height
+            })
+            .map(|other| other.text())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if beside.trim().chars().any(|c| !c.is_whitespace()) && !looks_like_formula(&beside) {
+            return;
+        }
+    }
     let Some(equation) = all_lines
         .iter()
         .filter(|other| {
@@ -1017,6 +1899,26 @@ fn left_equation_label(
                 && other.text().chars().any(|c| !c.is_whitespace())
         })
         .min_by(|a, b| a.bounds[0].total_cmp(&b.bounds[0]))
+        .or_else(|| {
+            // A display of several lines has its number beside the middle of
+            // it, not on a baseline of its own: take the nearest indented line.
+            let centre = |other: &&&TextLine| 0.5 * (other.bounds[1] + other.bounds[3]);
+            all_lines
+                .iter()
+                .filter(|other| {
+                    let [other_left, _, other_right, _] = normalise(other.bounds, page);
+                    (centre(other) - middle).abs() <= 3.0 * height
+                        && other_left >= right + room * width
+                        && (other_left - column[0]) / width >= DISPLAY_INDENT
+                        && other_right <= column[1] + 0.01
+                        && other.text().chars().any(|c| !c.is_whitespace())
+                })
+                .min_by(|a, b| {
+                    (centre(a) - middle)
+                        .abs()
+                        .total_cmp(&(centre(b) - middle).abs())
+                })
+        })
     else {
         return;
     };
@@ -1026,11 +1928,13 @@ fn left_equation_label(
         equation.bounds[2].max(line.bounds[2]),
         equation.bounds[3].max(line.bounds[3]),
     ];
+    let plain_left = !number.contains('.');
     out.push(EquationLabel {
         number,
         page: page.page_index,
         bounds: normalise(bounds, page),
         text: equation.text().trim().chars().take(TEXT_CHARS).collect(),
+        plain_left,
     });
 }
 
@@ -1098,6 +2002,7 @@ fn trailing_equation_label(
             .chars()
             .take(TEXT_CHARS)
             .collect(),
+        plain_left: false,
     });
 }
 
@@ -1559,6 +2464,110 @@ mod tests {
     }
 
     #[test]
+    fn a_list_of_references_named_by_letters_has_entries_and_the_text_cites_them() {
+        let refs = found(&[
+            ("References", 200.0, 100.0),
+            ("[AK]", 50.0, 150.0),
+            (
+                "A. Altman and S. Kleiman, An Introduction, 1970.",
+                120.0,
+                150.0,
+            ),
+            ("[Ri2]", 50.0, 200.0),
+            (
+                "K. Ribet, On p-adic families, Comp. Math. 59 (1986).",
+                120.0,
+                200.0,
+            ),
+            ("[Ray 1]", 50.0, 250.0),
+            ("M. Raynaud, Schemas en groupes, 1974.", 120.0, 250.0),
+        ]);
+        let names: Vec<&str> = refs.entries.iter().map(|e| e.number.as_str()).collect();
+        assert_eq!(names, vec!["AK", "Ri2", "Ray1"]);
+        let cites = found(&[(
+            "as in [Ri2, Prop. 3], [Ray 1] and [AK; Thm 2], not [Theorem 4.7] or [G:H].",
+            50.0,
+            300.0,
+        )]);
+        let named: Vec<&str> = cites
+            .mentions
+            .iter()
+            .filter(|m| m.target == Target::Citation)
+            .map(|m| m.number.as_str())
+            .collect();
+        assert_eq!(named, vec!["Ri2", "Ray1", "AK"]);
+    }
+
+    #[test]
+    fn a_number_and_its_equation_on_one_line_at_the_left_margin_is_a_label() {
+        let refs = found(&[
+            // Long lines fix where the text starts.
+            (
+                "These groups have the property that for s and r, and then we get",
+                50.0,
+                250.0,
+            ),
+            ("(1.11) H(Qp, Vr) = HF(Qp, Vr)", 50.0, 300.0),
+            ("(2.30) ordq (level g) = ordq N", 50.0, 400.0),
+            // Prose after a number is a reference at the start of a line.
+            ("(2.1) holds for every ring that we met", 50.0, 500.0),
+        ]);
+        let numbers: Vec<&str> = refs.equations.iter().map(|e| e.number.as_str()).collect();
+        assert_eq!(numbers, vec!["1.11", "2.30"]);
+    }
+
+    #[test]
+    fn a_plain_number_is_a_label_when_a_formula_follows_it_and_a_list_item_when_prose_does() {
+        let refs = found(&[
+            (
+                "Let g be a function of one variable such that the following hold",
+                50.0,
+                250.0,
+            ),
+            ("(36) N(r) := 1 - G(r) n, r in N,", 50.0, 300.0),
+            (
+                "(2) (unit). To see this, consider a modified pairing",
+                50.0,
+                400.0,
+            ),
+            ("(3) 31 (1975), 79-98.", 50.0, 500.0),
+        ]);
+        let numbers: Vec<&str> = refs.equations.iter().map(|e| e.number.as_str()).collect();
+        assert_eq!(numbers, vec!["36"]);
+    }
+
+    #[test]
+    fn a_theorem_of_a_work_cited_is_not_a_mention_of_this_text() {
+        let refs = found(&[(
+            "as proved in [4, Theorem 2.3] and ([5], Lemma 1.2), but by Theorem 3.1 we get",
+            50.0,
+            200.0,
+        )]);
+        let texts: Vec<&str> = refs
+            .mentions
+            .iter()
+            .filter(|m| m.target != Target::Citation)
+            .map(|m| m.text.as_str())
+            .collect();
+        assert_eq!(texts, vec!["Theorem 3.1"]);
+    }
+
+    #[test]
+    fn a_number_beside_the_middle_of_an_indented_display_is_its_label() {
+        let refs = found(&[
+            (
+                "which is given by the formula below in the case that the map is flat",
+                50.0,
+                250.0,
+            ),
+            ("(3.3)", 50.0, 300.0),
+            ("T = TD if the group scheme is flat or not", 200.0, 316.0),
+        ]);
+        let numbers: Vec<&str> = refs.equations.iter().map(|e| e.number.as_str()).collect();
+        assert_eq!(numbers, vec!["3.3"]);
+    }
+
+    #[test]
     fn a_label_after_dots_in_the_equation_is_still_a_label() {
         // Dots like a contents line, but the line ends in a bracketed number.
         let refs = found(&[(
@@ -1567,5 +2576,221 @@ mod tests {
             200.0,
         )]);
         assert!(refs.equations.iter().any(|label| label.number == "1.17"));
+    }
+
+    const PROSE: &str = "the growth of the curve is given in the plot below and in the text";
+
+    #[test]
+    fn a_figure_caption_takes_in_the_plot_above_it_and_a_mention_is_not_a_caption() {
+        let refs = found(&[
+            (PROSE, 50.0, 100.0),
+            ("0 0.5 1", 200.0, 285.0),
+            ("Figure 2. Plot of the curve", 200.0, 300.0),
+            (
+                "Figure 2 shows the growth of the curve in time",
+                50.0,
+                360.0,
+            ),
+        ]);
+        assert_eq!(refs.captions.len(), 1);
+        let caption = &refs.captions[0];
+        assert_eq!(
+            (caption.target, caption.number.as_str()),
+            (Target::Figure, "2")
+        );
+        assert_eq!(caption.label(), "Figure 2");
+        // From under the text above to the foot of the caption.
+        assert!(
+            caption.bounds[1] >= 109.0 / 800.0 && caption.bounds[1] < 130.0 / 800.0,
+            "{caption:?}"
+        );
+        assert!(caption.bounds[3] >= 309.0 / 800.0 && caption.bounds[3] < 330.0 / 800.0);
+        let mentions: Vec<(Target, &str)> = refs
+            .mentions
+            .iter()
+            .map(|m| (m.target, m.number.as_str()))
+            .collect();
+        assert_eq!(mentions, vec![(Target::Figure, "2")]);
+    }
+
+    #[test]
+    fn a_table_caption_takes_in_the_rows_below_it() {
+        let refs = found(&[
+            ("TABLE II. Values of the radius", 200.0, 100.0),
+            ("k 1 2 3", 200.0, 116.0),
+            ("x 0.5 0.7 0.9", 200.0, 130.0),
+            (PROSE, 50.0, 300.0),
+        ]);
+        assert_eq!(refs.captions.len(), 1);
+        let caption = &refs.captions[0];
+        assert_eq!(
+            (caption.target, caption.number.as_str()),
+            (Target::Table, "II")
+        );
+        assert!(caption.sure && caption.object_below);
+        assert!(
+            caption.bounds[3] > 140.0 / 800.0 && caption.bounds[3] <= 300.0 / 800.0,
+            "{caption:?}"
+        );
+    }
+
+    #[test]
+    fn a_table_does_not_take_in_the_second_line_of_the_caption_before_it() {
+        let refs = found(&[
+            ("k 1 2 3", 50.0, 100.0),
+            ("x 0.5 0.7 0.9", 50.0, 114.0),
+            (
+                "Table 2. Allowed combinations of the coefficients in",
+                50.0,
+                130.0,
+            ),
+            ("inserted in pairs.", 50.0, 142.0),
+            ("k 1 2 3", 50.0, 170.0),
+            ("x 4 5 6", 50.0, 184.0),
+            (
+                "Table 3. Allowed combinations of single values",
+                50.0,
+                200.0,
+            ),
+        ]);
+        let third = refs
+            .captions
+            .iter()
+            .find(|caption| caption.number == "3")
+            .expect("Table 3");
+        assert!(!third.object_below);
+        assert!(third.bounds[1] >= 152.0 / 800.0 - 1e-3, "{third:?}");
+    }
+
+    #[test]
+    fn a_line_that_goes_on_a_sentence_is_a_mention_not_a_caption() {
+        let refs = found(&[
+            (
+                "the result is given in the table below and can also be seen in",
+                50.0,
+                200.0,
+            ),
+            (
+                "Fig. 2. The rest of the sentence follows here.",
+                50.0,
+                214.0,
+            ),
+        ]);
+        assert!(refs.captions.is_empty());
+        assert_eq!(
+            refs.mentions
+                .iter()
+                .map(|m| (m.target, m.number.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(Target::Figure, "2")]
+        );
+    }
+
+    #[test]
+    fn a_caption_may_have_dots_in_it_but_a_contents_line_may_not() {
+        let refs = found(&[
+            (
+                "Table 3: Values of G for k = 5, 6, . . . , 43",
+                200.0,
+                100.0,
+            ),
+            (
+                "Figure 1.2 The curve . . . . . . . . . . . . . . . . 14",
+                50.0,
+                300.0,
+            ),
+        ]);
+        let numbers: Vec<&str> = refs.captions.iter().map(|c| c.number.as_str()).collect();
+        assert_eq!(numbers, vec!["3"]);
+    }
+
+    #[test]
+    fn a_caption_of_words_alone_is_weak_and_a_sentence_about_the_table_is_none() {
+        let refs = found(&[
+            (
+                "Table 10.1 g(p) is the smallest primitive root",
+                100.0,
+                100.0,
+            ),
+            (
+                "Table 10.2 lists g(p) for the odd primes up to 1000.",
+                100.0,
+                300.0,
+            ),
+        ]);
+        assert_eq!(refs.captions.len(), 1);
+        assert!(refs.captions[0].weak);
+        assert_eq!(refs.captions[0].number, "10.1");
+    }
+
+    #[test]
+    fn figures_and_tables_are_cited_by_their_abbreviations_too() {
+        let refs = found(&[(
+            "see Fig. 3b, Tab. 2 and Figs. 4 for the results of the runs",
+            50.0,
+            200.0,
+        )]);
+        let pairs: Vec<(Target, &str)> = refs
+            .mentions
+            .iter()
+            .map(|m| (m.target, m.number.as_str()))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![
+                (Target::Figure, "3b"),
+                (Target::Table, "2"),
+                (Target::Figure, "4"),
+            ]
+        );
+    }
+
+    #[test]
+    fn captions_the_text_could_not_place_follow_the_ones_it_could() {
+        let placed = |sure: bool, below: bool| Caption {
+            target: Target::Table,
+            number: "1".to_owned(),
+            page: 0,
+            bounds: if below { [0.0; 4] } else { [1.0; 4] },
+            text: String::new(),
+            above: [1.0; 4],
+            below: [0.0; 4],
+            object_below: below,
+            weak: false,
+            sure,
+        };
+        let mut pages = vec![
+            PageReferences {
+                captions: vec![placed(true, false), placed(true, false)],
+                ..PageReferences::default()
+            },
+            PageReferences {
+                // Guessed below, as tables are by habit.
+                captions: vec![placed(false, true)],
+                ..PageReferences::default()
+            },
+        ];
+        settle_captions(&mut pages);
+        let guessed = &pages[1].captions[0];
+        assert!(!guessed.object_below);
+        assert_eq!(guessed.bounds, [1.0; 4]);
+        // Placed by the text, it stays.
+        assert!(!pages[0].captions[0].object_below);
+    }
+
+    #[test]
+    fn a_statement_of_a_work_cited_is_not_a_mention() {
+        let refs = found(&[(
+            "By Theorem 2.1.4 of [Wi1] and Lemma 3 in [4], but Lemma 5 of this paper",
+            50.0,
+            200.0,
+        )]);
+        let texts: Vec<&str> = refs
+            .mentions
+            .iter()
+            .filter(|m| m.target != Target::Citation)
+            .map(|m| m.text.as_str())
+            .collect();
+        assert_eq!(texts, vec!["Lemma 5"]);
     }
 }

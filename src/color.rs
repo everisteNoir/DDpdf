@@ -5,26 +5,31 @@ use serde::{Deserialize, Serialize};
 pub enum ColorMode {
     #[default]
     Original,
-    /// Light text on a dark surface; dark graph lines and coloured terms are
-    /// lifted until they read (`math_dark` in older settings).
-    #[serde(alias = "math_dark")]
+    /// Light text on a dark surface; coloured lines and terms turn the other
+    /// way in lightness and keep their hue (`math_dark` and `adaptive_invert`
+    /// in older settings); colour photographs are left as they are.
+    #[serde(alias = "math_dark", alias = "adaptive_invert")]
     SmartDark,
     #[serde(alias = "math_paper")]
     WarmPaper,
     FullInvert,
     Custom,
-    AdaptiveInvert,
 }
 
 impl ColorMode {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::Original,
         Self::SmartDark,
         Self::WarmPaper,
         Self::FullInvert,
         Self::Custom,
-        Self::AdaptiveInvert,
     ];
+
+    /// Whether the mode leaves colour photographs as they are (Full Invert
+    /// turns everything over, as it says).
+    pub fn keeps_photos(self) -> bool {
+        matches!(self, Self::SmartDark | Self::WarmPaper | Self::Custom)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -33,7 +38,6 @@ impl ColorMode {
             Self::WarmPaper => "Warm Paper",
             Self::FullInvert => "Full Invert",
             Self::Custom => "Custom",
-            Self::AdaptiveInvert => "Adaptive Inversion",
         }
     }
 }
@@ -58,7 +62,8 @@ impl Default for ColorOptions {
 /// Applies a display-only color transform to a rendered page bitmap.
 /// The source PDF is never modified.
 ///
-/// SmartDark/WarmPaper/Custom currently use pixel heuristics. They are a first
+/// SmartDark/WarmPaper/Custom use pixel heuristics (colour photographs are
+/// kept by `Photos`, which knows where the PDF puts its images). They are a first
 /// milestone, not semantic PDF-object recoloring: scanned pages and grayscale
 /// photographs can therefore need a different mode.
 pub fn transform_rgba(pixels: &mut [u8], mode: ColorMode, options: ColorOptions) {
@@ -106,6 +111,64 @@ pub fn transform_rgba(pixels: &mut [u8], mode: ColorMode, options: ColorOptions)
     });
 }
 
+/// The parts of a raster that hold colour photographs, as they were before the
+/// page was recoloured: put back afterwards, so a photograph keeps its colours
+/// (a pixel-by-pixel rule cannot tell the grays of a photograph from the
+/// grays of the text next to it).
+#[derive(Default)]
+pub struct Photos {
+    regions: Vec<Region>,
+}
+
+struct Region {
+    x: usize,
+    y: usize,
+    /// Width in pixels; the height is what the pixels make.
+    width: usize,
+    pixels: Vec<u8>,
+}
+
+impl Photos {
+    /// Copies the `rects` (`[left, top, right, bottom]` in pixels, partly
+    /// outside the raster or not) out of an RGBA raster `width` pixels wide.
+    pub fn keep(rgba: &[u8], width: usize, rects: &[[f64; 4]]) -> Self {
+        let height = rgba.len() / 4 / width.max(1);
+        let mut regions = Vec::new();
+        for rect in rects {
+            let clamp = |value: f64, limit: usize| value.clamp(0.0, limit as f64) as usize;
+            let (x0, y0) = (
+                clamp(rect[0].floor(), width),
+                clamp(rect[1].floor(), height),
+            );
+            let (x1, y1) = (clamp(rect[2].ceil(), width), clamp(rect[3].ceil(), height));
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            let mut pixels = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
+            for row in y0..y1 {
+                pixels.extend_from_slice(&rgba[(row * width + x0) * 4..(row * width + x1) * 4]);
+            }
+            regions.push(Region {
+                x: x0,
+                y: y0,
+                width: x1 - x0,
+                pixels,
+            });
+        }
+        Self { regions }
+    }
+
+    /// Puts the copied pixels back.
+    pub fn restore(&self, rgba: &mut [u8], width: usize) {
+        for region in &self.regions {
+            for (row, pixels) in region.pixels.chunks_exact(region.width * 4).enumerate() {
+                let start = ((region.y + row) * width + region.x) * 4;
+                rgba[start..start + pixels.len()].copy_from_slice(pixels);
+            }
+        }
+    }
+}
+
 /// Rasters smaller than this (about 256 K pixels) are not worth the cost of
 /// starting threads.
 const PARALLEL_MIN_BYTES: usize = 1 << 20;
@@ -130,7 +193,7 @@ fn transform_chunk(
             }
         };
     }
-    per_mode!(SmartDark, WarmPaper, FullInvert, Custom, AdaptiveInvert);
+    per_mode!(SmartDark, WarmPaper, FullInvert, Custom);
 }
 
 fn pack(rgb: [u8; 3]) -> u32 {
@@ -167,12 +230,9 @@ fn recolor(pixels: &mut [u8], gray: &[u32; 256], map: impl Fn([u8; 3]) -> [u8; 3
 
 /// Per-luminance results of the floating-point parts of each mode.
 struct ToneTables {
-    /// Smart Dark's mid-gray ramp; Warm Paper and Custom's blend between
-    /// foreground and background.
+    /// Smart Dark's ramp from the page to the text; Warm Paper and Custom's
+    /// blend between foreground and background.
     values: [[u8; 3]; 256],
-    /// Smart Dark: how far a coloured pixel of each luminance is lifted towards
-    /// white, as a 16-bit fraction.
-    lift: [u32; 256],
 }
 
 impl ToneTables {
@@ -190,16 +250,10 @@ impl ToneTables {
                 ColorMode::Custom => {
                     map_neutral_tone([0; 3], luminance, options.background_rgb, options.text_rgb)
                 }
-                ColorMode::Original | ColorMode::FullInvert | ColorMode::AdaptiveInvert => [0; 3],
+                ColorMode::Original | ColorMode::FullInvert => [0; 3],
             };
         }
-        let mut lift = [0_u32; 256];
-        for (luminance, entry) in lift.iter_mut().enumerate().take(SMART_DARK_MIN_LUMINANCE) {
-            let rest = 255 - luminance as u32;
-            *entry =
-                (((SMART_DARK_MIN_LUMINANCE as u32 - luminance as u32) << 16) + rest / 2) / rest;
-        }
-        Self { values, lift }
+        Self { values }
     }
 }
 
@@ -229,46 +283,28 @@ fn transform_pixel(
         }
         ColorMode::SmartDark => {
             if options.preserve_color_pixels && chroma > 24 {
-                smart_dark_accent(source, luminance, tables)
+                dark_accent(source, luminance, tables)
             } else {
                 tables.values[usize::from(luminance)]
             }
         }
-        ColorMode::AdaptiveInvert => adaptive_invert(source, luminance),
     }
 }
 
 const SMART_DARK_BACKGROUND: [u8; 3] = [24, 27, 33];
 const SMART_DARK_TEXT: [u8; 3] = [228, 228, 222];
 
-/// Luminance below which Smart Dark lifts a coloured pixel.
-const SMART_DARK_MIN_LUMINANCE: usize = 150;
-
 /// A coloured pixel (a graph line, a highlighted term) on the dark surface:
-/// dark saturated colours are lifted towards white until they read, keeping
-/// their hue; bright saturated fills are dimmed so they do not glare.
+/// its lightness goes where the same lightness of gray goes (a dark blue line
+/// becomes light, a pale yellow fill becomes a dim one) and its offset from
+/// gray stays, so the hue and the strength of the colour survive.
 #[inline(always)]
-fn smart_dark_accent(source: [u8; 3], luminance: u8, tables: &ToneTables) -> [u8; 3] {
-    if usize::from(luminance) < SMART_DARK_MIN_LUMINANCE {
-        let lift = tables.lift[usize::from(luminance)];
-        source.map(|c| {
-            let c = u32::from(c);
-            (c + (((255 - c) * lift + 32_768) >> 16)) as u8
-        })
-    } else if luminance > 200 {
-        // Sixty per cent, rounded.
-        source.map(|c| ((u32::from(c) * 6 + 5) / 10) as u8)
-    } else {
-        source
-    }
-}
-
-/// Inverts lightness only: the colour offset from gray is kept, so hue
-/// survives (full inversion turns red into cyan). The extremes stop short of
-/// pure black and white.
-fn adaptive_invert(source: [u8; 3], luminance: u8) -> [u8; 3] {
-    let target = (255 - i32::from(luminance)).clamp(20, 235);
-    source.map(|c| (target + i32::from(c) - i32::from(luminance)).clamp(0, 255) as u8)
+fn dark_accent(source: [u8; 3], luminance: u8, tables: &ToneTables) -> [u8; 3] {
+    let neutral = tables.values[usize::from(luminance)];
+    let luminance = i32::from(luminance);
+    [0, 1, 2].map(|channel| {
+        (i32::from(neutral[channel]) + i32::from(source[channel]) - luminance).clamp(0, 255) as u8
+    })
 }
 
 fn map_neutral_tone(
@@ -318,30 +354,30 @@ mod tests {
     }
 
     #[test]
-    fn smart_dark_keeps_mid_bright_saturated_pixels() {
-        // A mid-bright colour passes unchanged; without the option it is toned.
+    fn smart_dark_dims_a_bright_colour_and_keeps_its_hue() {
         let mut pixels = [200, 170, 40, 255];
         transform_rgba(&mut pixels, ColorMode::SmartDark, ColorOptions::default());
-        assert_eq!(pixels, [200, 170, 40, 255]);
+        assert!(pixels[0] < 200 && pixels[0] > pixels[1] && pixels[1] > pixels[2]);
     }
 
     #[test]
-    fn smart_dark_lifts_dark_colours_keeps_hue_and_dims_bright_fills() {
+    fn smart_dark_turns_lightness_over_and_keeps_the_hue_of_colours() {
         let tables = ToneTables::new(ColorMode::SmartDark, ColorOptions::default());
-        let dark_blue = smart_dark_accent([20, 30, 160], 40, &tables);
+        // A dark blue line becomes a light blue one.
+        let dark_blue = dark_accent([20, 30, 160], 40, &tables);
         assert!(dark_blue[2] > dark_blue[0] && dark_blue[2] > dark_blue[1]);
         assert!(dark_blue.iter().map(|&c| u32::from(c)).sum::<u32>() > 20 + 30 + 160 + 150);
-        let yellow = smart_dark_accent([255, 255, 80], 240, &tables);
-        assert!(yellow[0] < 255 && yellow[2] < 80);
-        assert_eq!(
-            smart_dark_accent([200, 120, 40], 160, &tables),
-            [200, 120, 40]
-        );
+        // A pale yellow fill becomes a dim one that is still yellow.
+        let yellow = dark_accent([255, 255, 80], 240, &tables);
+        assert!(yellow[0] < 120 && yellow[0] > yellow[2], "{yellow:?}");
+        // Red stays red.
+        let red = dark_accent([200, 40, 40], 85, &tables);
+        assert!(red[0] > red[1] && red[0] > red[2], "{red:?}");
     }
 
-    /// The fixed-point lift stays within one level of the formula it implements.
+    /// The fixed-point table version stays within one level of the formula.
     #[test]
-    fn smart_dark_accent_matches_its_formula_within_one_level() {
+    fn dark_accent_matches_its_formula_within_one_level() {
         let tables = ToneTables::new(ColorMode::SmartDark, ColorOptions::default());
         for luminance in 0..=255_u8 {
             for source in [
@@ -351,20 +387,16 @@ mod tests {
                 [200, 120, 40],
                 [255; 3],
             ] {
-                let l = f32::from(luminance);
-                let expected = if l < 150.0 {
-                    let lift = (150.0 - l) / (255.0 - l);
-                    source.map(|c| (f32::from(c) + (255.0 - f32::from(c)) * lift).round() as u8)
-                } else if luminance > 200 {
-                    source.map(|c| (f32::from(c) * 0.6).round() as u8)
-                } else {
-                    source
-                };
-                let actual = smart_dark_accent(source, luminance, &tables);
-                for (a, e) in actual.iter().zip(expected) {
+                let neutral =
+                    map_neutral_tone(source, luminance, SMART_DARK_BACKGROUND, SMART_DARK_TEXT);
+                let actual = dark_accent(source, luminance, &tables);
+                for channel in 0..3 {
+                    let expected = (i32::from(neutral[channel]) + i32::from(source[channel])
+                        - i32::from(luminance))
+                    .clamp(0, 255);
                     assert!(
-                        a.abs_diff(e) <= 1,
-                        "{luminance} {source:?}: {actual:?} vs {expected:?}"
+                        i32::from(actual[channel]).abs_diff(expected) <= 1,
+                        "{luminance} {source:?}: {actual:?}"
                     );
                 }
             }
@@ -372,19 +404,31 @@ mod tests {
     }
 
     #[test]
+    fn a_photograph_keeps_its_pixels_whatever_the_mode_does_to_them() {
+        // 4 × 2 raster: the photograph is the two middle pixels of both rows.
+        let source: Vec<u8> = (0..8_u8).flat_map(|i| [i * 30, 90, 200 - i, 255]).collect();
+        let photos = Photos::keep(&source, 4, &[[1.0, 0.0, 3.0, 2.0], [9.0, 9.0, 12.0, 12.0]]);
+        let mut pixels = source.clone();
+        transform_rgba(&mut pixels, ColorMode::SmartDark, ColorOptions::default());
+        assert_ne!(pixels, source);
+        photos.restore(&mut pixels, 4);
+        for pixel in [1_usize, 2, 5, 6] {
+            assert_eq!(
+                pixels[pixel * 4..pixel * 4 + 4],
+                source[pixel * 4..pixel * 4 + 4]
+            );
+        }
+        // The rest was recoloured.
+        assert_ne!(pixels[..4], source[..4]);
+    }
+
+    #[test]
     fn settings_saved_with_the_math_modes_still_load() {
         let mode = |name: &str| serde_json::from_str::<ColorMode>(&format!("\"{name}\"")).unwrap();
         assert_eq!(mode("math_dark"), ColorMode::SmartDark);
         assert_eq!(mode("math_paper"), ColorMode::WarmPaper);
-        assert_eq!(mode("adaptive_invert"), ColorMode::AdaptiveInvert);
-    }
-
-    #[test]
-    fn adaptive_invert_keeps_the_hue_of_colours() {
-        let red = adaptive_invert([200, 40, 40], 85);
-        assert!(red[0] > red[1] && red[0] > red[2], "{red:?}");
-        assert_eq!(adaptive_invert([255; 3], 255), [20; 3]);
-        assert_eq!(adaptive_invert([0; 3], 0), [235; 3]);
+        // The mode that was merged into Smart Dark.
+        assert_eq!(mode("adaptive_invert"), ColorMode::SmartDark);
     }
 
     /// The straightforward per-pixel implementation the table version replaced.
@@ -420,12 +464,11 @@ mod tests {
             }
             ColorMode::SmartDark => {
                 if options.preserve_color_pixels && chroma > 24 {
-                    smart_dark_accent(source, luminance, tables)
+                    dark_accent(source, luminance, tables)
                 } else {
                     map_neutral_tone(source, luminance, SMART_DARK_BACKGROUND, SMART_DARK_TEXT)
                 }
             }
-            ColorMode::AdaptiveInvert => adaptive_invert(source, luminance),
         }
     }
 

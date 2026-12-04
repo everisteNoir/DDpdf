@@ -32,6 +32,9 @@ fn fold_char(character: char) -> Option<char> {
     if ('\u{0300}'..='\u{036F}').contains(&character) {
         return None;
     }
+    if character.is_ascii() {
+        return Some(character.to_ascii_lowercase());
+    }
     const GROUPS: [(&str, char); 7] = [
         ("àáạảãâầấậẩẫăằắặẳẵ", 'a'),
         ("èéẹẻẽêềếệểễ", 'e'),
@@ -82,6 +85,11 @@ pub fn keyword_at_start(folded: &str) -> Option<(Kind, usize)> {
         }
     }
     None
+}
+
+/// Every folded keyword of every kind.
+pub fn keyword_words() -> impl Iterator<Item = &'static str> {
+    KEYWORDS.iter().flat_map(|(_, words)| words.iter().copied())
 }
 
 /// Words that start a heading rather than a statement (folded).

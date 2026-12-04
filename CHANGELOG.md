@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- **Contents from the document's own table of contents.** A PDF without bookmarks now shows in the Outline the table of contents it prints for itself ("1.2 Simple iteration . . . 17", "Preface vi"), with each entry going to the page that shows the number it names (printed page numbers, page labels or Roman numerals). Only when the text has no such table are the sections found by scanning the pages used, as before.
+- **Fix:** equation numbers at the left margin are found when the equation stands on the same line as its number ("(1.11) H1(Qp, V) = ..."), when the equation is set close beside the number, and when the number stands beside the middle of a display of several lines. Papers that number every equation "(1)", "(2)" ... at the left margin are read too; a plain number that starts over in a document (the items of a list) is not taken for an equation's.
+- **Fix:** "[4, Theorem 2.3]" and "([5], Lemma 1.2)" are theorems of the work cited, no longer links to a theorem of the same number in the text.
+- **Chapters 4 and 5 of a book are found, and a statement number is read within its chapter.** "Chapter 4" alone on a line is a heading; sections numbered "1.", "2." under it answer to "Section 4.1", "Section 4.2". A line that merely begins "Proposition 2.15" far from the statements 2.14 and 2.16 is a mention, not a second statement, so "Proposition 2.15" has one place.
+- **Citations named by letters** ("[Ri2]", "[Ray 1]", "[BCDT]") are read like numbered ones: the list of references is read first and a bracket that names one of its entries is a link. "Theorem 2.1.4 of [Wi1]" is a theorem of the work cited, not of the text.
+- **Take a peek shows the whole display** of an equation: the rows of a matrix, the two sides of a fraction and the limits of a sum, not only the line with the number ("(1.2)").
+- **Figures and tables.** "Figure 3", "Fig. 3", "Fig. 3b", "Table II", "Tab. 2" are links to the caption of that figure or table; resting on one shows the picture or the rows with the caption. The picture is the part of the page between the caption and the text on its side (above for a figure, below for a table, or the other side when the rows or labels touch the caption there, and the way most of the document's captions go when the page does not say). "Figure 2 shows ..." at the start of a line is a mention, "Figure 2. Plot of ..." is a caption.
+- **Equations whose number starts over** ("(3)" in every section of a book) are found in the section of the mention, or failing that its chapter, when the equation is not more than ten pages away; before, such mentions were left unlinked as ambiguous.
+- **Fix:** a link of the PDF to the list of references is yellow even when its text is not a bracketed number ("Smith (2010)"): it is judged by the place it lands on.
+- **Smart Dark and Adaptive Inversion are one mode.** Coloured lines and terms turn lightness the other way and keep their hue; colour photographs now keep their true colours, in Smart Dark, Warm Paper and Custom (the page's images are found from its content, so the grays of a photograph are not mixed up with the text beside it; scanned pages, gray images and masks are recoloured as before). Settings saved with Adaptive Inversion load as Smart Dark.
+- **Fix:** sections numbered "1.", "2.", "3." under a "Chapter 4"-style heading no longer hide the chapters of the contents from the text; a section heading set at the centre of the page, in a block of several lines or with a closing bracket ("3. Some results on subgroups of GL2(k)"), is found.
+- **Take a peek shows the whole statement.** A theorem, lemma or definition that a display splits into blocks ("... Then", the formula, "where ...") is shown to its end: the display after it, the words that go on from it and the items of its list, up to the proof or the next statement; before only the part with the label was shown.
+- **Fix:** a table or figure no longer takes in the second line of the caption of the one above it (Table 3 showed the end of Table 2's caption).
+- **Fix:** a link of the PDF itself to a figure or table (hyperref's red "Table 3") shows the whole figure or table with its caption when rested on, not a band of the page at the height it names.
+- **Faster reading of a document's structure:** labels are looked for in a line only where a word could begin one, and accents are folded only for letters that have any; about a quarter less time for a 900-page book.
+- `.claude/settings.json` is no longer tracked by git.
+
 ## 1.2.0 — References, notes and contents
 
 ### Bibliography and contents

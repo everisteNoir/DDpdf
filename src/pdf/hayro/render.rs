@@ -7,12 +7,12 @@
 //! allocated, so full-page and tile requests share one code path.
 
 use super::{HayroDocument, RenderedPage};
-use crate::color::transform_rgba;
+use crate::color::{transform_rgba, ColorOptions, Photos};
 use crate::pdf::raster::rgba_into_color_image;
 use crate::pdf::{ContentBounds, PdfRenderRequest, PdfTileSpec};
 use hayro::hayro_interpret::util::TransformExt;
 use hayro::hayro_syntax::page::Page;
-use hayro::kurbo::{Affine, Point};
+use hayro::kurbo::{Affine, Point, Rect};
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::peniko::ImageAlphaType;
 use hayro::vello_cpu::{Pixmap, RasterizerSettings, TargetInit};
@@ -230,7 +230,35 @@ impl<'p> HayroDocument<'p> {
             }
         };
 
-        transform_rgba(&mut rgba, request.color_mode, request.color_options.into());
+        let options: ColorOptions = request.color_options.into();
+        // Colour photographs are put back as they were, once the page is recoloured.
+        let photos = if request.color_mode.keeps_photos() && options.preserve_color_pixels {
+            let to_window = page_to_window(
+                page_size,
+                request.rotation_quarters,
+                request.mirror_pages,
+                request.crop.map(|crop| crop.rect()),
+                window,
+            );
+            let rects: Vec<[f64; 4]> = self
+                .cached_photo_boxes(request.page_index, page)
+                .iter()
+                .map(|[x0, y0, x1, y1]| {
+                    let bounds = to_window.transform_rect_bbox(Rect::new(
+                        f64::from(*x0),
+                        f64::from(*y0),
+                        f64::from(*x1),
+                        f64::from(*y1),
+                    ));
+                    [bounds.x0, bounds.y0, bounds.x1, bounds.y1]
+                })
+                .collect();
+            Photos::keep(&rgba, window.width as usize, &rects)
+        } else {
+            Photos::default()
+        };
+        transform_rgba(&mut rgba, request.color_mode, options);
+        photos.restore(&mut rgba, window.width as usize);
         let image =
             rgba_into_color_image(window.width as usize, window.height as usize, rgba, true)?;
         let links = if request.tile.is_none() {
