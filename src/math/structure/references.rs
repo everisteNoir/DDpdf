@@ -123,6 +123,9 @@ pub struct PageReferences {
     /// The captions of the figures and tables of the page.
     #[serde(default)]
     pub captions: Vec<Caption>,
+    /// The symbols the page uses, with what the text says they are.
+    #[serde(default)]
+    pub symbols: Vec<super::SymbolNote>,
 }
 
 /// Words that introduce a section or a chapter, besides the headings' own.
@@ -148,9 +151,9 @@ const LEFT_LABEL_EDGE: f32 = 0.12;
 const CONTEXT_CHARS: usize = 36;
 const TEXT_CHARS: usize = 60;
 /// Headers and footers are not text that cites.
-const RUNNING_EDGE: f32 = 0.06;
+pub(super) const RUNNING_EDGE: f32 = 0.06;
 /// Text may run lower than that at the foot: the last lines of a column.
-const FOOT_EDGE: f32 = 0.03;
+pub(super) const FOOT_EDGE: f32 = 0.03;
 
 /// Where the columns of a page are. A numbered equation of a two-column page
 /// has its number at the right edge of its column, which for the left column is
@@ -368,6 +371,7 @@ pub fn find_references(page: &ExtractedPage, items: &[MathItem]) -> PageReferenc
         let others: Vec<[f32; 4]> = labelled.iter().copied().filter(|b| b != own).collect();
         label.bounds = whole_display(page, &columns, &all_lines, label.bounds, &others);
     }
+    found.symbols = super::symbols::find_symbols(page);
     found
 }
 

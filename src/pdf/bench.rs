@@ -323,6 +323,22 @@ fn bench_math_extract(
         found.extend(items.iter().cloned());
         per_page.push((items, references));
         let references = &per_page[per_page.len() - 1].1;
+        // DDPDF_BENCH_SYMBOLS=1 prints what each page says its symbols are.
+        if std::env::var_os("DDPDF_BENCH_SYMBOLS").is_some() {
+            for note in references
+                .symbols
+                .iter()
+                .filter(|note| note.meaning.is_some())
+            {
+                println!(
+                    "symbol page={} {} uses={} {:?}",
+                    page_index + 1,
+                    note.symbol,
+                    note.uses,
+                    note.meaning
+                );
+            }
+        }
         blocks += page.blocks.len();
         fonts += page.fonts.len();
         for block in &page.blocks {

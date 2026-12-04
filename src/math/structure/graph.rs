@@ -743,6 +743,7 @@ mod tests {
             numbers: Vec::new(),
             contents: Vec::new(),
             captions: Vec::new(),
+            symbols: Vec::new(),
         };
         let third = vec![item(Kind::Remark, "3", 2, 0.05)];
         let pages = [
@@ -808,6 +809,7 @@ mod tests {
             numbers: Vec::new(),
             contents: Vec::new(),
             captions: Vec::new(),
+            symbols: Vec::new(),
         };
         let none = PageReferences::default();
         let third = vec![item(Kind::Remark, "9", 2, 0.1)];
@@ -926,6 +928,7 @@ mod tests {
             numbers: Vec::new(),
             contents: Vec::new(),
             captions: Vec::new(),
+            symbols: Vec::new(),
         };
         let pages = [PageView {
             items: &items,
@@ -976,6 +979,7 @@ mod tests {
             numbers: Vec::new(),
             contents: Vec::new(),
             captions: Vec::new(),
+            symbols: Vec::new(),
         };
         let pages = [PageView {
             items: &items,
@@ -1004,6 +1008,7 @@ mod tests {
             numbers: Vec::new(),
             contents: Vec::new(),
             captions: Vec::new(),
+            symbols: Vec::new(),
         };
         let cites = PageReferences {
             mentions: vec![mention(Target::Equation, "2.8", 1, 0.2, 0.3)],
@@ -1012,6 +1017,7 @@ mod tests {
             numbers: Vec::new(),
             contents: Vec::new(),
             captions: Vec::new(),
+            symbols: Vec::new(),
         };
         let no_items: Vec<MathItem> = Vec::new();
         let pages = [page(&no_items, &equations), page(&no_items, &cites)];
@@ -1179,6 +1185,7 @@ mod tests {
             numbers: Vec::new(),
             contents: Vec::new(),
             captions: Vec::new(),
+            symbols: Vec::new(),
         };
         let pages = [PageView {
             items: &items,

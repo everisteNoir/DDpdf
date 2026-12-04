@@ -51,6 +51,30 @@ impl SmartMarginMode {
     }
 }
 
+/// How much of the machine the reading of a document's structure may use.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnalysisWorkload {
+    /// One page at a time with pauses, for a machine that must stay quiet.
+    Low,
+    #[default]
+    Normal,
+    /// As fast as the worker takes pages.
+    High,
+}
+
+impl AnalysisWorkload {
+    pub const ALL: [Self; 3] = [Self::Low, Self::Normal, Self::High];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Low => "Low",
+            Self::Normal => "Normal",
+            Self::High => "High",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SidebarMode {

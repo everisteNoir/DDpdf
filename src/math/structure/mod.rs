@@ -11,6 +11,7 @@ mod graph;
 mod labels;
 mod pagination;
 mod references;
+mod symbols;
 
 pub use self::contents::{place, ContentsEntry};
 pub use self::detector::{detect_page, has_text};
@@ -21,9 +22,10 @@ pub use self::pagination::{infer_labels, printed_numbers, PrintedNumber};
 pub use self::references::{
     find_references, is_chapter_label, settle_captions, PageReferences, Target,
 };
+pub use self::symbols::SymbolNote;
 
 #[cfg(test)]
-pub use self::references::Caption;
+pub use self::references::{Caption, EquationLabel};
 
 use serde::{Deserialize, Serialize};
 

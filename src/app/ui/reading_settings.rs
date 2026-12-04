@@ -214,6 +214,35 @@ impl DdPdfApp {
                 "Links to places far from the page you are on need those pages read. This does it while you are not scrolling or typing, and stops when you start.",
             )
             .changed();
+        changed |= ui
+            .checkbox(
+                &mut self.settings.analysis_manual,
+                "Read a document's structure only when I ask",
+            )
+            .on_hover_text(
+                "Nothing is read in the background: no reference links, no printed page numbers, no Structure list until you press Analyse in the Structure view. Pages already read stay.",
+            )
+            .changed();
+        ui.horizontal(|ui| {
+            ui.label("Background reading workload");
+            egui::ComboBox::from_id_salt("analysis_workload")
+                .selected_text(self.settings.analysis_workload.label())
+                .show_ui(ui, |ui| {
+                    for workload in AnalysisWorkload::ALL {
+                        changed |= ui
+                            .selectable_value(
+                                &mut self.settings.analysis_workload,
+                                workload,
+                                workload.label(),
+                            )
+                            .changed();
+                    }
+                });
+        })
+        .response
+        .on_hover_text(
+            "Low reads one page at a time with pauses, so a slow machine stays quiet. High asks for pages as fast as they are taken.",
+        );
 
         ui.separator();
         ui.heading("Magnifier");
