@@ -18,7 +18,9 @@ pub use self::graph::{Basis, Citation, Graph, Loc, PageView, Resolution, Spot};
 #[cfg(test)]
 pub use self::pagination::NumberKind;
 pub use self::pagination::{infer_labels, printed_numbers, PrintedNumber};
-pub use self::references::{find_references, settle_captions, PageReferences, Target};
+pub use self::references::{
+    find_references, is_chapter_label, settle_captions, PageReferences, Target,
+};
 
 use serde::{Deserialize, Serialize};
 

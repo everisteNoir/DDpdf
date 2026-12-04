@@ -341,7 +341,14 @@ fn bench_math_extract(
                 options.width,
                 ColorMode::Original,
             )) {
-                save_overlay(directory, page_index, &rendered.image, &page, references)?;
+                save_overlay(
+                    directory,
+                    page_index,
+                    &rendered.image,
+                    &page,
+                    references,
+                    &per_page[per_page.len() - 1].0,
+                )?;
             }
         }
     }
@@ -688,6 +695,7 @@ fn save_overlay(
     image: &ColorImage,
     page: &crate::math::ExtractedPage,
     references: &crate::math::structure::PageReferences,
+    items: &[crate::math::structure::MathItem],
 ) -> Result<(), String> {
     std::fs::create_dir_all(directory)
         .map_err(|error| format!("could not create {}: {error}", directory.display()))?;
@@ -722,6 +730,9 @@ fn save_overlay(
     // (green) and numbered equations (magenta), as shares of the page.
     let (width, height) = (page.page_width, page.page_height);
     let scaled = |b: [f32; 4]| [b[0] * width, b[1] * height, b[2] * width, b[3] * height];
+    for item in items {
+        outline(scaled(item.bounds), [255, 140, 0, 255]);
+    }
     for caption in &references.captions {
         outline(scaled(caption.bounds), [0, 170, 0, 255]);
     }

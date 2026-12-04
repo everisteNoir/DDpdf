@@ -393,6 +393,23 @@ impl StructureState {
                 ));
             }
         }
+        // Where the headings say "Chapter 4", a heading numbered "1." or "2."
+        // is a section of the chapter above it, whatever its own number.
+        if candidates
+            .iter()
+            .any(|(_, entry)| crate::math::structure::is_chapter_label(&entry.title))
+        {
+            let mut current: Option<u32> = None;
+            for ((chapter, part, _), entry) in &mut candidates {
+                if crate::math::structure::is_chapter_label(&entry.title) {
+                    current = *chapter;
+                } else if let (1, Some(number), Some(_)) = (entry.depth, *chapter, current) {
+                    *part = Some(number);
+                    *chapter = current;
+                    entry.depth = 2;
+                }
+            }
+        }
         // Chapters count up from the first one found: "17. Prove that ..." in
         // a list of exercises, or the entries of a table of contents ("13.4"
         // before chapter 1), do not continue the count and are left out. When
@@ -1265,5 +1282,57 @@ mod tests {
         assert_eq!(labels[9].as_deref(), Some("8"));
         // The pages before the first number would be 0 and below: unnamed.
         assert_eq!(labels[0], None);
+    }
+
+    #[test]
+    fn sections_numbered_one_two_three_under_each_chapter_heading_do_not_hide_the_chapters() {
+        use crate::math::structure::{Confidence, MathItem, Method};
+        let path = Path::new("book.pdf");
+        let heading = |label: &str, number: &str, depth: u8, page: u32| MathItem {
+            kind: Kind::Section,
+            label: label.to_owned(),
+            number: Some(number.to_owned()),
+            title: None,
+            page,
+            bounds: [0.1, 0.1, 0.9, 0.15],
+            confidence: Confidence::Medium,
+            method: Method::NumberedHeading,
+            evidence: String::new(),
+            depth,
+        };
+        let pages = vec![
+            PageStructure::Items(vec![
+                heading("Chapter 1", "1", 0, 0),
+                heading("1. Deformations", "1", 1, 0),
+            ]),
+            PageStructure::Items(vec![heading("2. Computations", "2", 1, 1)]),
+            PageStructure::Items(vec![
+                heading("3. Subgroups", "3", 1, 2),
+                heading("Chapter 2", "2", 0, 2),
+                heading("1. Gorenstein", "1", 1, 2),
+            ]),
+            PageStructure::Items(vec![
+                heading("2. Congruences", "2", 1, 3),
+                heading("Chapter 3", "3", 0, 3),
+                heading("Chapter 4", "4", 0, 3),
+                heading("1. Ordinary", "1", 1, 3),
+            ]),
+        ];
+        let state = state_with(path, pages);
+        let titles: Vec<(String, usize)> = state
+            .contents(path)
+            .into_iter()
+            .map(|entry| (entry.title, entry.depth))
+            .collect();
+        let chapters: Vec<&str> = titles
+            .iter()
+            .filter(|(_, depth)| *depth <= 1)
+            .map(|(title, _)| title.as_str())
+            .collect();
+        assert_eq!(
+            chapters,
+            ["Chapter 1", "Chapter 2", "Chapter 3", "Chapter 4"]
+        );
+        assert_eq!(titles.len(), 10, "{titles:?}");
     }
 }

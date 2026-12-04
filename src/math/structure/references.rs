@@ -4,7 +4,7 @@
 //! number, nothing is guessed from the sense of the sentence.
 
 use super::detector::parse_number;
-use super::labels::{fold_with_origin, keyword_at_start, HEADING_WORDS};
+use super::labels::{fold_with_origin, keyword_at_start, keyword_words, HEADING_WORDS};
 use super::{Kind, MathItem};
 use crate::math::{ExtractedPage, TextLine};
 use serde::{Deserialize, Serialize};
@@ -229,30 +229,39 @@ pub fn find_references(page: &ExtractedPage, items: &[MathItem]) -> PageReferenc
     found.numbers = super::printed_numbers(page);
     found.contents = super::contents::contents_entries(page, &all_lines);
     let columns = Columns::of(page, &all_lines);
+    // Where the text of a column ends, found once for each column.
+    let mut right_edges: Vec<([f32; 2], f32)> = Vec::new();
     for block in &page.blocks {
+        let texts: Vec<String> = block.lines.iter().map(TextLine::text).collect();
         for (at, line) in block.lines.iter().enumerate() {
             let [_, top, _, bottom] = normalise(line.bounds, page);
             if top < RUNNING_EDGE || bottom > 1.0 - FOOT_EDGE {
                 continue;
             }
-            let text = line.text();
+            let text = texts[at].clone();
             let labels = found.equations.len();
             // "Fig. 2. The ..." under "as shown in" goes on a sentence: the
             // line before it is a line of prose that runs to the right margin
             // and does not end a sentence.
-            let open_sentence = at
-                .checked_sub(1)
-                .map(|previous| &block.lines[previous])
-                .is_some_and(|previous| {
-                    let previous_text = previous.text();
-                    let column = columns.around(page, line);
-                    prose_words(&previous_text) >= 6
-                        && normalise(previous.bounds, page)[2]
-                            >= text_right(page, column, &all_lines) - 0.03
-                        && !previous_text
-                            .trim_end()
-                            .ends_with(['.', ':', ';', '?', '!', ')', '"', '”'])
-                });
+            let open_sentence = at > 0 && {
+                let previous_text = &texts[at - 1];
+                prose_words(previous_text) >= 6
+                    && !previous_text
+                        .trim_end()
+                        .ends_with(['.', ':', ';', '?', '!', ')', '"', '”'])
+                    && {
+                        let column = columns.around(page, line);
+                        let right = match right_edges.iter().find(|(known, _)| *known == column) {
+                            Some((_, right)) => *right,
+                            None => {
+                                let right = text_right(page, column, &all_lines);
+                                right_edges.push((column, right));
+                                right
+                            }
+                        };
+                        normalise(block.lines[at - 1].bounds, page)[2] >= right - 0.03
+                    }
+            };
             // A caption starts its block, which is short.
             let short_block = at == 0 && block.lines.len() <= SHORT_BLOCK;
             // "k = 0, 1, 2, . . . , (1.17)" has dots like a contents line but
@@ -431,7 +440,7 @@ const CAPTION_MAX_HEIGHT: f32 = 0.7;
 
 /// How many words of letters a line has: prose has many, a table row, the
 /// labels of a plot and a formula few.
-fn prose_words(text: &str) -> usize {
+pub(super) fn prose_words(text: &str) -> usize {
     text.split_whitespace()
         .filter(|word| {
             let word = word.trim_matches(|c: char| !c.is_alphanumeric());
@@ -486,6 +495,39 @@ pub fn settle_captions(pages: &mut [PageReferences]) {
     }
 }
 
+/// A caption box grown over the lines that continue its text: a few words,
+/// right under it, begun at the same place.
+fn caption_text(
+    lines: &[([f32; 4], bool, bool)],
+    caption: [f32; 4],
+    others: &[[f32; 4]],
+) -> [f32; 4] {
+    let mut grown = caption;
+    let mut used = Vec::new();
+    for _ in 0..CAPTION_MAX_LINES {
+        let next = lines.iter().enumerate().position(|(index, (b, _, soft))| {
+            *soft
+                && !used.contains(&index)
+                && b[1] >= grown[3] - 0.002
+                && b[1] - grown[3] <= CAPTION_LINE_GAP
+                && (b[0] - caption[0]).abs() <= 0.04
+                && !others.iter().any(|other| overlaps(*b, *other))
+        });
+        let Some(next) = next else {
+            break;
+        };
+        used.push(next);
+        let b = lines[next].0;
+        grown = [
+            grown[0].min(b[0]),
+            grown[1],
+            grown[2].max(b[2]),
+            grown[3].max(b[3]),
+        ];
+    }
+    grown
+}
+
 /// The box of a caption grown to take in the rest of its text and the figure
 /// or the table it belongs to. Text that is not prose touching the caption on
 /// one side only is the object (the rows of a table, the labels of a plot);
@@ -522,26 +564,16 @@ fn whole_caption(
             Some((b, prose, words >= 3))
         })
         .collect();
-    let mut grown = caption;
-    for _ in 0..CAPTION_MAX_LINES {
-        let next = lines.iter().position(|(b, _, soft)| {
-            *soft
-                && b[1] >= grown[3] - 0.002
-                && b[1] - grown[3] <= CAPTION_LINE_GAP
-                && (b[0] - caption[0]).abs() <= 0.04
-                && !others.iter().any(|other| overlaps(*b, *other))
-        });
-        let Some(next) = next else {
-            break;
-        };
-        let (b, ..) = lines.swap_remove(next);
-        grown = [
-            grown[0].min(b[0]),
-            grown[1],
-            grown[2].max(b[2]),
-            grown[3].max(b[3]),
-        ];
-    }
+    // What the other captions say reaches to their last line, and those lines
+    // are theirs: not text that stops this object, not the rows of its own.
+    let others: Vec<[f32; 4]> = others
+        .iter()
+        .map(|other| caption_text(&lines, *other, &[]))
+        .collect();
+    lines.retain(|(b, ..)| !others.iter().any(|other| overlaps(*b, *other)));
+    let grown = caption_text(&lines, caption, &others);
+    lines.retain(|(b, ..)| !overlaps(*b, grown));
+    let others = others.as_slice();
     let (top, bottom) = (grown[1], grown[3]);
     // The nearest text (or caption of another object) on each side.
     let above = lines
@@ -1218,9 +1250,11 @@ fn skip_spaces(chars: &[char], mut at: usize) -> usize {
 }
 
 /// What a keyword at `folded[at..]` introduces.
-fn keyword_target(folded: &[char], at: usize) -> Option<(Target, usize)> {
-    let head: String = folded[at..].iter().take(16).collect();
-    if let Some((kind, length)) = keyword_at_start(&head) {
+fn keyword_target(head: &str) -> Option<(Target, usize)> {
+    if !could_start_keyword(head) {
+        return None;
+    }
+    if let Some((kind, length)) = keyword_at_start(head) {
         return (kind != Kind::Proof).then_some((Target::Statement(kind), length));
     }
     let starts = |words: &[&str]| {
@@ -1247,6 +1281,35 @@ fn keyword_target(folded: &[char], at: usize) -> Option<(Target, usize)> {
         return Some((Target::Table, length));
     }
     starts(&EQUATION_WORDS).map(|length| (Target::Equation, length))
+}
+
+/// Whether `head` begins with the first two letters of some keyword: a quick
+/// no for the words of a line that name nothing, which are nearly all of them.
+fn could_start_keyword(head: &str) -> bool {
+    static PAIRS: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+    let pairs = PAIRS.get_or_init(|| {
+        let mut pairs = vec![false; 128 * 128];
+        let words = keyword_words()
+            .chain(CHAPTER_WORDS)
+            .chain(SECTION_WORDS)
+            .chain(FIGURE_WORDS)
+            .chain(TABLE_WORDS)
+            .chain(EQUATION_WORDS);
+        for word in words {
+            if let [first, second, ..] = word.as_bytes() {
+                if first.is_ascii() && second.is_ascii() {
+                    pairs[usize::from(*first) * 128 + usize::from(*second)] = true;
+                }
+            }
+        }
+        pairs
+    });
+    match head.as_bytes() {
+        [first, second, ..] if first.is_ascii() && second.is_ascii() => {
+            pairs[usize::from(*first) * 128 + usize::from(*second)]
+        }
+        _ => true,
+    }
 }
 
 /// Whether the text before a mention ends in the start of a citation:
@@ -1284,15 +1347,25 @@ fn mentions(
     captions: &mut Vec<Caption>,
 ) {
     let chars: Vec<char> = text.chars().collect();
-    let (folded, origin) = fold_with_origin(text);
-    let folded: Vec<char> = folded.chars().collect();
+    let (folded_text, origin) = fold_with_origin(text);
+    let folded: Vec<char> = folded_text.chars().collect();
+    // Plain text is cut by bytes; the head of a word is not copied then.
+    let ascii = folded_text.is_ascii();
     let line_box = normalise(line.bounds, page);
     let first_visible = chars.iter().position(|c| !c.is_whitespace()).unwrap_or(0);
     let mut covered: Vec<(usize, usize)> = Vec::new();
     let mut index = 0;
     while index < folded.len() {
         let word_start = index == 0 || !folded[index - 1].is_alphanumeric();
-        let Some((target, length)) = word_start.then(|| keyword_target(&folded, index)).flatten()
+        let Some((target, length)) = word_start
+            .then(|| {
+                if ascii {
+                    keyword_target(&folded_text[index..(index + 16).min(folded_text.len())])
+                } else {
+                    keyword_target(&folded[index..].iter().take(16).collect::<String>())
+                }
+            })
+            .flatten()
         else {
             index += 1;
             continue;
@@ -2559,6 +2632,34 @@ mod tests {
             caption.bounds[3] > 140.0 / 800.0 && caption.bounds[3] <= 300.0 / 800.0,
             "{caption:?}"
         );
+    }
+
+    #[test]
+    fn a_table_does_not_take_in_the_second_line_of_the_caption_before_it() {
+        let refs = found(&[
+            ("k 1 2 3", 50.0, 100.0),
+            ("x 0.5 0.7 0.9", 50.0, 114.0),
+            (
+                "Table 2. Allowed combinations of the coefficients in",
+                50.0,
+                130.0,
+            ),
+            ("inserted in pairs.", 50.0, 142.0),
+            ("k 1 2 3", 50.0, 170.0),
+            ("x 4 5 6", 50.0, 184.0),
+            (
+                "Table 3. Allowed combinations of single values",
+                50.0,
+                200.0,
+            ),
+        ]);
+        let third = refs
+            .captions
+            .iter()
+            .find(|caption| caption.number == "3")
+            .expect("Table 3");
+        assert!(!third.object_below);
+        assert!(third.bounds[1] >= 152.0 / 800.0 - 1e-3, "{third:?}");
     }
 
     #[test]

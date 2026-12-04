@@ -12,6 +12,10 @@
 - **Equations whose number starts over** ("(3)" in every section of a book) are found in the section of the mention, or failing that its chapter, when the equation is not more than ten pages away; before, such mentions were left unlinked as ambiguous.
 - **Fix:** a link of the PDF to the list of references is yellow even when its text is not a bracketed number ("Smith (2010)"): it is judged by the place it lands on.
 - **Smart Dark and Adaptive Inversion are one mode.** Coloured lines and terms turn lightness the other way and keep their hue; colour photographs now keep their true colours, in Smart Dark, Warm Paper and Custom (the page's images are found from its content, so the grays of a photograph are not mixed up with the text beside it; scanned pages, gray images and masks are recoloured as before). Settings saved with Adaptive Inversion load as Smart Dark.
+- **Fix:** sections numbered "1.", "2.", "3." under a "Chapter 4"-style heading no longer hide the chapters of the contents from the text; a section heading set at the centre of the page, in a block of several lines or with a closing bracket ("3. Some results on subgroups of GL2(k)"), is found.
+- **Take a peek shows the whole statement.** A theorem, lemma or definition that a display splits into blocks ("... Then", the formula, "where ...") is shown to its end: the display after it, the words that go on from it and the items of its list, up to the proof or the next statement; before only the part with the label was shown.
+- **Fix:** a table or figure no longer takes in the second line of the caption of the one above it (Table 3 showed the end of Table 2's caption).
+- **Faster reading of a document's structure:** labels are looked for in a line only where a word could begin one, and accents are folded only for letters that have any; about a quarter less time for a 900-page book.
 - `.claude/settings.json` is no longer tracked by git.
 
 ## 1.2.0 — References, notes and contents

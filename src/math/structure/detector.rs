@@ -7,6 +7,7 @@
 //! word. A heading is a short numbered line in a larger type size.
 
 use super::labels::{fold_with_origin, keyword_at_start, HEADING_WORDS};
+use super::references::prose_words;
 use super::{Confidence, Kind, MathItem, Method};
 use crate::math::{ExtractedPage, TextBlock, TextLine};
 
@@ -56,6 +57,9 @@ pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
     let mut listed = 0_usize;
     // Blocks taken as the text of a label set apart ("Theorem" … "2.1 Every …").
     let mut taken = Vec::new();
+    // Blocks that open an item, and where the text of each statement goes on.
+    let mut item_blocks = Vec::new();
+    let mut growing: Vec<Growth> = Vec::new();
     for (block_index, block) in page.blocks.iter().enumerate() {
         let texts: Vec<String> = block.lines.iter().map(TextLine::text).collect();
         // Where statements begin: the first line, or a later line only when
@@ -119,6 +123,17 @@ pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
                 evidence: evidence(&text),
                 depth: 0,
             });
+            if position + 1 == starts.len() && statement.kind != Kind::Proof {
+                growing.push(Growth {
+                    item: items.len() - 1,
+                    block: block_index,
+                    line: *index,
+                    next: block_index + 1 + usize::from(beside.is_some()),
+                });
+            }
+        }
+        if !starts.is_empty() {
+            item_blocks.push(block_index);
         }
         if starts.is_empty() && !taken.contains(&block_index) {
             if let Some(item) = heading(page, block, page.blocks.get(block_index + 1), &texts, body)
@@ -126,9 +141,13 @@ pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
                 if texts.iter().any(|text| ends_in_page_number(text)) {
                     listed += 1;
                 }
+                item_blocks.push(block_index);
                 items.push(item);
             }
         }
+    }
+    for growth in &growing {
+        grow_statement(page, body, &item_blocks, growth, &mut items);
     }
     // Many headings on one page, or several of them ending in a page number,
     // are the entries of a contents list: they point at the sections and are
@@ -141,6 +160,172 @@ pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
         items.retain(|item| item.kind != Kind::Section);
     }
     items
+}
+
+/// Where the text of a statement may go on past the block that holds its
+/// label: the item, the block and line of the label, and the next block.
+struct Growth {
+    item: usize,
+    block: usize,
+    line: usize,
+    next: usize,
+}
+
+/// A block stands this far below the text before it (in body sizes) and is
+/// still part of the same statement.
+const GROW_GAP: f32 = 2.5;
+/// A statement is never taller than this share of the page.
+const GROW_MAX_HEIGHT: f32 = 0.4;
+
+/// Makes a statement take in what follows its label block: a display that
+/// the text goes on from, the words after it ("where ...", "and ..."), the
+/// items of a list. Blocks split at a display, so the box of the label alone
+/// stops short of the end of a theorem. The top stays where it is.
+fn grow_statement(
+    page: &ExtractedPage,
+    body: f32,
+    item_blocks: &[usize],
+    growth: &Growth,
+    items: &mut [MathItem],
+) {
+    let Some(block) = page.blocks.get(growth.block) else {
+        return;
+    };
+    let height = page.page_height.max(1.0);
+    let side = side_of(block, page);
+    // A statement set in roman has no italic text to follow: only displays and
+    // what continues a sentence belong to it.
+    let roman = italic_share(page, &block.lines[growth.line..]).is_some_and(|share| share < 0.3);
+    let mut last_display = block.lines.last().is_some_and(is_display_line);
+    let mut ended = !last_display
+        && block
+            .lines
+            .last()
+            .is_some_and(|line| ends_period(&line.text()));
+    let mut bounds = union(block.lines[growth.line..].iter().map(|line| line.bounds));
+    let top = bounds[1];
+    for (index, next) in page.blocks.iter().enumerate().skip(growth.next) {
+        let gap = next.bounds[1] - bounds[3];
+        if item_blocks.contains(&index)
+            || next.lines.is_empty()
+            || (side != Side::Both && side_of(next, page) != side)
+            || gap > GROW_GAP * body
+            || gap < -body
+            || next.bounds[1] > (1.0 - RUNNING_EDGE) * height
+            || next.bounds[3] - top > GROW_MAX_HEIGHT * height
+        {
+            break;
+        }
+        let display = is_display(next);
+        let text = next.lines[0].text();
+        let first = text.trim_start().chars().next().unwrap_or(' ');
+        let belongs = if display {
+            !ended
+        } else {
+            let italic = italic_share(page, &next.lines).is_some_and(|share| share >= 0.6);
+            (italic && !roman) || (last_display && first.is_lowercase()) || starts_list_item(&text)
+        };
+        if !belongs {
+            break;
+        }
+        bounds = union([bounds, next.bounds].into_iter());
+        last_display = display;
+        if !display {
+            ended = next
+                .lines
+                .last()
+                .is_some_and(|line| ends_period(&line.text()));
+        }
+    }
+    let item = &mut items[growth.item];
+    let grown = normalised(bounds, page);
+    item.bounds = [
+        item.bounds[0].min(grown[0]),
+        item.bounds[1],
+        item.bounds[2].max(grown[2]),
+        item.bounds[3].max(grown[3]),
+    ];
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Left,
+    Right,
+    Both,
+}
+
+/// The column of a block: one half of the page, or both of them.
+fn side_of(block: &TextBlock, page: &ExtractedPage) -> Side {
+    let middle = 0.5 * page.page_width;
+    let slack = 0.02 * page.page_width;
+    if block.bounds[2] <= middle + slack {
+        Side::Left
+    } else if block.bounds[0] >= middle - slack {
+        Side::Right
+    } else {
+        Side::Both
+    }
+}
+
+/// Whether a sentence ends: a full stop, not a colon or a bracket.
+fn ends_period(text: &str) -> bool {
+    text.trim_end()
+        .chars()
+        .last()
+        .is_some_and(|c| matches!(c, '.' | '?' | '!' | '□' | '∎'))
+}
+
+/// A line of symbols with hardly a word.
+fn is_display_line(line: &TextLine) -> bool {
+    prose_words(&line.text()) < 2
+}
+
+/// A block of lines of symbols with hardly a word: a display, or the few
+/// words that stand beside one ("where", "and").
+fn is_display(block: &TextBlock) -> bool {
+    let words: usize = block
+        .lines
+        .iter()
+        .map(|line| prose_words(&line.text()))
+        .sum();
+    words < 2 * block.lines.len()
+}
+
+/// "(a) ...", "(ii) ...", "1) ...": the start of an item of a list.
+fn starts_list_item(text: &str) -> bool {
+    let text = text.trim_start();
+    let Some(close) = text.find(')') else {
+        return false;
+    };
+    let inner = text[..close].trim_start_matches('(');
+    close <= 5
+        && !inner.is_empty()
+        && (inner.chars().all(|c| c.is_ascii_digit())
+            || inner.chars().all(|c| matches!(c, 'i' | 'v' | 'x'))
+            || (inner.chars().count() == 1 && inner.chars().all(char::is_alphabetic)))
+}
+
+/// The share of the letters of words (not of symbols) set in an italic face;
+/// `None` when there are hardly any.
+fn italic_share(page: &ExtractedPage, lines: &[TextLine]) -> Option<f32> {
+    let (mut all, mut italic) = (0_usize, 0_usize);
+    for span in lines.iter().flat_map(|line| &line.spans) {
+        let slanted = span
+            .font
+            .and_then(|font| page.fonts.get(usize::from(font)))
+            .is_some_and(|font| font.italic);
+        for word in span.text.split_whitespace() {
+            let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+            let letters = word.chars().count();
+            if letters >= 3 && word.chars().all(char::is_alphabetic) {
+                all += letters;
+                if slanted {
+                    italic += letters;
+                }
+            }
+        }
+    }
+    (all >= 3).then(|| italic as f32 / all as f32)
 }
 
 /// "1.2 Round-off errors 17": a title followed by its page number.
@@ -438,10 +623,13 @@ fn heading(
     texts: &[String],
     body: f32,
 ) -> Option<MathItem> {
-    if block.lines.len() > 3 {
+    let line = block.lines.first()?;
+    // A centred line that opens a longer block is a heading set close above
+    // its paragraph ("3. Some results on subgroups of GL2(k)").
+    let centred_head = block.lines.len() > 1 && is_centred_head(page, block, line);
+    if block.lines.len() > 3 && !centred_head {
         return None;
     }
-    let line = block.lines.first()?;
     // "2" and "Preliminaries" far apart on one baseline are two pieces of the
     // extraction: the number and its title, as lines or as blocks.
     let first = texts.first()?.trim();
@@ -505,13 +693,15 @@ fn heading(
     // "1. Introduction" set in the size of the text (only bold): a short line
     // of its own, a chapter-level number, no closing punctuation.
     let plain = numbered_arabic
-        && block.lines.len() == 1
+        && (block.lines.len() == 1 || centred_head)
         && size >= if in_head { 0.85 } else { 0.95 } * body
         && text.chars().count() <= 90
         // A line that runs to the right margin is a line of a paragraph.
         && (in_head || normalised(line.bounds, page)[2] < 0.8)
         && rest.chars().next().is_some_and(char::is_uppercase)
-        && !text.ends_with(['.', ';', ':', '?', '!', ')'])
+        && !text.ends_with(['.', ';', ':', '?', '!'])
+        // A title may end in notation ("... GL2(k)"), not in a remark in brackets.
+        && (!text.ends_with(')') || ends_in_notation(text))
         && !ends_in_page_number(text);
     if in_head && !plain {
         return None;
@@ -531,7 +721,14 @@ fn heading(
         number,
         title: None,
         page: page.page_index,
-        bounds: normalised(block.bounds, page),
+        bounds: normalised(
+            if centred_head {
+                line.bounds
+            } else {
+                block.bounds
+            },
+            page,
+        ),
         confidence,
         method: if in_head {
             Method::RunningHead
@@ -541,6 +738,35 @@ fn heading(
         evidence: evidence(text),
         depth,
     })
+}
+
+/// "... subgroups of GL2(k)": ends in a short argument in brackets that stands
+/// against the word before it, in a title without commas. "(at least second
+/// order)" and "SL(2, 3)" are not that.
+fn ends_in_notation(text: &str) -> bool {
+    let Some(open) = text.rfind('(') else {
+        return false;
+    };
+    let inner = &text[open + 1..text.len() - 1];
+    !text.contains(',')
+        && text[..open]
+            .chars()
+            .last()
+            .is_some_and(char::is_alphanumeric)
+        && (1..=4).contains(&inner.chars().count())
+        && inner.chars().all(char::is_alphanumeric)
+}
+
+/// Whether the first line of a block is set in the middle of it, much
+/// narrower than the lines under it: a heading, not the start of a paragraph.
+fn is_centred_head(page: &ExtractedPage, block: &TextBlock, line: &TextLine) -> bool {
+    let [left, _, right, _] = normalised(line.bounds, page);
+    let [block_left, _, block_right, _] = normalised(block.bounds, page);
+    let width = (block_right - block_left).max(0.05);
+    let (before, after) = (left - block_left, block_right - right);
+    (right - left) <= 0.7 * width
+        && before >= 0.05 * width
+        && (before - after).abs() <= 0.06 * width
 }
 
 /// "2.3 Groups", "4. Results", "II. METHOD", "B. Proofs": the number, its
@@ -624,6 +850,56 @@ mod tests {
             (item.kind, item.confidence),
             (Kind::Lemma, Confidence::High)
         );
+    }
+
+    #[test]
+    fn a_statement_goes_on_through_its_display_and_what_follows_it() {
+        let found = items(&[
+            ("body text of the page here", 10.0),
+            ("Theorem 2.1. Let x be a real number, then", 10.0),
+            ("x = y + 1", 10.0),
+            ("where y is a small number.", 10.0),
+            ("The next paragraph is plain text.", 10.0),
+        ]);
+        let theorem = found
+            .iter()
+            .find(|item| item.kind == Kind::Theorem)
+            .expect("theorem");
+        // The fourth line (y = 130, 10 tall) is its last; the fifth is not.
+        assert!(theorem.bounds[3] * 800.0 >= 139.0, "{:?}", theorem.bounds);
+        assert!(theorem.bounds[3] * 800.0 < 160.0, "{:?}", theorem.bounds);
+        // The top has not moved.
+        assert!((theorem.bounds[1] * 800.0 - 70.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_statement_that_ended_does_not_take_the_display_after_it() {
+        let found = items(&[
+            ("body text of the page here", 10.0),
+            ("Definition 1. A group is a set with an operation.", 10.0),
+            ("x = y + 1", 10.0),
+        ]);
+        let definition = found
+            .iter()
+            .find(|item| item.kind == Kind::Definition)
+            .expect("definition");
+        assert!(
+            definition.bounds[3] * 800.0 < 90.0,
+            "{:?}",
+            definition.bounds
+        );
+    }
+
+    #[test]
+    fn a_title_may_end_in_notation_but_not_in_a_remark_in_brackets() {
+        assert!(ends_in_notation("3. Some results on subgroups of GL2(k)"));
+        assert!(!ends_in_notation(
+            "1. High accuracy (at least second order)"
+        ));
+        assert!(!ends_in_notation("2. G is SL(2, 3)"));
+        assert!(!ends_in_notation(
+            "11.6 In the notation of Theorem 11.5, the basis S(n)"
+        ));
     }
 
     #[test]
