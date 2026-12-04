@@ -4,7 +4,9 @@
 //! number, nothing is guessed from the sense of the sentence.
 
 use super::detector::parse_number;
-use super::labels::{fold_with_origin, keyword_at_start, keyword_words, HEADING_WORDS};
+use super::labels::{
+    fold_with_origin, keyword_at_start, keyword_words, plural_keyword_at_start, HEADING_WORDS,
+};
 use super::{Kind, MathItem};
 use crate::math::{ExtractedPage, TextLine};
 use serde::{Deserialize, Serialize};
@@ -39,6 +41,20 @@ pub struct Reference {
     pub text: String,
     /// The words around it.
     pub context: String,
+    /// Names its object by where it stands ("the previous lemma"), not by a
+    /// number; `number` is empty then.
+    #[serde(default)]
+    pub relative: Option<Relative>,
+}
+
+/// Which way from the mention the object it names lies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Relative {
+    /// "the previous lemma", "the lemma above".
+    Previous,
+    /// "the next lemma", "the following lemma".
+    Next,
 }
 
 /// The number printed at the end of a display equation.
@@ -95,6 +111,13 @@ impl Caption {
         };
         format!("{word} {}", self.number)
     }
+
+    /// The caption of the second part of a table that runs over a page:
+    /// "Table 3 (continued)".
+    pub fn continued(&self) -> bool {
+        let text = self.text.to_lowercase();
+        text.contains("continued") || text.contains("(cont")
+    }
 }
 
 /// An entry of a list of references: "[12] A. Author, Title, 2010."
@@ -126,17 +149,26 @@ pub struct PageReferences {
     /// The symbols the page uses, with what the text says they are.
     #[serde(default)]
     pub symbols: Vec<super::SymbolNote>,
+    /// The first paragraph of the page, when the page does not begin with a
+    /// label or a heading: where a statement of the page before goes on.
+    #[serde(default)]
+    pub head: Option<[f32; 4]>,
 }
 
 /// Words that introduce a section or a chapter, besides the headings' own.
-const SECTION_WORDS: [&str; 5] = ["section", "sect.", "sec.", "muc", "§"];
-const CHAPTER_WORDS: [&str; 2] = ["chapter", "chuong"];
+const SECTION_WORDS: [&str; 8] = [
+    "section", "sections", "sect.", "sec.", "secs.", "muc", "§§", "§",
+];
+const CHAPTER_WORDS: [&str; 3] = ["chapter", "chapters", "chuong"];
 /// Words that introduce a figure or a table.
 const FIGURE_WORDS: [&str; 4] = ["figure", "figures", "fig.", "figs."];
 const TABLE_WORDS: [&str; 4] = ["table", "tables", "tab.", "tabs."];
 /// Words that introduce an equation.
-const EQUATION_WORDS: [&str; 6] = [
+const EQUATION_WORDS: [&str; 9] = [
     "equation",
+    "equations",
+    "eqs.",
+    "eqns.",
     "eq.",
     "eqn.",
     "formula",
@@ -372,6 +404,7 @@ pub fn find_references(page: &ExtractedPage, items: &[MathItem]) -> PageReferenc
         label.bounds = whole_display(page, &columns, &all_lines, label.bounds, &others);
     }
     found.symbols = super::symbols::find_symbols(page);
+    found.head = super::detector::page_head(page, items);
     found
 }
 
@@ -1150,6 +1183,7 @@ fn citations(
                 bounds: normalise(chars_box(line, from, to), page),
                 text: chars[begin..=close].iter().collect(),
                 context: context_of(&chars, begin, close + 1),
+                relative: None,
             });
         }
     }
@@ -1261,6 +1295,9 @@ fn keyword_target(head: &str) -> Option<(Target, usize)> {
     if let Some((kind, length)) = keyword_at_start(head) {
         return (kind != Kind::Proof).then_some((Target::Statement(kind), length));
     }
+    if let Some((kind, length)) = plural_keyword_at_start(head) {
+        return Some((Target::Statement(kind), length));
+    }
     let starts = |words: &[&str]| {
         words.iter().find_map(|word| {
             let rest = head.strip_prefix(word)?;
@@ -1361,6 +1398,27 @@ fn mentions(
     let mut index = 0;
     while index < folded.len() {
         let word_start = index == 0 || !folded[index - 1].is_alphanumeric();
+        // "the previous lemma": an object named by where it stands.
+        if word_start && matches!(folded[index], 'p' | 'a' | 'n' | 'f') {
+            let head: String = folded[index..].iter().take(RELATIVE_HEAD).collect();
+            if let Some((relative, kind, length)) = relative_head(&head) {
+                let begin = origin[index];
+                let end = origin.get(index + length).copied().unwrap_or(chars.len());
+                if preceded_by_the(&chars[..begin]) {
+                    out.push(relative_mention(
+                        page,
+                        line,
+                        &chars,
+                        (begin, end),
+                        Target::Statement(kind),
+                        relative,
+                    ));
+                    covered.push((begin, end));
+                    index += length;
+                    continue;
+                }
+            }
+        }
         let Some((target, length)) = word_start
             .then(|| {
                 if ascii {
@@ -1395,6 +1453,33 @@ fn mentions(
                 .flatten()
         });
         let Some((number, used)) = numbered else {
+            // "the lemma above": the object is the nearest before.
+            if let (Target::Statement(_), false) = (target, bracketed) {
+                let word: String = chars[at.min(chars.len())..]
+                    .iter()
+                    .take_while(|c| c.is_alphabetic())
+                    .collect::<String>()
+                    .to_lowercase();
+                let way = match word.as_str() {
+                    "above" => Some(Relative::Previous),
+                    "below" => Some(Relative::Next),
+                    _ => None,
+                };
+                if let (Some(way), true) = (way, preceded_by_the(&chars[..begin])) {
+                    let end = at + word.chars().count();
+                    out.push(relative_mention(
+                        page,
+                        line,
+                        &chars,
+                        (begin, end),
+                        target,
+                        way,
+                    ));
+                    covered.push((begin, end));
+                    index += length.max(1);
+                    continue;
+                }
+            }
             index += length.max(1);
             continue;
         };
@@ -1457,7 +1542,7 @@ fn mentions(
         let mut numbers = vec![(number, begin, end)];
         // "Lemma 1.4 and 1.5", "Theorems 2.1, 2.2": more numbers of the same kind.
         let mut tail = end;
-        while let Some((next_number, next_end)) = another_number(&chars, tail) {
+        while let Some((next_number, next_end)) = another_number(&chars, tail, bracketed) {
             numbers.push((next_number, tail, next_end));
             tail = next_end;
         }
@@ -1484,12 +1569,69 @@ fn mentions(
                         .take(TEXT_CHARS)
                         .collect(),
                     context: context_of(&chars, begin, to),
+                    relative: None,
                 });
             }
         }
         index += length.max(1);
     }
     bare_equations(page, line, &chars, &covered, out);
+}
+
+/// The words that put an object before or after the mention, and the statement
+/// words after them, as far as `relative_head` needs to look.
+const RELATIVE_HEAD: usize = 30;
+
+/// "previous lemma", "next theorem": the way, the kind and how many folded
+/// characters it takes.
+fn relative_head(head: &str) -> Option<(Relative, Kind, usize)> {
+    const WORDS: [(&str, Relative); 5] = [
+        ("previous", Relative::Previous),
+        ("preceding", Relative::Previous),
+        ("above", Relative::Previous),
+        ("following", Relative::Next),
+        ("next", Relative::Next),
+    ];
+    WORDS.iter().find_map(|(word, way)| {
+        let rest = head.strip_prefix(word)?.strip_prefix(' ')?;
+        let (kind, length) = keyword_at_start(rest)?;
+        (kind != Kind::Proof).then_some((*way, kind, word.len() + 1 + length))
+    })
+}
+
+/// Whether the text before ends in the word "the".
+fn preceded_by_the(before: &[char]) -> bool {
+    let mut at = before.len();
+    while at > 0 && before[at - 1].is_whitespace() {
+        at -= 1;
+    }
+    at >= 3
+        && before[at - 3..at]
+            .iter()
+            .collect::<String>()
+            .eq_ignore_ascii_case("the")
+        && (at == 3 || !before[at - 4].is_alphanumeric())
+        // Some space stands between "the" and what follows.
+        && at < before.len()
+}
+
+fn relative_mention(
+    page: &ExtractedPage,
+    line: &TextLine,
+    chars: &[char],
+    (begin, end): (usize, usize),
+    target: Target,
+    way: Relative,
+) -> Reference {
+    Reference {
+        target,
+        number: String::new(),
+        page: page.page_index,
+        bounds: normalise(chars_box(line, begin, end), page),
+        text: chars[begin..end].iter().collect(),
+        context: context_of(chars, begin, end),
+        relative: Some(way),
+    }
 }
 
 /// Whether the words after a mention are "of [12]", "in [Ri2]": the thing is in
@@ -1619,12 +1761,13 @@ fn bare_equations(
             bounds: normalise(chars_box(line, open, close + 1), page),
             text: chars[open..=close].iter().collect(),
             context: context_of(chars, open, close + 1),
+            relative: None,
         });
     }
 }
 
 /// ", 2.2", " and 2.2", " & 2.2": a further number after one.
-fn another_number(chars: &[char], at: usize) -> Option<(String, usize)> {
+fn another_number(chars: &[char], at: usize, bracketed: bool) -> Option<(String, usize)> {
     let mut cursor = skip_spaces(chars, at);
     let separator = match chars.get(cursor)? {
         ',' | '&' => 1,
@@ -1632,6 +1775,15 @@ fn another_number(chars: &[char], at: usize) -> Option<(String, usize)> {
         _ => return None,
     };
     cursor = skip_spaces(chars, cursor + separator);
+    // "Equations (1) and (2)": the numbers are in brackets as the first was.
+    if bracketed {
+        if chars.get(cursor) != Some(&'(') {
+            return None;
+        }
+        let (number, used) = reference_number(&chars[cursor + 1..])?;
+        let close = cursor + 1 + used;
+        return (chars.get(close) == Some(&')')).then_some((number, close + 1));
+    }
     let (number, used) = reference_number(&chars[cursor..])?;
     Some((number, cursor + used))
 }
@@ -2147,10 +2299,11 @@ mod tests {
             .iter()
             .map(|m| (m.target, m.number.as_str()))
             .collect();
-        // "Lemmas" (plural) is not recognised; the rest are.
         assert_eq!(
             pairs,
             vec![
+                (Target::Statement(Kind::Lemma), "1.4"),
+                (Target::Statement(Kind::Lemma), "1.5"),
                 (Target::Section, "3.2"),
                 (Target::Chapter, "4"),
                 (Target::Equation, "2.7"),
@@ -2159,6 +2312,66 @@ mod tests {
         let refs = found(&[("By Lemma 1.4, 1.5 and 1.6 we conclude.", 50.0, 200.0)]);
         let numbers: Vec<&str> = refs.mentions.iter().map(|m| m.number.as_str()).collect();
         assert_eq!(numbers, vec!["1.4", "1.5", "1.6"]);
+    }
+
+    #[test]
+    fn plural_keywords_name_every_number_after_them() {
+        let refs = found(&[(
+            "Theorems 2.1, 2.2 and 2.3 hold, as do Propositions 4 & 5 and Equations (1) and (2).",
+            50.0,
+            200.0,
+        )]);
+        let pairs: Vec<(Target, &str)> = refs
+            .mentions
+            .iter()
+            .map(|m| (m.target, m.number.as_str()))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![
+                (Target::Statement(Kind::Theorem), "2.1"),
+                (Target::Statement(Kind::Theorem), "2.2"),
+                (Target::Statement(Kind::Theorem), "2.3"),
+                (Target::Statement(Kind::Proposition), "4"),
+                (Target::Statement(Kind::Proposition), "5"),
+                (Target::Equation, "1"),
+                (Target::Equation, "2"),
+            ]
+        );
+        // A plural with no number is only a word; "Exercises 3.1" heads a set.
+        let none = found(&[("These theorems follow. Exercises 3.1", 50.0, 200.0)]);
+        assert!(none.mentions.is_empty());
+    }
+
+    #[test]
+    fn the_previous_lemma_and_the_lemma_above_are_mentions_by_position() {
+        use super::Relative;
+        let way = |text: &str| -> Vec<(Target, Option<Relative>, String)> {
+            found(&[(text, 50.0, 200.0)])
+                .mentions
+                .iter()
+                .map(|m| (m.target, m.relative, m.text.clone()))
+                .collect()
+        };
+        let lemma = Target::Statement(Kind::Lemma);
+        assert_eq!(
+            way("This follows by the previous lemma and the next theorem."),
+            vec![
+                (lemma, Some(Relative::Previous), "previous lemma".to_owned()),
+                (
+                    Target::Statement(Kind::Theorem),
+                    Some(Relative::Next),
+                    "next theorem".to_owned()
+                ),
+            ]
+        );
+        assert_eq!(
+            way("So, by the lemma above, x is zero."),
+            vec![(lemma, Some(Relative::Previous), "lemma above".to_owned())]
+        );
+        // Without "the" it is not told from other uses of the words.
+        assert!(way("Fermat's last theorem and previous lemma here.").is_empty());
+        assert!(way("See above lemma for details.").is_empty());
     }
 
     #[test]

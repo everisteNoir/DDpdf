@@ -7,7 +7,7 @@
 //! that, when it directly follows a statement that can have a proof; the two
 //! are told apart by `Basis` so that a guess never looks like a written fact.
 
-use super::references::{is_chapter_label, PageReferences, Target};
+use super::references::{is_chapter_label, PageReferences, Relative, Target};
 use super::{Confidence, Kind, MathItem};
 use std::collections::HashMap;
 
@@ -61,6 +61,9 @@ pub struct Citation {
     /// the same section (or chapter) as the mention: a choice made from the
     /// position, not from the text.
     pub by_context: bool,
+    /// The mention names its object by where it stands ("the previous
+    /// lemma"): the nearest of that kind before or after it.
+    pub relative: bool,
 }
 
 /// How a link was found.
@@ -118,6 +121,9 @@ fn has_proof(kind: Kind) -> bool {
     )
 }
 
+/// "The previous lemma" is at most this many pages from the mention.
+const NEAR_RELATIVE: usize = 2;
+
 /// An equation chosen by position is at most this many pages from the mention.
 const NEAR_EQUATION: usize = 10;
 
@@ -132,7 +138,10 @@ impl Graph {
         for (page, view) in pages.iter().enumerate() {
             graph.page_starts.push(graph.citations.len());
             for (mention, reference) in view.references.mentions.iter().enumerate() {
-                let mut resolution = index.resolve(reference.target, &reference.number);
+                let mut resolution = match reference.relative {
+                    Some(way) => index.relative(reference.target, way, page, reference.bounds[1]),
+                    None => index.resolve(reference.target, &reference.number),
+                };
                 let mut by_context = false;
                 if let Resolution::Ambiguous(spots) = &resolution {
                     // An equation number that starts over is cited from near the
@@ -162,6 +171,7 @@ impl Graph {
                     source,
                     resolution,
                     by_context,
+                    relative: reference.relative.is_some(),
                 });
             }
         }
@@ -282,6 +292,42 @@ struct Index<'a> {
 }
 
 impl<'a> Index<'a> {
+    /// The statement of `target`'s kind nearest before (or after) a mention at
+    /// `top` of `page`, when it lies within a couple of pages and does not
+    /// contain the mention: "by the previous lemma" said inside a lemma is
+    /// about the one before it.
+    fn relative(&self, target: Target, way: Relative, page: usize, top: f32) -> Resolution {
+        let Target::Statement(kind) = target else {
+            return Resolution::Unresolved;
+        };
+        let fits = |item: &MathItem| item.kind == kind && item.confidence >= Confidence::Medium;
+        let found = match way {
+            Relative::Previous => (page.saturating_sub(NEAR_RELATIVE)..=page)
+                .rev()
+                .filter_map(|at| self.pages.get(at).map(|view| (at, view)))
+                .find_map(|(at, view)| {
+                    view.items
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .find(|(_, item)| fits(item) && (at < page || item.bounds[3] < top))
+                        .map(|(index, _)| Loc { page: at, index })
+                }),
+            Relative::Next => (page..=page + NEAR_RELATIVE)
+                .filter_map(|at| self.pages.get(at).map(|view| (at, view)))
+                .find_map(|(at, view)| {
+                    view.items
+                        .iter()
+                        .enumerate()
+                        .find(|(_, item)| fits(item) && (at > page || item.bounds[1] > top))
+                        .map(|(index, _)| Loc { page: at, index })
+                }),
+        };
+        found.map_or(Resolution::Unresolved, |loc| {
+            Resolution::Resolved(Spot::Item(loc))
+        })
+    }
+
     fn new(pages: &'a [PageView<'a>]) -> Self {
         let mut index = Self {
             pages,
@@ -341,6 +387,10 @@ impl<'a> Index<'a> {
                     .push(Spot::Entry { page, index: at });
             }
             for (at, caption) in view.references.captions.iter().enumerate() {
+                // The rest of a table is a part of that table, not another one.
+                if caption.continued() {
+                    continue;
+                }
                 let key = (caption.target, caption.number.as_str());
                 let spot = Spot::Caption { page, index: at };
                 if caption.weak {
@@ -706,6 +756,7 @@ mod tests {
             method: Method::ExplicitLabel,
             evidence: String::new(),
             depth: 0,
+            open_end: false,
         }
     }
 
@@ -717,11 +768,63 @@ mod tests {
             bounds: [left, top, left + 0.1, top + 0.02],
             text: format!("{target:?} {number}"),
             context: String::new(),
+            relative: None,
         }
     }
 
     fn page<'a>(items: &'a [MathItem], references: &'a PageReferences) -> PageView<'a> {
         PageView { items, references }
+    }
+
+    #[test]
+    fn the_previous_and_next_lemma_are_the_nearest_not_the_one_around_the_mention() {
+        let none = PageReferences::default();
+        let lemma = Target::Statement(Kind::Lemma);
+        let by_place = |top: f32, way: Relative| {
+            let mut found = mention(lemma, "", 1, top, 0.3);
+            found.relative = Some(way);
+            found
+        };
+        let first = vec![
+            item(Kind::Lemma, "1", 0, 0.1),
+            item(Kind::Theorem, "2", 0, 0.5),
+        ];
+        let second = vec![
+            item(Kind::Lemma, "3", 1, 0.2),
+            item(Kind::Lemma, "4", 1, 0.6),
+        ];
+        let cites = PageReferences {
+            mentions: vec![
+                // Below lemma 3 and above lemma 4.
+                by_place(0.4, Relative::Previous),
+                by_place(0.4, Relative::Next),
+                // Inside lemma 4 (it spans 0.6 to 0.63): the one before it.
+                by_place(0.61, Relative::Previous),
+                // Above every lemma of the page, so lemma 1 of the page before.
+                by_place(0.05, Relative::Previous),
+                // Nothing of the kind after the last one.
+                by_place(0.9, Relative::Next),
+            ],
+            ..PageReferences::default()
+        };
+        let pages = [page(&first, &none), page(&second, &cites)];
+        let graph = Graph::new(&pages);
+        let at = |page: usize, index: usize| Resolution::Resolved(Spot::Item(Loc { page, index }));
+        let found: Vec<(&Resolution, bool)> = graph
+            .citations_on(1)
+            .iter()
+            .map(|citation| (&citation.resolution, citation.relative))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                (&at(1, 0), true),
+                (&at(1, 1), true),
+                (&at(1, 0), true),
+                (&at(0, 0), true),
+                (&Resolution::Unresolved, true),
+            ]
+        );
     }
 
     #[test]
@@ -744,6 +847,7 @@ mod tests {
             contents: Vec::new(),
             captions: Vec::new(),
             symbols: Vec::new(),
+            head: None,
         };
         let third = vec![item(Kind::Remark, "3", 2, 0.05)];
         let pages = [
@@ -810,6 +914,7 @@ mod tests {
             contents: Vec::new(),
             captions: Vec::new(),
             symbols: Vec::new(),
+            head: None,
         };
         let none = PageReferences::default();
         let third = vec![item(Kind::Remark, "9", 2, 0.1)];
@@ -929,6 +1034,7 @@ mod tests {
             contents: Vec::new(),
             captions: Vec::new(),
             symbols: Vec::new(),
+            head: None,
         };
         let pages = [PageView {
             items: &items,
@@ -980,6 +1086,7 @@ mod tests {
             contents: Vec::new(),
             captions: Vec::new(),
             symbols: Vec::new(),
+            head: None,
         };
         let pages = [PageView {
             items: &items,
@@ -1009,6 +1116,7 @@ mod tests {
             contents: Vec::new(),
             captions: Vec::new(),
             symbols: Vec::new(),
+            head: None,
         };
         let cites = PageReferences {
             mentions: vec![mention(Target::Equation, "2.8", 1, 0.2, 0.3)],
@@ -1018,6 +1126,7 @@ mod tests {
             contents: Vec::new(),
             captions: Vec::new(),
             symbols: Vec::new(),
+            head: None,
         };
         let no_items: Vec<MathItem> = Vec::new();
         let pages = [page(&no_items, &equations), page(&no_items, &cites)];
@@ -1186,6 +1295,7 @@ mod tests {
             contents: Vec::new(),
             captions: Vec::new(),
             symbols: Vec::new(),
+            head: None,
         };
         let pages = [PageView {
             items: &items,
@@ -1237,6 +1347,35 @@ mod tests {
             weak,
             sure: false,
         }
+    }
+
+    #[test]
+    fn the_continued_part_of_a_table_is_not_another_table() {
+        let mut again = caption(Target::Table, "2", 1, false);
+        again.text = "Table 2 (continued)".to_owned();
+        let first = PageReferences {
+            captions: vec![caption(Target::Table, "2", 0, false)],
+            ..PageReferences::default()
+        };
+        let second = PageReferences {
+            captions: vec![again],
+            ..PageReferences::default()
+        };
+        let cites = PageReferences {
+            mentions: vec![mention(Target::Table, "2", 2, 0.3, 0.3)],
+            ..PageReferences::default()
+        };
+        let none: Vec<MathItem> = Vec::new();
+        let pages = [
+            page(&none, &first),
+            page(&none, &second),
+            page(&none, &cites),
+        ];
+        let graph = Graph::new(&pages);
+        assert_eq!(
+            graph.citations[0].resolution,
+            Resolution::Resolved(Spot::Caption { page: 0, index: 0 })
+        );
     }
 
     #[test]

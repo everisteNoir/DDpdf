@@ -87,6 +87,37 @@ pub fn keyword_at_start(folded: &str) -> Option<(Kind, usize)> {
     None
 }
 
+/// Folded plural keywords: "Lemmas 1.4 and 1.5". Exercises and examples are
+/// left out: "Exercises 3.1" is the heading of a set of them.
+const PLURAL_KEYWORDS: [(Kind, &[&str]); 6] = [
+    (Kind::Definition, &["definitions", "defs."]),
+    (Kind::Axiom, &["axioms"]),
+    (Kind::Theorem, &["theorems", "thms."]),
+    (Kind::Lemma, &["lemmas", "lemmata"]),
+    (Kind::Proposition, &["propositions", "props."]),
+    (Kind::Corollary, &["corollaries", "cors."]),
+];
+
+/// The kind a plural keyword at the start of the folded text names, and how
+/// many characters it takes.
+pub fn plural_keyword_at_start(folded: &str) -> Option<(Kind, usize)> {
+    for (kind, words) in PLURAL_KEYWORDS {
+        for word in words {
+            if let Some(rest) = folded.strip_prefix(word) {
+                let ends_word = word.ends_with('.')
+                    || rest
+                        .chars()
+                        .next()
+                        .is_none_or(|next| !next.is_alphanumeric());
+                if ends_word {
+                    return Some((kind, word.chars().count()));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Every folded keyword of every kind.
 pub fn keyword_words() -> impl Iterator<Item = &'static str> {
     KEYWORDS.iter().flat_map(|(_, words)| words.iter().copied())
@@ -115,6 +146,22 @@ mod tests {
         assert_eq!(folded, "dinh ly");
         // The combining dot (index 2) was dropped, so "n" came from index 3.
         assert_eq!(origin[2], 3);
+    }
+
+    #[test]
+    fn plural_keywords_name_the_kind() {
+        assert_eq!(
+            plural_keyword_at_start("lemmas 1 and 2"),
+            Some((Kind::Lemma, 6))
+        );
+        assert_eq!(
+            plural_keyword_at_start("corollaries 2"),
+            Some((Kind::Corollary, 11))
+        );
+        assert_eq!(plural_keyword_at_start("thms. 1"), Some((Kind::Theorem, 5)));
+        assert_eq!(plural_keyword_at_start("lemma 1"), None);
+        assert_eq!(plural_keyword_at_start("exercises 3.1"), None);
+        assert_eq!(plural_keyword_at_start("lemmasx"), None);
     }
 
     #[test]

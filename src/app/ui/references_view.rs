@@ -108,7 +108,11 @@ struct Shown {
     label: String,
     page: usize,
     bounds: [f32; 4],
+    /// What of it stands on later pages: the rest of a statement or a table.
+    more: Vec<(usize, [f32; 4])>,
     by_context: bool,
+    /// Named by where it stands ("the previous lemma"), not by a number.
+    relative: bool,
     /// Names an entry of the list of references.
     citation: bool,
 }
@@ -206,12 +210,14 @@ impl DdPdfApp {
                 };
                 if !self.view_shows(view, mention.bounds)
                     || overlaps_any(&own_links, mention.bounds)
+                    || self.structure.mention_removed(&path, mention)
                 {
                     continue;
                 }
                 let Some((label, page, bounds)) = self.structure.spot_info(&path, *spot) else {
                     continue;
                 };
+                let more = self.structure.more_parts(&path, *spot);
                 let [x0, y0, x1, y1] = self.transform_pdf_bounds(view, mention.bounds);
                 shown.push(Shown {
                     rect: Rect::from_min_max(
@@ -227,7 +233,9 @@ impl DdPdfApp {
                     label,
                     page,
                     bounds,
+                    more,
                     by_context: citation.by_context,
+                    relative: citation.relative,
                     citation: mention.target == crate::math::structure::Target::Citation,
                 });
             }
@@ -240,7 +248,13 @@ impl DdPdfApp {
             );
             let ink = self.link_ink(target.citation, None);
             // A link chosen by position, not by the text, has a dashed box.
-            link_box(ui, target.rect, ink, target.by_context, response.hovered());
+            link_box(
+                ui,
+                target.rect,
+                ink,
+                target.by_context || target.relative,
+                response.hovered(),
+            );
             if response.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
@@ -278,30 +292,43 @@ impl DdPdfApp {
             Some(top) => [0.05, (top - 0.01).max(0.0), 0.95, (top + 0.09).min(1.0)],
             None => [0.0, 0.0, 1.0, 0.25],
         });
-        match self.peek_texture(page, bounds) {
-            Some(texture) => {
-                let size = fit(texture.size_vec2(), PEEK_BOX);
-                ui.image((texture.id(), size));
-            }
-            None => {
-                ui.label("Loading…");
-                ui.ctx().request_repaint_after(Duration::from_millis(80));
-            }
-        }
+        let more = match (&self.document_path, known) {
+            (Some(path), Some(_)) => self.structure.more_at(path, page, bounds),
+            _ => Vec::new(),
+        };
+        self.peek_parts(ui, (page, bounds), &more);
         ui.small(format!("p. {} · click to go there", self.page_label(page)));
     }
 
-    fn peek_ui(&mut self, ui: &mut egui::Ui, target: &Shown) {
-        match self.peek_texture(target.page, target.bounds) {
-            Some(texture) => {
-                let size = fit(texture.size_vec2(), PEEK_BOX);
-                ui.image((texture.id(), size));
+    /// The pictures of a place and of what goes on from it on later pages.
+    fn peek_parts(
+        &mut self,
+        ui: &mut egui::Ui,
+        first: (usize, [f32; 4]),
+        more: &[(usize, [f32; 4])],
+    ) {
+        for (at, (page, bounds)) in std::iter::once(first)
+            .chain(more.iter().copied())
+            .enumerate()
+        {
+            if at > 0 {
+                ui.small(format!("… goes on on p. {}", self.page_label(page)));
             }
-            None => {
-                ui.label("Loading…");
-                ui.ctx().request_repaint_after(Duration::from_millis(80));
+            match self.peek_texture(page, bounds) {
+                Some(texture) => {
+                    let size = fit(texture.size_vec2(), PEEK_BOX);
+                    ui.image((texture.id(), size));
+                }
+                None => {
+                    ui.label("Loading…");
+                    ui.ctx().request_repaint_after(Duration::from_millis(80));
+                }
             }
         }
+    }
+
+    fn peek_ui(&mut self, ui: &mut egui::Ui, target: &Shown) {
+        self.peek_parts(ui, (target.page, target.bounds), &target.more);
         ui.small(format!(
             "{} · p. {}",
             target.label,
@@ -310,6 +337,11 @@ impl DdPdfApp {
         if target.by_context {
             ui.small(
                 "The number is used more than once; this one was chosen by position (same section or chapter, or the next list of references).",
+            );
+        }
+        if target.relative {
+            ui.small(
+                "Named by where it stands (\"the previous ...\"): the nearest one of that kind in that direction.",
             );
         }
         ui.small("Click to go there · right-click to pin");

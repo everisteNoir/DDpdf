@@ -529,7 +529,13 @@ impl DdPdfApp {
             }
 
             // The item chosen in the Structure view, while that view is open.
-            if let Some((page, bounds)) = self.structure.highlight {
+            let highlighted: Vec<(usize, [f32; 4])> = self
+                .structure
+                .highlight
+                .into_iter()
+                .chain(self.structure.highlight_more.iter().copied())
+                .collect();
+            for (page, bounds) in highlighted {
                 if page == page_index
                     && self.settings.sidebar_mode == SidebarMode::Structure
                     && self.view_shows(view, bounds)

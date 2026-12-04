@@ -2,6 +2,7 @@
 //! theorems, proofs, examples) found in the document, in reading order, to jump to and to correct.
 
 use crate::app::structure::{AnalysisStatus, ItemRef, StructureTab};
+use crate::app::structure_store::ManualLink;
 use crate::app::*;
 use crate::math::formula;
 use crate::math::structure::{Confidence, Kind, MathItem};
@@ -16,6 +17,8 @@ enum RowAction {
     ToggleHidden,
     AddNote,
     Pin,
+    /// The item selected in the list mentions this one.
+    LinkFromSelected,
 }
 
 /// One visible row, copied out so the list can change the state while drawing.
@@ -130,6 +133,9 @@ impl DdPdfApp {
             0.0
         };
         let list_height = (ui.available_height() - footer_height - panel_height).max(60.0);
+        let selected_label = selected
+            .and_then(|at| self.structure.item(&path, at))
+            .map(|item| item.label.clone());
         let mut chosen: Option<(ItemRef, RowAction)> = None;
         let mut jump: Option<ItemRef> = None;
         if visible.is_empty() {
@@ -172,6 +178,7 @@ impl DdPdfApp {
                         let selected = self.structure.highlight.is_some_and(|(page, bounds)| {
                             page == row.item.page as usize && bounds == row.item.bounds
                         });
+                        let row_selected = self.structure.selected == Some(row.at);
                         let response = structure_row(ui, p, &row, &page_label, selected);
                         if response.clicked() {
                             jump = Some(row.at);
@@ -196,6 +203,16 @@ impl DdPdfApp {
                             if ui.button("Add note").clicked() {
                                 chosen = Some((row.at, RowAction::AddNote));
                                 ui.close_menu();
+                            }
+                            if let Some(from) = selected_label.as_ref().filter(|_| !row_selected) {
+                                if ui
+                                    .button(format!("Make {from} mention this"))
+                                    .on_hover_text("Adds a link by hand; remove it from the relations of the item")
+                                    .clicked()
+                                {
+                                    chosen = Some((row.at, RowAction::LinkFromSelected));
+                                    ui.close_menu();
+                                }
                             }
                             let confirm = if row.confirmed {
                                 "Unconfirm"
@@ -251,6 +268,19 @@ impl DdPdfApp {
                     self.add_note_to_structure(&item, item.bounds);
                     return;
                 }
+                if matches!(action, RowAction::LinkFromSelected) {
+                    let from = selected
+                        .and_then(|at| self.structure.item(&path, at))
+                        .map(MathItem::id);
+                    if let Some(from) = from {
+                        let link = ManualLink::Added {
+                            from,
+                            to: item.id(),
+                        };
+                        self.structure.change_link(&path, link, true);
+                    }
+                    return;
+                }
                 if matches!(action, RowAction::Pin) {
                     self.pin_statement(&item.label, item.page as usize, item.bounds);
                     return;
@@ -262,7 +292,7 @@ impl DdPdfApp {
                     }
                     RowAction::ToggleConfirmed => entry.confirmed = !entry.confirmed,
                     RowAction::ToggleHidden => entry.hidden = !entry.hidden,
-                    RowAction::AddNote | RowAction::Pin => {}
+                    RowAction::AddNote | RowAction::Pin | RowAction::LinkFromSelected => {}
                 });
             }
         }

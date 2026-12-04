@@ -122,6 +122,7 @@ pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
                 method: Method::ExplicitLabel,
                 evidence: evidence(&text),
                 depth: 0,
+                open_end: false,
             });
             if position + 1 == starts.len() && statement.kind != Kind::Proof {
                 growing.push(Growth {
@@ -177,43 +178,57 @@ const GROW_GAP: f32 = 2.5;
 /// A statement is never taller than this share of the page.
 const GROW_MAX_HEIGHT: f32 = 0.4;
 
-/// Makes a statement take in what follows its label block: a display that
+/// How far the text that starts in a block goes.
+struct Extent {
+    bounds: [f32; 4],
+    /// Its last sentence is finished.
+    ended: bool,
+    /// Nothing but the foot of the page follows: it may go on overleaf.
+    reached_end: bool,
+}
+
+/// How far the text from line `line` of block `block` goes: a display that
 /// the text goes on from, the words after it ("where ...", "and ..."), the
-/// items of a list. Blocks split at a display, so the box of the label alone
-/// stops short of the end of a theorem. The top stays where it is.
-fn grow_statement(
+/// items of a list. Blocks split at a display, so the box of the first block
+/// alone stops short of the end of a theorem. `next` is the block to look at
+/// first and `item_blocks` the ones that start something else.
+fn extent(
     page: &ExtractedPage,
     body: f32,
     item_blocks: &[usize],
-    growth: &Growth,
-    items: &mut [MathItem],
-) {
-    let Some(block) = page.blocks.get(growth.block) else {
-        return;
-    };
+    (block, line, next): (usize, usize, usize),
+) -> Option<Extent> {
+    let block = page.blocks.get(block)?;
     let height = page.page_height.max(1.0);
     let side = side_of(block, page);
     // A statement set in roman has no italic text to follow: only displays and
     // what continues a sentence belong to it.
-    let roman = italic_share(page, &block.lines[growth.line..]).is_some_and(|share| share < 0.3);
+    let roman = italic_share(page, &block.lines[line..]).is_some_and(|share| share < 0.3);
     let mut last_display = block.lines.last().is_some_and(is_display_line);
     let mut ended = !last_display
         && block
             .lines
             .last()
             .is_some_and(|line| ends_period(&line.text()));
-    let mut bounds = union(block.lines[growth.line..].iter().map(|line| line.bounds));
+    let mut bounds = union(block.lines[line..].iter().map(|line| line.bounds));
     let top = bounds[1];
-    for (index, next) in page.blocks.iter().enumerate().skip(growth.next) {
+    let mut reached_end = true;
+    for (index, next) in page.blocks.iter().enumerate().skip(next) {
         let gap = next.bounds[1] - bounds[3];
+        // The foot of the page: below the text, or a page number.
+        let foot = next.bounds[1] > (1.0 - RUNNING_EDGE) * height
+            || (next.lines.len() == 1
+                && next.bounds[1] > FURNITURE_FROM * height
+                && is_page_number(&next.lines[0].text()));
         if item_blocks.contains(&index)
             || next.lines.is_empty()
             || (side != Side::Both && side_of(next, page) != side)
             || gap > GROW_GAP * body
             || gap < -body
-            || next.bounds[1] > (1.0 - RUNNING_EDGE) * height
+            || foot
             || next.bounds[3] - top > GROW_MAX_HEIGHT * height
         {
+            reached_end = foot && !item_blocks.contains(&index);
             break;
         }
         let display = is_display(next);
@@ -226,25 +241,131 @@ fn grow_statement(
             (italic && !roman) || (last_display && first.is_lowercase()) || starts_list_item(&text)
         };
         if !belongs {
+            reached_end = false;
             break;
         }
         bounds = union([bounds, next.bounds].into_iter());
-        last_display = display;
-        if !display {
-            ended = next
-                .lines
-                .last()
-                .is_some_and(|line| ends_period(&line.text()));
+        // A block of a display and the words after it ends with those words.
+        let last = next.lines.last();
+        last_display = display && last.is_none_or(is_display_line);
+        if !display || !last_display {
+            ended = last.is_some_and(|line| ends_period(&line.text()));
         }
     }
+    Some(Extent {
+        bounds,
+        // A statement that closes on a display is taken as finished: the
+        // sentence stops there far more often than it goes on overleaf.
+        ended: ended || last_display,
+        reached_end,
+    })
+}
+
+/// A bare number or numeral, not an equation number in brackets.
+fn is_page_number(text: &str) -> bool {
+    let text = text.trim();
+    text.chars().count() <= FURNITURE_CHARS && text.chars().all(char::is_alphanumeric)
+}
+
+/// A short line this far down the page is a page number or a foot line.
+const FURNITURE_FROM: f32 = 0.85;
+const FURNITURE_CHARS: usize = 8;
+/// A line of this many words or fewer near the head of the page is a running
+/// head, a page number or a section number, not a paragraph.
+const FURNITURE_WORDS: usize = 3;
+/// Running heads and page numbers skipped at most, and how far down they stand.
+const FURNITURE_LINES: usize = 4;
+const FURNITURE_UNTIL: f32 = 0.2;
+
+/// A statement that reaches the foot of the page this far down (a share of
+/// the page) with its sentence unfinished goes on overleaf.
+const OPEN_END_FROM: f32 = 0.7;
+
+/// Makes a statement take in what follows its label block (see `extent`). The
+/// top stays where it is.
+fn grow_statement(
+    page: &ExtractedPage,
+    body: f32,
+    item_blocks: &[usize],
+    growth: &Growth,
+    items: &mut [MathItem],
+) {
+    let Some(block) = page.blocks.get(growth.block) else {
+        return;
+    };
+    let side = side_of(block, page);
+    let Some(grown) = extent(
+        page,
+        body,
+        item_blocks,
+        (growth.block, growth.line, growth.next),
+    ) else {
+        return;
+    };
     let item = &mut items[growth.item];
-    let grown = normalised(bounds, page);
+    let bounds = normalised(grown.bounds, page);
     item.bounds = [
-        item.bounds[0].min(grown[0]),
+        item.bounds[0].min(bounds[0]),
         item.bounds[1],
-        item.bounds[2].max(grown[2]),
-        item.bounds[3].max(grown[3]),
+        item.bounds[2].max(bounds[2]),
+        item.bounds[3].max(bounds[3]),
     ];
+    // The left column of a page goes on in the right one, not overleaf.
+    item.open_end =
+        grown.reached_end && !grown.ended && side != Side::Left && item.bounds[3] >= OPEN_END_FROM;
+}
+
+/// The text at the head of the page, up to the end of its first paragraph, when
+/// the page does not begin with a label or a heading: what a statement of the
+/// page before goes on with.
+pub(super) fn page_head(page: &ExtractedPage, items: &[MathItem]) -> Option<[f32; 4]> {
+    let height = page.page_height.max(1.0);
+    let body = body_size(page);
+    let starts_something = |block: &TextBlock| {
+        items.iter().any(|item| {
+            let top = item.bounds[1] * height;
+            top >= block.bounds[1] - 0.5 * body && top <= block.bounds[3]
+        })
+    };
+    // Past the running head and the page number, which stand in blocks of a
+    // line of a few words, to the first paragraph.
+    let furniture = |block: &TextBlock| {
+        block.lines.len() == 1
+            && block.bounds[1] < FURNITURE_UNTIL * height
+            && block.lines[0].text().split_whitespace().count() <= FURNITURE_WORDS
+    };
+    let (index, block) = page
+        .blocks
+        .iter()
+        .enumerate()
+        .filter(|(_, block)| !block.lines.is_empty() && block.bounds[1] >= RUNNING_EDGE * height)
+        .find(|(_, block)| !furniture(block))?;
+    if page
+        .blocks
+        .iter()
+        .take(index)
+        .filter(|block| furniture(block))
+        .count()
+        > FURNITURE_LINES
+        || starts_something(block)
+    {
+        return None;
+    }
+    // What carries a sentence over a page begins in the middle of it: with a
+    // small letter or a symbol, never with a capital or a number.
+    let first = block.lines[0].text().trim_start().chars().next()?;
+    if !(first.is_lowercase() || crate::math::formula::is_math_symbol(first)) {
+        return None;
+    }
+    let item_blocks: Vec<usize> = page
+        .blocks
+        .iter()
+        .enumerate()
+        .filter(|(_, block)| starts_something(block))
+        .map(|(at, _)| at)
+        .collect();
+    let found = extent(page, body, &item_blocks, (index, 0, index + 1))?;
+    Some(normalised(found.bounds, page))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -269,7 +390,9 @@ fn side_of(block: &TextBlock, page: &ExtractedPage) -> Side {
 
 /// Whether a sentence ends: a full stop, not a colon or a bracket.
 fn ends_period(text: &str) -> bool {
+    // "... is equal to R.)" and "... as claimed.”" end a sentence too.
     text.trim_end()
+        .trim_end_matches([')', ']', '”', '"', '’', '\''])
         .chars()
         .last()
         .is_some_and(|c| matches!(c, '.' | '?' | '!' | '□' | '∎'))
@@ -737,6 +860,7 @@ fn heading(
         },
         evidence: evidence(text),
         depth,
+        open_end: false,
     })
 }
 
@@ -1200,6 +1324,91 @@ mod tests {
         assert_eq!(find(0.0), Some(Confidence::Medium));
         // An indented line starts a paragraph: a real statement.
         assert_eq!(find(12.0), Some(Confidence::High));
+    }
+
+    fn lines_at(lines: &[(&str, f32)]) -> ExtractedPage {
+        let mut glyphs = Vec::new();
+        for (text, y) in lines {
+            glyphs.extend(line(text, 50.0, *y, 10.0));
+        }
+        build_page(0, 600.0, 800.0, glyphs, Vec::new())
+    }
+
+    #[test]
+    fn a_statement_that_stops_at_the_foot_of_the_page_unfinished_goes_on_overleaf() {
+        let open = |last: &str, extra: Option<(&str, f32)>| {
+            let mut lines = vec![
+                ("some text above the statement of this page", 600.0),
+                (last, 700.0),
+            ];
+            lines.extend(extra);
+            let page = lines_at(&lines);
+            let items = detect_page(&page);
+            items
+                .iter()
+                .find(|item| item.kind == Kind::Theorem)
+                .map(|item| item.open_end)
+        };
+        // Its sentence is not finished and nothing follows.
+        assert_eq!(
+            open(
+                "Theorem 3.2. Let G be a finite group and suppose that",
+                None
+            ),
+            Some(true)
+        );
+        // It is finished.
+        assert_eq!(
+            open("Theorem 3.2. Every group of prime order is cyclic.", None),
+            Some(false)
+        );
+        // An equation number low on the page is no page number.
+        let page = lines_at(&[
+            ("some text above the statement of this page", 600.0),
+            ("Theorem 3.2. Assume that the linear congruence", 700.0),
+            ("(4)", 715.0),
+            ("has solutions if, and only if, d divides b.", 730.0),
+        ]);
+        let items = detect_page(&page);
+        assert!(items.iter().all(|item| !item.open_end));
+        // Another paragraph follows on the page.
+        assert_eq!(
+            open(
+                "Theorem 3.2. Let G be a finite group and suppose that",
+                Some(("An ordinary paragraph of the text follows here.", 740.0))
+            ),
+            Some(false)
+        );
+        // Far from the foot.
+        let page = lines_at(&[
+            ("some text above the statement of this page", 100.0),
+            (
+                "Theorem 3.2. Let G be a finite group and suppose that",
+                200.0,
+            ),
+        ]);
+        let items = detect_page(&page);
+        assert!(items.iter().all(|item| !item.open_end));
+    }
+
+    #[test]
+    fn the_head_of_a_page_is_what_a_statement_overleaf_goes_on_with() {
+        let page = lines_at(&[
+            ("then G is cyclic, as the theorem claims, and", 60.0),
+            ("the proof is complete in every respect here.", 72.0),
+            ("Remark 4. A later paragraph starts here as usual.", 300.0),
+        ]);
+        let items = detect_page(&page);
+        let head = page_head(&page, &items).expect("head");
+        assert!((head[1] - 60.0 / 800.0).abs() < 0.01);
+        assert!(head[3] < 100.0 / 800.0);
+        // A page that begins with a label has nothing carried over.
+        let page = lines_at(&[
+            ("Theorem 5. Every group of prime order is cyclic.", 60.0),
+            ("some text below it that is quite ordinary here.", 200.0),
+        ]);
+        let items = detect_page(&page);
+        assert_eq!(page_head(&page, &items), None);
     }
 
     #[test]

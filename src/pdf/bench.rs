@@ -323,6 +323,20 @@ fn bench_math_extract(
         found.extend(items.iter().cloned());
         per_page.push((items, references));
         let references = &per_page[per_page.len() - 1].1;
+        // DDPDF_BENCH_OPEN=1 prints the statements that go on overleaf and the
+        // pages that have the rest of one at their head.
+        if std::env::var_os("DDPDF_BENCH_OPEN").is_some() {
+            for item in per_page[per_page.len() - 1]
+                .0
+                .iter()
+                .filter(|item| item.open_end)
+            {
+                println!("open_end page={} {:?}", page_index + 1, item.label);
+            }
+            if let Some(head) = references.head {
+                println!("head page={} {head:?}", page_index + 1);
+            }
+        }
         // DDPDF_BENCH_SYMBOLS=1 prints what each page says its symbols are.
         if std::env::var_os("DDPDF_BENCH_SYMBOLS").is_some() {
             for note in references

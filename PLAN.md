@@ -274,11 +274,12 @@ Structure index, formula search, notes with anchors, explicit references with a 
 - [x] Equations view (numbered equations) and Symbols view (frequent symbols with the nearby explanation, from "Let G be ..." and "where n is ...").
 - [ ] Unnumbered displays in the Equations view where reliable; a user collection of pinned results.
 - [x] Filter the Structure list by chapter and confidence.
-- [ ] Links added or removed by hand; show every link's basis.
+- [x] Links added or removed by hand; every link's basis is shown (stated, inferred, added, removed).
 - [ ] Relationship kinds beyond mention/contains/proof: `uses`, `defines`, `same_symbol`, `related_to` (each marked as inferred).
-- [ ] Mentions not recognised yet: plural keywords ("Lemmas 1 and 2"), "by the previous proposition" where the target is certain.
-- [ ] Chapter map and document map next to the local map (collapsible, with a list alternative).
-- [ ] Statements, proofs and tables that continue on the next page: the peek and the box show only the part on the page of the label.
+- [x] Mentions: plural keywords ("Lemmas 1 and 2") and "by the previous proposition" (the nearest of the kind within two pages, not the one the words are in).
+- [x] Chapter map and document map next to the local map (with a list alternative).
+- [x] Statements and tables that continue on the next page (a theorem left open at the foot of a page; a table with "(continued)" captions): the peek and the box show the parts.
+- [ ] Proofs, which are taken as the block of their label only, and tables whose second part has no caption.
 
 ### Formula search
 - [ ] Small syntax tree for structural and subexpression matching; search from a symbol to the pages and statements that use it.
