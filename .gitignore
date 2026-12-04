@@ -74,3 +74,4 @@ Desktop.ini
 # ==========================================
 
 /web/site/ddpdf.wasm
+/web/proto/target/

@@ -16,6 +16,7 @@
   header input[type=search] { width: 14em; }
   header input.pageno { width: 4em; text-align: center; }
   .grow { flex: 1; }
+  #licences { color: #9aa3b5; font-size: 12px; }
   main { flex: 1; display: flex; min-height: 0; position: relative; }
   #scroll { flex: 1; overflow: auto; padding: 12px 0; }
   #pages { display: flex; flex-direction: column; align-items: center; gap: 12px; }
@@ -58,12 +59,14 @@
   <button id="next" title="Next match (Enter)">▼</button>
   <span id="matchinfo"></span>
   <span id="status"></span>
+  <a id="licences" href="NOTICES.txt" title="Licences and notices">Licences</a>
 </header>
 <main>
   <div id="scroll">
     <div id="welcome">
       <h2>DDpdf web reader</h2>
       <p>Open or drop a PDF to read it here.<br>The file stays in your browser; nothing is uploaded.</p>
+      <p><small><a href="NOTICES.txt">Licences</a> · <a href="THIRD_PARTY_LICENSES.html">Third-party licences</a></small></p>
     </div>
     <div id="pages"></div>
   </div>

@@ -310,7 +310,7 @@ A static page that opens a PDF in the browser, with only recolouring (the colour
 - [ ] If the numbers are good: split the engine (open, draw, recolour, extract text, search) into a crate with no egui and no operating system code, used by the app and by the web page. Its own pull request, with the app's tests unchanged.
 - [~] Web page (`web/site`): open by picker or drop, scroll and zoom, colour mode, search (accent-insensitive) with jump to the page, remembered settings in `localStorage`. Matches are highlighted on the page, with next/previous (Enter, Shift+Enter) and a counter; tried in the in-app browser, desktop and phone size. Still to do: text selection. No Structure view, notes or Windows features.
 - [x] Single thread or a Web Worker instead of the PDF thread and the analysis threads; no use of the file system. (A Web Worker; rendering is one page at a time, nearest to the viewport first.)
-- [ ] Release: static files on GitHub Pages, built by CI from a tag, with the licence notices.
+- [~] Release: static files on GitHub Pages, built by CI (`.github/workflows/pages.yml`: built on every pull request that touches `web/`, published when it reaches `main`, not from a tag: Pages refuses deployments from tags unless the environment is configured, and the page has its own life apart from the desktop versions), with the licence notices (`NOTICES.txt`, `THIRD_PARTY_LICENSES.html`). Waiting for the first deployment.
 
 ## Architecture principles
 

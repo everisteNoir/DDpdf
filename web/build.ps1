@@ -1,6 +1,6 @@
 # Builds the wasm of the web reader and puts it next to the page.
 # Usage: pwsh web/build.ps1 [-TargetDir D:\some\target]
-param([string]$TargetDir = "$PSScriptRoot\..\target-web")
+param([string]$TargetDir = "$PSScriptRoot\proto\target")
 $ErrorActionPreference = 'Stop'
 Push-Location "$PSScriptRoot\proto"
 try {
