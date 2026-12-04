@@ -269,6 +269,16 @@ impl<'a> Index<'a> {
             equations: HashMap::new(),
             entries: HashMap::new(),
         };
+        // A plain number at the left margin that stands more than once is a
+        // list's, which starts over at every section: not an equation's.
+        let mut plain: HashMap<&str, usize> = HashMap::new();
+        for label in pages
+            .iter()
+            .flat_map(|view| &view.references.equations)
+            .filter(|label| label.plain_left)
+        {
+            *plain.entry(label.number.as_str()).or_default() += 1;
+        }
         for (page, view) in pages.iter().enumerate() {
             for (at, item) in view.items.iter().enumerate() {
                 let Some(number) = item.number.as_deref() else {
@@ -292,6 +302,9 @@ impl<'a> Index<'a> {
                 }
             }
             for (at, label) in view.references.equations.iter().enumerate() {
+                if label.plain_left && plain.get(label.number.as_str()).copied() > Some(1) {
+                    continue;
+                }
                 index
                     .equations
                     .entry(label.number.as_str())
@@ -696,6 +709,7 @@ mod tests {
             page,
             bounds: [0.1, 0.5, 0.9, 0.52],
             text: String::new(),
+            plain_left: false,
         };
         let equations = PageReferences {
             mentions: Vec::new(),
@@ -719,6 +733,45 @@ mod tests {
             Resolution::Resolved(Spot::Equation { page: 0, index: 1 })
         );
         assert_eq!(graph.citations[0].source, None);
+    }
+
+    #[test]
+    fn a_plain_left_number_that_repeats_is_a_list_and_one_that_does_not_is_an_equation() {
+        let label = |number: &str, page: u32, plain_left: bool| EquationLabel {
+            number: number.to_owned(),
+            page,
+            bounds: [0.1, 0.5, 0.9, 0.52],
+            text: String::new(),
+            plain_left,
+        };
+        let no_items: Vec<MathItem> = Vec::new();
+        // "(1)" starts a list on two pages; "(36)" is numbered once.
+        let equations = PageReferences {
+            equations: vec![label("1", 0, true), label("36", 0, true)],
+            ..PageReferences::default()
+        };
+        let again = PageReferences {
+            equations: vec![label("1", 1, true)],
+            ..PageReferences::default()
+        };
+        let cites = PageReferences {
+            mentions: vec![
+                mention(Target::Equation, "1", 2, 0.2, 0.3),
+                mention(Target::Equation, "36", 2, 0.4, 0.5),
+            ],
+            ..PageReferences::default()
+        };
+        let pages = [
+            page(&no_items, &equations),
+            page(&no_items, &again),
+            page(&no_items, &cites),
+        ];
+        let graph = Graph::new(&pages);
+        assert_eq!(graph.citations[0].resolution, Resolution::Unresolved);
+        assert!(matches!(
+            graph.citations[1].resolution,
+            Resolution::Resolved(_)
+        ));
     }
 
     #[test]

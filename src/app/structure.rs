@@ -457,6 +457,16 @@ impl StructureState {
         found
     }
 
+    /// Whether any page read so far has the lines of a table of contents.
+    pub(in crate::app) fn has_contents(&self, path: &Path) -> bool {
+        self.documents.get(path).is_some_and(|document| {
+            document
+                .references
+                .iter()
+                .any(|page| !page.contents.is_empty())
+        })
+    }
+
     /// The table of contents the document prints for itself, as outline
     /// entries. `labels` is what each page shows as its number; an entry goes
     /// to the page that shows the number it names. `None` when the text has no
@@ -739,6 +749,9 @@ impl DdPdfApp {
     /// told: what each page shows is the number its entries name.
     pub(in crate::app) fn printed_contents(&self) -> Option<Vec<OutlineEntry>> {
         let path = self.document_path.as_ref()?;
+        if !self.structure.has_contents(path) {
+            return None;
+        }
         if !self.pdf_names_pages && !self.printed_labels.iter().any(Option::is_some) {
             return None;
         }

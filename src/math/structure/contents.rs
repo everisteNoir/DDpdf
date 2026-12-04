@@ -59,6 +59,20 @@ pub fn place<'a>(
 
 /// The entries of a page, when it has enough of them to be a page of contents.
 pub fn contents_entries(page: &ExtractedPage, lines: &[&TextLine]) -> Vec<ContentsEntry> {
+    // Most pages are not one: a page of contents has several lines that end in
+    // a page number, which is cheap to see before any text is built.
+    let numbered = lines
+        .iter()
+        .filter(|line| {
+            line.spans
+                .last()
+                .and_then(|span| span.text.trim_end().chars().last())
+                .is_some_and(|c| c.is_ascii_digit())
+        })
+        .count();
+    if numbered < MIN_ENTRIES {
+        return Vec::new();
+    }
     let mut found: Vec<ContentsEntry> = rows(lines)
         .into_iter()
         .filter_map(|(top, text)| {

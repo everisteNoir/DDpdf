@@ -45,6 +45,10 @@ pub struct EquationLabel {
     pub bounds: [f32; 4],
     /// The equation as extracted, shortened.
     pub text: String,
+    /// A plain number ("(36)") at the left margin. Lists restart such numbers
+    /// over and over, so one that repeats in a document is not an equation's.
+    #[serde(default)]
+    pub plain_left: bool,
 }
 
 /// An entry of a list of references: "[12] A. Author, Title, 2010."
@@ -739,6 +743,24 @@ fn keyword_target(folded: &[char], at: usize) -> Option<(Target, usize)> {
     starts(&EQUATION_WORDS).map(|length| (Target::Equation, length))
 }
 
+/// Whether the text before a mention ends in the start of a citation:
+/// "[4, " or "([4], ".
+fn follows_a_citation(before: &[char]) -> bool {
+    let before: String = before.iter().collect();
+    let Some(before) = before.trim_end().strip_suffix(',') else {
+        return false;
+    };
+    let Some(open) = before.rfind('[') else {
+        return false;
+    };
+    let inside = &before[open + 1..];
+    let inside = inside.strip_suffix(']').unwrap_or(inside);
+    !inside.is_empty()
+        && inside
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, ',' | ' ' | '-' | '–'))
+}
+
 fn mentions(
     page: &ExtractedPage,
     line: &TextLine,
@@ -761,6 +783,11 @@ fn mentions(
             continue;
         };
         let begin = origin[index];
+        // "[4, Theorem 2.3]" is a theorem of the work cited, not of this text.
+        if follows_a_citation(&chars[..begin]) {
+            index += length.max(1);
+            continue;
+        }
         // The number follows, perhaps in brackets: "Theorem 2.3", "Equation (5)".
         let after = origin.get(index + length).copied().unwrap_or(chars.len());
         let mut at = skip_spaces(&chars, after);
@@ -980,6 +1007,7 @@ fn equation_label(
         page: page.page_index,
         bounds: normalise(bounds, page),
         text: equation.text().trim().chars().take(TEXT_CHARS).collect(),
+        plain_left: false,
     });
 }
 
@@ -1029,8 +1057,10 @@ fn leading_equation_label(
     };
     let rest: String = chars[close + 1..].iter().collect();
     let rest = rest.trim();
+    // A plain "(36)" is a list item unless what follows is a formula.
+    let formula = looks_like_formula(rest);
     if used != close - 1
-        || !number.contains('.')
+        || !(number.contains('.') || formula)
         || rest.is_empty()
         || !chars.get(close + 1).is_some_and(|c| c.is_whitespace())
         || (has_long_word(rest) && !has_math_sign(rest))
@@ -1038,11 +1068,13 @@ fn leading_equation_label(
     {
         return false;
     }
+    let plain_left = !number.contains('.');
     out.push(EquationLabel {
         number,
         page: page.page_index,
         bounds: normalise(line.bounds, page),
         text: rest.chars().take(TEXT_CHARS).collect(),
+        plain_left,
     });
     true
 }
@@ -1051,6 +1083,16 @@ fn leading_equation_label(
 fn has_math_sign(text: &str) -> bool {
     text.chars()
         .any(|c| c == '=' || (!c.is_ascii() && !c.is_alphabetic()))
+}
+
+/// What a display looks like, as opposed to prose: a sign of mathematics and
+/// at most one word the length of "arctan".
+fn looks_like_formula(text: &str) -> bool {
+    let words = text
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|word| word.len() >= 4)
+        .count();
+    has_math_sign(text) && words <= 1
 }
 
 /// A run of four letters or more: a word of prose, not a name in a formula.
@@ -1076,11 +1118,6 @@ fn left_equation_label(
     number: String,
     out: &mut Vec<EquationLabel>,
 ) {
-    // A plain "(3)" at the left margin is a list item far more often than an
-    // equation number; "(2.27)" is not.
-    if !number.contains('.') {
-        return;
-    }
     let [_, _, right, _] = normalise(line.bounds, page);
     let width = (column[1] - column[0]).max(0.05);
     if !at_left_margin(page, column, all_lines, line) {
@@ -1089,6 +1126,25 @@ fn left_equation_label(
     let room = 0.012;
     let height = (line.bounds[3] - line.bounds[1]).max(1.0);
     let middle = 0.5 * (line.bounds[1] + line.bounds[3]);
+    // A plain "(3)" with text beside it is a list item far more often than an
+    // equation number; "(2.27)" is not. A plain number standing alone, with a
+    // display near it, is a label.
+    let plain = !number.contains('.');
+    if plain {
+        let beside: String = all_lines
+            .iter()
+            .filter(|other| {
+                other.bounds[0] >= line.bounds[2] - 1.0
+                    && other.bounds[1] - 0.2 * height <= middle
+                    && middle <= other.bounds[3] + 0.2 * height
+            })
+            .map(|other| other.text())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if beside.trim().chars().any(|c| !c.is_whitespace()) && !looks_like_formula(&beside) {
+            return;
+        }
+    }
     let Some(equation) = all_lines
         .iter()
         .filter(|other| {
@@ -1129,11 +1185,13 @@ fn left_equation_label(
         equation.bounds[2].max(line.bounds[2]),
         equation.bounds[3].max(line.bounds[3]),
     ];
+    let plain_left = !number.contains('.');
     out.push(EquationLabel {
         number,
         page: page.page_index,
         bounds: normalise(bounds, page),
         text: equation.text().trim().chars().take(TEXT_CHARS).collect(),
+        plain_left,
     });
 }
 
@@ -1201,6 +1259,7 @@ fn trailing_equation_label(
             .chars()
             .take(TEXT_CHARS)
             .collect(),
+        plain_left: false,
     });
 }
 
@@ -1677,6 +1736,42 @@ mod tests {
         ]);
         let numbers: Vec<&str> = refs.equations.iter().map(|e| e.number.as_str()).collect();
         assert_eq!(numbers, vec!["1.11", "2.30"]);
+    }
+
+    #[test]
+    fn a_plain_number_is_a_label_when_a_formula_follows_it_and_a_list_item_when_prose_does() {
+        let refs = found(&[
+            (
+                "Let g be a function of one variable such that the following hold",
+                50.0,
+                250.0,
+            ),
+            ("(36) N(r) := 1 - G(r) n, r in N,", 50.0, 300.0),
+            (
+                "(2) (unit). To see this, consider a modified pairing",
+                50.0,
+                400.0,
+            ),
+            ("(3) 31 (1975), 79-98.", 50.0, 500.0),
+        ]);
+        let numbers: Vec<&str> = refs.equations.iter().map(|e| e.number.as_str()).collect();
+        assert_eq!(numbers, vec!["36"]);
+    }
+
+    #[test]
+    fn a_theorem_of_a_work_cited_is_not_a_mention_of_this_text() {
+        let refs = found(&[(
+            "as proved in [4, Theorem 2.3] and ([5], Lemma 1.2), but by Theorem 3.1 we get",
+            50.0,
+            200.0,
+        )]);
+        let texts: Vec<&str> = refs
+            .mentions
+            .iter()
+            .filter(|m| m.target != Target::Citation)
+            .map(|m| m.text.as_str())
+            .collect();
+        assert_eq!(texts, vec!["Theorem 3.1"]);
     }
 
     #[test]
