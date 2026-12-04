@@ -295,6 +295,26 @@ fn bench_math_extract(
             continue;
         };
         no_text += usize::from(page.status == ExtractionStatus::NoText);
+        // DDPDF_BENCH_LINES=N prints the lines of page N (1-based) as read.
+        if std::env::var("DDPDF_BENCH_LINES")
+            .ok()
+            .and_then(|n| n.parse::<usize>().ok())
+            == Some(page_index + 1)
+        {
+            for block in &page.blocks {
+                for line in &block.lines {
+                    println!(
+                        "line page={} [{:.3} {:.3} {:.3} {:.3}] {:?}",
+                        page_index + 1,
+                        line.bounds[0] / page.page_width.max(1.0),
+                        line.bounds[1] / page.page_height.max(1.0),
+                        line.bounds[2] / page.page_width.max(1.0),
+                        line.bounds[3] / page.page_height.max(1.0),
+                        line.text()
+                    );
+                }
+            }
+        }
         let detect_started = Instant::now();
         let items = crate::math::structure::detect_page(&page);
         detect_time += detect_started.elapsed();
@@ -351,7 +371,12 @@ fn bench_math_extract(
         millis(detect_time)
     );
     report_references(&per_page, reference_time);
-    for item in found.iter().take(40) {
+    let shown = if std::env::var_os("DDPDF_BENCH_ITEMS").is_some() {
+        usize::MAX
+    } else {
+        40
+    };
+    for item in found.iter().take(shown) {
         println!(
             "item page={} {:?} {:?} {:?} {:?}",
             item.page + 1,
@@ -430,6 +455,19 @@ fn report_references(
                 .map(|label| label.number.as_str())
                 .collect();
             println!("equation_numbers page={} {}", page + 1, numbers.join(" "));
+            if std::env::var_os("DDPDF_BENCH_BOXES").is_some() {
+                for label in &references.equations {
+                    println!(
+                        "equation_box page={} {} {:.3} {:.3} {:.3} {:.3}",
+                        page + 1,
+                        label.number,
+                        label.bounds[0],
+                        label.bounds[1],
+                        label.bounds[2],
+                        label.bounds[3]
+                    );
+                }
+            }
         }
     }
     let toc: Vec<(usize, &crate::math::structure::ContentsEntry)> = per_page
@@ -519,14 +557,31 @@ fn report_references(
             mention.text
         );
     }
+    if std::env::var_os("DDPDF_BENCH_ITEMS").is_some() {
+        for citation in graph
+            .citations
+            .iter()
+            .filter(|citation| is_citation(citation))
+            .filter(|citation| !matches!(citation.resolution, Resolution::Resolved(_)))
+        {
+            let mention = &per_page[citation.page].1.mentions[citation.mention];
+            println!(
+                "unresolved_bracket page={} {:?} number={:?}",
+                citation.page + 1,
+                mention.text,
+                mention.number
+            );
+        }
+    }
+    let all = std::env::var_os("DDPDF_BENCH_ITEMS").is_some();
     // The mentions that did not resolve are the ones worth reading.
     for citation in graph
         .citations
         .iter()
         .filter(|citation| !matches!(citation.resolution, Resolution::Resolved(_)))
         .filter(|citation| !is_citation(citation))
-        .step_by(5)
-        .take(20)
+        .step_by(if all { 1 } else { 5 })
+        .take(if all { usize::MAX } else { 20 })
     {
         let mention = &per_page[citation.page].1.mentions[citation.mention];
         println!(

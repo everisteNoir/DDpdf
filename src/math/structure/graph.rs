@@ -258,6 +258,11 @@ struct Index<'a> {
     chapters: HashMap<&'a str, Vec<Loc>>,
     equations: HashMap<&'a str, Vec<Spot>>,
     entries: HashMap<&'a str, Vec<Spot>>,
+    /// Sections numbered "4.1" by the chapter they stand in and their own
+    /// number ("1.") under the heading "Chapter 4".
+    by_chapter: HashMap<String, Vec<Loc>>,
+    /// The chapter each heading is in (its number), where it is known.
+    chapter_of: HashMap<Loc, &'a str>,
 }
 
 impl<'a> Index<'a> {
@@ -268,6 +273,8 @@ impl<'a> Index<'a> {
             chapters: HashMap::new(),
             equations: HashMap::new(),
             entries: HashMap::new(),
+            by_chapter: HashMap::new(),
+            chapter_of: HashMap::new(),
         };
         // A plain number at the left margin that stands more than once is a
         // list's, which starts over at every section: not an equation's.
@@ -316,7 +323,116 @@ impl<'a> Index<'a> {
                     .push(Spot::Entry { page, index: at });
             }
         }
+        index.keep_the_one_in_sequence();
+        index.number_sections_by_chapter();
         index
+    }
+
+    /// Numbers like "2.15" run on through a chapter: statements 2.14, 2.15,
+    /// 2.16 follow each other, and the next chapter starts at 3.1. A line that
+    /// starts "Proposition 2.15." far from there is a mention that happens to
+    /// begin a line, not a second statement. Of the objects with one number,
+    /// the one whose neighbours (the statements before and after it) are of
+    /// its chapter is the real one; the first of equals.
+    fn keep_the_one_in_sequence(&mut self) {
+        let chapter_of = |number: &str| -> Option<u32> {
+            let (chapter, rest) = number.split_once('.')?;
+            let second = rest.split('.').next()?;
+            second.parse::<u32>().ok()?;
+            chapter.parse().ok()
+        };
+        // Every statement with a number of that kind, in reading order.
+        let mut numbered: Vec<(Loc, u32, &'a str)> = Vec::new();
+        for (page, view) in self.pages.iter().enumerate() {
+            for (at, item) in view.items.iter().enumerate() {
+                if matches!(item.kind, Kind::Section | Kind::Proof) {
+                    continue;
+                }
+                if let Some(number) = item.number.as_deref() {
+                    if let Some(chapter) = chapter_of(number) {
+                        numbered.push((Loc { page, index: at }, chapter, number));
+                    }
+                }
+            }
+        }
+        let keys: Vec<(Kind, &'a str)> = self
+            .by_kind
+            .iter()
+            .filter(|(key, found)| found.len() > 1 && chapter_of(key.1).is_some())
+            .map(|(key, _)| *key)
+            .collect();
+        for key in keys {
+            let Some(found) = self.by_kind.get(&key).cloned() else {
+                continue;
+            };
+            let Some(chapter) = chapter_of(key.1) else {
+                continue;
+            };
+            let score = |loc: Loc| {
+                let at = numbered.iter().position(|(other, ..)| *other == loc);
+                let Some(at) = at else {
+                    return 0;
+                };
+                let same_chapter = |entry: Option<&(Loc, u32, &str)>| {
+                    usize::from(entry.is_some_and(|(_, other, _)| *other == chapter))
+                };
+                let neighbour = |range: &mut dyn Iterator<Item = usize>| {
+                    range
+                        .map(|position| &numbered[position])
+                        .find(|(other, ..)| !found.contains(other))
+                };
+                same_chapter(neighbour(&mut (0..at).rev()))
+                    + same_chapter(neighbour(&mut (at + 1..numbered.len())))
+            };
+            let scored: Vec<(usize, Loc)> = found.iter().map(|loc| (score(*loc), *loc)).collect();
+            let best = scored.iter().map(|(score, _)| *score).max().unwrap_or(0);
+            // A line that repeats the number of the statement just before it,
+            // with no other numbered statement between, is a mention.
+            let repeats = |loc: Loc| {
+                numbered
+                    .iter()
+                    .position(|(other, ..)| *other == loc)
+                    .and_then(|at| at.checked_sub(1))
+                    .is_some_and(|before| numbered[before].2 == key.1)
+            };
+            let kept: Vec<Loc> = scored
+                .iter()
+                .filter(|(score, loc)| *score == best && !repeats(*loc))
+                .map(|(_, loc)| *loc)
+                .collect();
+            if !kept.is_empty() {
+                self.by_kind.insert(key, kept);
+            }
+        }
+    }
+
+    /// Sections numbered "1.", "2." inside a chapter whose heading says
+    /// "Chapter 4" are the sections 4.1, 4.2 of the text's references.
+    fn number_sections_by_chapter(&mut self) {
+        let mut chapter: Option<&'a str> = None;
+        for (page, view) in self.pages.iter().enumerate() {
+            for (at, item) in view.items.iter().enumerate() {
+                if item.kind != Kind::Section {
+                    continue;
+                }
+                let Some(number) = item.number.as_deref() else {
+                    continue;
+                };
+                let here = Loc { page, index: at };
+                if is_chapter_label(&item.label) {
+                    chapter = Some(number);
+                    self.chapter_of.insert(here, number);
+                } else if let (Some(chapter), true) = (chapter, !number.contains('.')) {
+                    self.chapter_of.insert(here, chapter);
+                    if number.chars().all(|c| c.is_ascii_digit()) {
+                        self.by_chapter
+                            .entry(format!("{chapter}.{number}"))
+                            .or_default()
+                            .push(here);
+                    }
+                }
+            }
+        }
     }
 
     fn resolve(&self, target: Target, number: &str) -> Resolution {
@@ -361,7 +477,25 @@ impl<'a> Index<'a> {
                     _ => parents,
                 }
             }
-            Target::Section => items(self.by_kind.get(&(Kind::Section, number))),
+            Target::Section => {
+                let found = self.by_kind.get(&(Kind::Section, number));
+                let mut spots = match (found, self.by_chapter.get(number)) {
+                    (None, by_chapter) => items(by_chapter),
+                    (Some(found), None) => items(Some(found)),
+                    (Some(found), Some(by_chapter)) => {
+                        let mut all = found.clone();
+                        all.extend(by_chapter);
+                        items(Some(&all))
+                    }
+                };
+                // "Section 4" is not the heading "Chapter 4", unless that is
+                // all there is.
+                let chapter = |spot: &Spot| matches!(spot, Spot::Item(at) if is_chapter_label(&self.item(*at).label));
+                if spots.iter().any(|spot| !chapter(spot)) {
+                    spots.retain(|spot| !chapter(spot));
+                }
+                spots
+            }
             Target::Chapter => items(self.chapters.get(number)),
             Target::Equation => self.equations.get(number).cloned().unwrap_or_default(),
             Target::Citation => self.entries.get(number).cloned().unwrap_or_default(),
@@ -443,6 +577,7 @@ impl<'a> Index<'a> {
         }
         let here = self.section_at(page, top)?;
         let section_of = |spot: &Spot| match spot {
+            Spot::Item(loc) if self.item(*loc).kind == Kind::Section => Some(*loc),
             Spot::Item(loc) => sections.get(loc).copied(),
             Spot::Equation { .. } | Spot::Entry { .. } => None,
         };
@@ -456,10 +591,12 @@ impl<'a> Index<'a> {
             _ => return None,
         }
         let chapter = |section: Loc| {
-            self.item(section)
-                .number
-                .as_deref()
-                .and_then(|number| number.split('.').next())
+            self.chapter_of.get(&section).copied().or_else(|| {
+                self.item(section)
+                    .number
+                    .as_deref()
+                    .and_then(|number| number.split('.').next())
+            })
         };
         let key = chapter(here)?;
         let same: Vec<&Spot> = spots
@@ -623,6 +760,86 @@ mod tests {
     }
 
     #[test]
+    fn a_line_that_repeats_a_statement_number_far_from_its_place_is_not_a_statement() {
+        let none = PageReferences::default();
+        // Chapter 2 runs 2.14, 2.15, 2.17; later lines start "Proposition 2.15."
+        // right after it, and in chapter 3.
+        let first = [
+            item(Kind::Theorem, "2.14", 0, 0.1),
+            item(Kind::Proposition, "2.15", 0, 0.4),
+            item(Kind::Proposition, "2.15", 1, 0.2),
+            item(Kind::Theorem, "2.17", 1, 0.6),
+            item(Kind::Theorem, "3.1", 2, 0.1),
+            item(Kind::Proposition, "2.15", 2, 0.5),
+            item(Kind::Theorem, "3.2", 2, 0.8),
+        ];
+        let cites = PageReferences {
+            mentions: vec![mention(
+                Target::Statement(Kind::Proposition),
+                "2.15",
+                3,
+                0.3,
+                0.3,
+            )],
+            ..PageReferences::default()
+        };
+        let pages = [
+            page(&first[..2], &none),
+            page(&first[2..4], &none),
+            page(&first[4..], &none),
+            page(&[], &cites),
+        ];
+        let graph = Graph::new(&pages);
+        assert_eq!(
+            graph.citations[0].resolution,
+            Resolution::Resolved(Spot::Item(Loc { page: 0, index: 1 }))
+        );
+    }
+
+    #[test]
+    fn sections_numbered_inside_a_chapter_are_found_by_chapter_and_number() {
+        let heading = |label: &str, number: &str, page: u32, top: f32| {
+            let mut heading = item(Kind::Section, number, page, top);
+            heading.label = label.to_owned();
+            heading
+        };
+        let items = [
+            heading("Chapter 4", "4", 0, 0.1),
+            heading("1. The ordinary CM case", "1", 0, 0.2),
+            heading("2. Calculation", "2", 0, 0.6),
+            heading("Chapter 5", "5", 1, 0.1),
+            heading("1. Elliptic curves", "1", 1, 0.2),
+        ];
+        let cites = PageReferences {
+            mentions: vec![
+                mention(Target::Section, "4.2", 2, 0.3, 0.3),
+                mention(Target::Section, "5.1", 2, 0.4, 0.3),
+                mention(Target::Chapter, "5", 2, 0.5, 0.3),
+            ],
+            ..PageReferences::default()
+        };
+        let none = PageReferences::default();
+        let pages = [
+            page(&items[..3], &none),
+            page(&items[3..], &none),
+            page(&[], &cites),
+        ];
+        let graph = Graph::new(&pages);
+        assert_eq!(
+            graph.citations[0].resolution,
+            Resolution::Resolved(Spot::Item(Loc { page: 0, index: 2 }))
+        );
+        assert_eq!(
+            graph.citations[1].resolution,
+            Resolution::Resolved(Spot::Item(Loc { page: 1, index: 1 }))
+        );
+        assert_eq!(
+            graph.citations[2].resolution,
+            Resolution::Resolved(Spot::Item(Loc { page: 1, index: 0 }))
+        );
+    }
+
+    #[test]
     fn sections_and_chapters_are_found_by_number() {
         let mut chapter = item(Kind::Section, "2", 0, 0.05);
         chapter.label = "CHAPTER 2".to_owned();
@@ -648,11 +865,11 @@ mod tests {
             graph.citations[0].resolution,
             Resolution::Resolved(Spot::Item(Loc { page: 0, index: 0 }))
         );
-        // "Section 2" fits both headings, which carry the number 2.
-        assert!(matches!(
+        // "Section 2" is the section, not the heading "CHAPTER 2".
+        assert_eq!(
             graph.citations[1].resolution,
-            Resolution::Ambiguous(_)
-        ));
+            Resolution::Resolved(Spot::Item(Loc { page: 0, index: 1 }))
+        );
         // The theorem belongs to the section above it.
         assert_eq!(
             graph.relations(Loc { page: 0, index: 2 }).section,

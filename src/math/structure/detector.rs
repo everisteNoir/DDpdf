@@ -521,6 +521,8 @@ fn heading(
         (true, true, _) => Confidence::High,
         (true, false, _) | (false, _, true) => Confidence::Medium,
         (false, true, false) if plain => Confidence::Medium,
+        // "Chapter 4" alone in a block, in the size of the text.
+        (false, true, false) if chapter && text.chars().count() <= 60 => Confidence::Medium,
         _ => return None,
     };
     Some(MathItem {
