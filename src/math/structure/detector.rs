@@ -200,7 +200,7 @@ fn extent(
 ) -> Option<Extent> {
     let block = page.blocks.get(block)?;
     let height = page.page_height.max(1.0);
-    let side = side_of(block, page);
+    let side = column_of(block, page);
     // A statement set in roman has no italic text to follow: only displays and
     // what continues a sentence belong to it.
     let roman = italic_share(page, &block.lines[line..]).is_some_and(|share| share < 0.3);
@@ -215,6 +215,12 @@ fn extent(
     let mut reached_end = true;
     for (index, next) in page.blocks.iter().enumerate().skip(next) {
         let gap = next.bounds[1] - bounds[3];
+        // A formula set on the line of the label, to the right of it, with the
+        // end of the sentence on the line below.
+        let beside = next.bounds[0] >= bounds[2] - 0.5 * body
+            && next.bounds[1] < bounds[3]
+            && next.bounds[3] > top
+            && !(side == Side::Left && side_of(next, page) == Side::Right);
         // The foot of the page: below the text, or a page number.
         let foot = next.bounds[1] > (1.0 - RUNNING_EDGE) * height
             || (next.lines.len() == 1
@@ -222,25 +228,56 @@ fn extent(
                 && is_page_number(&next.lines[0].text()));
         if item_blocks.contains(&index)
             || next.lines.is_empty()
-            || (side != Side::Both && side_of(next, page) != side)
+            || (side != Side::Both && side_of(next, page) != side && !beside)
             || gap > GROW_GAP * body
-            || gap < -body
+            || (gap < -body && !beside)
             || foot
             || next.bounds[3] - top > GROW_MAX_HEIGHT * height
         {
             reached_end = foot && !item_blocks.contains(&index);
             break;
         }
+        if beside {
+            bounds = union([bounds, next.bounds].into_iter());
+            continue;
+        }
         let display = is_display(next);
-        let text = next.lines[0].text();
-        let first = text.trim_start().chars().next().unwrap_or(' ');
-        let belongs = if display {
-            !ended
+        // Display lines at the head of a block of prose: a stray bar or an
+        // index beside a formula can glue the next paragraph to it.
+        let lead = if display {
+            0
         } else {
-            let italic = italic_share(page, &next.lines).is_some_and(|share| share >= 0.6);
+            next.lines
+                .iter()
+                .take_while(|line| prose_words(&line.text()) < LEAD_WORDS)
+                .count()
+                .min(next.lines.len() - 1)
+        };
+        let text = next.lines[lead].text();
+        let first = text.trim_start().chars().next().unwrap_or(' ');
+        let words_belong = |last_display: bool| {
+            let italic = italic_share(page, &next.lines[lead..]).is_some_and(|share| share >= 0.6);
             (italic && !roman) || (last_display && first.is_lowercase()) || starts_list_item(&text)
         };
+        let belongs = if display {
+            !ended
+        } else if lead > 0 {
+            starts_list_item(&text) || (!ended && words_belong(true))
+        } else {
+            words_belong(last_display)
+        };
         if !belongs {
+            if lead > 0 && !ended {
+                // Only the display at its head is part of the statement.
+                bounds = union(
+                    [
+                        bounds,
+                        union(next.lines[..lead].iter().map(|line| line.bounds)),
+                    ]
+                    .into_iter(),
+                );
+                last_display = true;
+            }
             reached_end = false;
             break;
         }
@@ -266,6 +303,10 @@ fn is_page_number(text: &str) -> bool {
     let text = text.trim();
     text.chars().count() <= FURNITURE_CHARS && text.chars().all(char::is_alphanumeric)
 }
+
+/// A line of fewer words than this is a formula (variables such as "Vn" count
+/// as words): on its own in a block, or at the head of one.
+const LEAD_WORDS: usize = 4;
 
 /// A short line this far down the page is a page number or a foot line.
 const FURNITURE_FROM: f32 = 0.85;
@@ -293,7 +334,7 @@ fn grow_statement(
     let Some(block) = page.blocks.get(growth.block) else {
         return;
     };
-    let side = side_of(block, page);
+    let side = column_of(block, page);
     let Some(grown) = extent(
         page,
         body,
@@ -375,6 +416,18 @@ enum Side {
     Both,
 }
 
+/// The column of a block of a statement. A page with no paragraph on its right
+/// half has no columns: a short line that ends before the middle is not "left".
+fn column_of(block: &TextBlock, page: &ExtractedPage) -> Side {
+    if page.blocks.iter().any(|other| {
+        side_of(other, page) == Side::Right && other.lines.len() > 1 && !is_display(other)
+    }) {
+        side_of(block, page)
+    } else {
+        Side::Both
+    }
+}
+
 /// The column of a block: one half of the page, or both of them.
 fn side_of(block: &TextBlock, page: &ExtractedPage) -> Side {
     let middle = 0.5 * page.page_width;
@@ -411,7 +464,7 @@ fn is_display(block: &TextBlock) -> bool {
         .iter()
         .map(|line| prose_words(&line.text()))
         .sum();
-    words < 2 * block.lines.len()
+    words < (LEAD_WORDS - 1) * block.lines.len()
 }
 
 /// "(a) ...", "(ii) ...", "1) ...": the start of an item of a list.
@@ -1389,6 +1442,69 @@ mod tests {
         ]);
         let items = detect_page(&page);
         assert!(items.iter().all(|item| !item.open_end));
+    }
+
+    #[test]
+    fn a_formula_beside_the_label_and_the_words_under_it_are_the_statement() {
+        let mut glyphs = line(
+            "Some ordinary text above the lemma of this page.",
+            50.0,
+            300.0,
+            10.0,
+        );
+        glyphs.extend(line("Lemma 2.3 (Ribet).", 80.0, 400.0, 10.0));
+        glyphs.extend(line("ducible rho.", 50.0, 413.0, 10.0));
+        glyphs.extend(line("psi(B) = phi(J) for irre-", 250.0, 398.0, 10.0));
+        glyphs.extend(line(
+            "Proof. The left-hand side is clear from the above.",
+            80.0,
+            450.0,
+            10.0,
+        ));
+        let page = build_page(0, 600.0, 800.0, glyphs, Vec::new());
+        let items = detect_page(&page);
+        let lemma = items
+            .iter()
+            .find(|item| item.kind == Kind::Lemma)
+            .expect("lemma");
+        assert!(lemma.bounds[2] > 350.0 / 600.0, "{:?}", lemma.bounds);
+        assert!(lemma.bounds[3] > 420.0 / 800.0, "{:?}", lemma.bounds);
+    }
+
+    #[test]
+    fn a_bar_beside_a_formula_does_not_cut_the_statement_before_its_second_part() {
+        let mut glyphs = line(
+            "Proposition 1.3. (i) If it is flat then for all n",
+            80.0,
+            400.0,
+            10.0,
+        );
+        glyphs.extend(line("Hf(Qp, Vln) = HF(Qp, Vln).", 200.0, 430.0, 10.0));
+        glyphs.extend(line("|", 230.0, 445.0, 10.0));
+        glyphs.extend(line(
+            "(ii) If it is ordinary and associated to a group",
+            80.0,
+            452.0,
+            10.0,
+        ));
+        glyphs.extend(line("group, then for all n,", 50.0, 465.0, 10.0));
+        glyphs.extend(line(
+            "Proof. Beginning with the first part we define the group.",
+            80.0,
+            560.0,
+            10.0,
+        ));
+        let page = build_page(0, 600.0, 800.0, glyphs, Vec::new());
+        let items = detect_page(&page);
+        let proposition = items
+            .iter()
+            .find(|item| item.kind == Kind::Proposition)
+            .expect("proposition");
+        assert!(
+            proposition.bounds[3] > 470.0 / 800.0,
+            "{:?}",
+            proposition.bounds
+        );
     }
 
     #[test]

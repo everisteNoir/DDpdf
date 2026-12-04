@@ -424,12 +424,16 @@ fn bench_math_extract(
     };
     for item in found.iter().take(shown) {
         println!(
-            "item page={} {:?} {:?} {:?} {:?}",
+            "item page={} {:?} {:?} {:?} {:?} bounds=[{:.3} {:.3} {:.3} {:.3}]",
             item.page + 1,
             item.kind,
             item.confidence,
             item.label,
-            item.evidence.chars().take(60).collect::<String>()
+            item.evidence.chars().take(60).collect::<String>(),
+            item.bounds[0],
+            item.bounds[1],
+            item.bounds[2],
+            item.bounds[3]
         );
     }
     Ok(())

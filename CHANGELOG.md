@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fix:** a statement is peeked whole when its text is cut by a formula or a list: a second part "(ii) ..." after a display, a formula set on the line of the label with the end of the sentence below it ("Lemma 2.3 (Ribet)." ... "for irreducible"), and a statement on a page with no second column whose label line happens to end before the middle of the page. An equation number in brackets low on the page is no longer taken for a page number.
 - **Contents from the document's own table of contents.** A PDF without bookmarks now shows in the Outline the table of contents it prints for itself ("1.2 Simple iteration . . . 17", "Preface vi"), with each entry going to the page that shows the number it names (printed page numbers, page labels or Roman numerals). Only when the text has no such table are the sections found by scanning the pages used, as before.
 - **Fix:** equation numbers at the left margin are found when the equation stands on the same line as its number ("(1.11) H1(Qp, V) = ..."), when the equation is set close beside the number, and when the number stands beside the middle of a display of several lines. Papers that number every equation "(1)", "(2)" ... at the left margin are read too; a plain number that starts over in a document (the items of a list) is not taken for an equation's.
 - **Fix:** "[4, Theorem 2.3]" and "([5], Lemma 1.2)" are theorems of the work cited, no longer links to a theorem of the same number in the text.
