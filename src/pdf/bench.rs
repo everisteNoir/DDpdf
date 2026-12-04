@@ -452,6 +452,26 @@ fn report_references(
         millis(reference_time),
         millis(graph_time),
     );
+    // How far, in pages, the equations chosen by position are from the mention.
+    let mut distance = [0_usize; 5];
+    for citation in graph.citations.iter().filter(|c| c.by_context) {
+        if let Resolution::Resolved(crate::math::structure::Spot::Equation { page, .. }) =
+            citation.resolution
+        {
+            let apart = page.abs_diff(citation.page);
+            distance[match apart {
+                0 => 0,
+                1 => 1,
+                2..=3 => 2,
+                4..=10 => 3,
+                _ => 4,
+            }] += 1;
+        }
+    }
+    println!(
+        "equations_by_position pages_apart: same={} 1={} 2-3={} 4-10={} more={}",
+        distance[0], distance[1], distance[2], distance[3], distance[4]
+    );
     let objects = |citation: &&crate::math::structure::Citation| {
         matches!(
             per_page[citation.page].1.mentions[citation.mention].target,
@@ -487,13 +507,15 @@ fn report_references(
     for (page, (_, references)) in per_page.iter().enumerate() {
         for caption in &references.captions {
             println!(
-                "caption page={} {} [{:.3} {:.3} {:.3} {:.3}] {:?}",
+                "caption page={} {} [{:.3} {:.3} {:.3} {:.3}] below={} sure={} {:?}",
                 page + 1,
                 caption.label(),
                 caption.bounds[0],
                 caption.bounds[1],
                 caption.bounds[2],
                 caption.bounds[3],
+                caption.object_below,
+                caption.sure,
                 caption.text.chars().take(40).collect::<String>()
             );
         }
@@ -639,7 +661,21 @@ fn report_references(
             mention.text,
             match &citation.resolution {
                 Resolution::Resolved(_) => "resolved".to_owned(),
-                Resolution::Ambiguous(spots) => format!("ambiguous({})", spots.len()),
+                Resolution::Ambiguous(spots) => format!(
+                    "ambiguous({}) on pages {}",
+                    spots.len(),
+                    spots
+                        .iter()
+                        .map(|spot| match spot {
+                            crate::math::structure::Spot::Item(loc) => loc.page + 1,
+                            crate::math::structure::Spot::Equation { page, .. }
+                            | crate::math::structure::Spot::Entry { page, .. }
+                            | crate::math::structure::Spot::Caption { page, .. } => page + 1,
+                        })
+                        .map(|page| page.to_string())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ),
                 Resolution::Unresolved => "unresolved".to_owned(),
             }
         );

@@ -661,7 +661,7 @@ fn a_colour_photograph_keeps_its_colours_in_a_dark_mode() {
         let original = rendered(document, request(0, 200));
         let mut dark = request(0, 200);
         dark.color_mode = ColorMode::SmartDark;
-        let kept = rendered(document, dark.clone());
+        let kept = rendered(document, dark);
         // Inside the image the pixels are the page's own; the page is dark.
         assert_eq!(pixel(&kept, 30, 25), pixel(&original, 30, 25));
         assert_eq!(pixel(&kept, 90, 70), pixel(&original, 90, 70));

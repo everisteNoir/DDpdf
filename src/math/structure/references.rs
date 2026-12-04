@@ -516,7 +516,10 @@ fn whole_caption(
                 return None;
             }
             let words = prose_words(&line.text());
-            Some((b, words >= 6 && b[2] - b[0] >= 0.4 * width, words >= 3))
+            let across = (b[2] - b[0]) / width;
+            // A line that fills the column with a few words is text too.
+            let prose = (words >= 6 && across >= 0.4) || (words >= 4 && across >= 0.6);
+            Some((b, prose, words >= 3))
         })
         .collect();
     let mut grown = caption;
@@ -564,13 +567,18 @@ fn whole_caption(
         )
         .fold(1.0 - FOOT_EDGE, f32::min);
     let (up_gap, down_gap) = (top - above, below - bottom);
-    // Something that is not prose touching the caption: on one side only.
+    // The nearest line on each side, when it is close and not prose: on one
+    // side only is the object of the caption.
     let touches_above = lines
         .iter()
-        .any(|(b, prose, _)| !*prose && b[3] <= top + 0.002 && top - b[3] <= CAPTION_TOUCH);
+        .filter(|(b, ..)| b[3] <= top + 0.002)
+        .max_by(|(a, ..), (b, ..)| a[3].total_cmp(&b[3]))
+        .is_some_and(|(b, prose, _)| !*prose && top - b[3] <= CAPTION_TOUCH);
     let touches_below = lines
         .iter()
-        .any(|(b, prose, _)| !*prose && b[1] >= bottom - 0.002 && b[1] - bottom <= CAPTION_TOUCH);
+        .filter(|(b, ..)| b[1] >= bottom - 0.002)
+        .min_by(|(a, ..), (b, ..)| a[1].total_cmp(&b[1]))
+        .is_some_and(|(b, prose, _)| !*prose && b[1] - bottom <= CAPTION_TOUCH);
     let sure = touches_above != touches_below;
     let object_below = if sure {
         touches_below
@@ -595,9 +603,35 @@ fn whole_caption(
             to,
         ]
     };
+    // With no text to stop at (the foot of the page, the head), the object
+    // ends where its last line does; a picture with no lines goes on.
+    let reach_down = lines
+        .iter()
+        .filter(|(b, ..)| b[1] >= bottom - 0.002 && b[3] <= below)
+        .map(|(b, ..)| b[3])
+        .fold(None, |end: Option<f32>, b| {
+            Some(end.map_or(b, |end| end.max(b)))
+        });
+    let reach_up = lines
+        .iter()
+        .filter(|(b, ..)| b[3] <= top + 0.002 && b[1] >= above)
+        .map(|(b, ..)| b[1])
+        .fold(None, |start: Option<f32>, b| {
+            Some(start.map_or(b, |start| start.min(b)))
+        });
+    let open_below = below >= 1.0 - FOOT_EDGE - 1e-4;
+    let open_above = above <= RUNNING_EDGE + 1e-4;
+    let to = match reach_down {
+        Some(end) if open_below => (end + CAPTION_TOUCH).min(below),
+        _ => below,
+    };
+    let from = match reach_up {
+        Some(start) if open_above => (start - CAPTION_TOUCH).max(above),
+        _ => above,
+    };
     Placed {
-        above: region(above.max(top - CAPTION_MAX_HEIGHT), bottom),
-        below: region(top, below.min(bottom + CAPTION_MAX_HEIGHT)),
+        above: region(from.max(top - CAPTION_MAX_HEIGHT), bottom),
+        below: region(top, to.min(bottom + CAPTION_MAX_HEIGHT)),
         object_below,
         sure,
     }

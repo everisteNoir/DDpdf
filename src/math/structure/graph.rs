@@ -118,6 +118,9 @@ fn has_proof(kind: Kind) -> bool {
     )
 }
 
+/// An equation chosen by position is at most this many pages from the mention.
+const NEAR_EQUATION: usize = 10;
+
 /// The same line, within a hair.
 const SAME_LINE: f32 = 0.012;
 
@@ -132,8 +135,14 @@ impl Graph {
                 let mut resolution = index.resolve(reference.target, &reference.number);
                 let mut by_context = false;
                 if let Resolution::Ambiguous(spots) = &resolution {
-                    if let Some(spot) =
-                        index.by_context(&graph.sections, spots, page, reference.bounds[1])
+                    // An equation number that starts over is cited from near the
+                    // equation: one far off is more likely a label not found.
+                    if let Some(spot) = index
+                        .by_context(&graph.sections, spots, page, reference.bounds[1])
+                        .filter(|spot| match spot {
+                            Spot::Equation { page: at, .. } => at.abs_diff(page) <= NEAR_EQUATION,
+                            _ => true,
+                        })
                     {
                         resolution = Resolution::Resolved(spot);
                         by_context = true;
@@ -633,7 +642,12 @@ impl<'a> Index<'a> {
         let section_of = |spot: &Spot| match spot {
             Spot::Item(loc) if self.item(*loc).kind == Kind::Section => Some(*loc),
             Spot::Item(loc) => sections.get(loc).copied(),
-            Spot::Equation { .. } | Spot::Entry { .. } | Spot::Caption { .. } => None,
+            // An equation is in the section above it.
+            Spot::Equation { page, index } => self.section_at(
+                *page,
+                self.pages[*page].references.equations[*index].bounds[1],
+            ),
+            Spot::Entry { .. } | Spot::Caption { .. } => None,
         };
         let same: Vec<&Spot> = spots
             .iter()
@@ -1296,5 +1310,68 @@ mod tests {
             graph.citations_on(4)[0].resolution,
             Resolution::Resolved(Spot::Caption { page: 4, index: 0 })
         );
+    }
+
+    fn label(number: &str, page: u32, top: f32) -> EquationLabel {
+        EquationLabel {
+            number: number.to_owned(),
+            page,
+            bounds: [0.1, top, 0.9, top + 0.03],
+            text: String::new(),
+            plain_left: false,
+        }
+    }
+
+    #[test]
+    fn an_equation_number_that_starts_over_is_found_in_the_section_of_the_mention() {
+        let items = [
+            item(Kind::Section, "1", 0, 0.05),
+            item(Kind::Section, "2", 1, 0.05),
+        ];
+        let first = PageReferences {
+            equations: vec![label("3", 0, 0.4)],
+            ..PageReferences::default()
+        };
+        let second = PageReferences {
+            equations: vec![label("3", 1, 0.4)],
+            mentions: vec![mention(Target::Equation, "3", 1, 0.8, 0.3)],
+            ..PageReferences::default()
+        };
+        let graph = Graph::new(&[page(&items[..1], &first), page(&items[1..], &second)]);
+        let citation = &graph.citations_on(1)[0];
+        assert_eq!(
+            citation.resolution,
+            Resolution::Resolved(Spot::Equation { page: 1, index: 0 })
+        );
+        assert!(citation.by_context);
+    }
+
+    #[test]
+    fn an_equation_far_from_its_mention_is_not_chosen_by_position() {
+        let items = [
+            item(Kind::Section, "1", 0, 0.05),
+            item(Kind::Section, "2", 1, 0.05),
+        ];
+        let early = PageReferences {
+            equations: vec![label("3", 0, 0.4)],
+            ..PageReferences::default()
+        };
+        let second = PageReferences {
+            equations: vec![label("3", 1, 0.4)],
+            ..PageReferences::default()
+        };
+        let none = PageReferences::default();
+        let cites = PageReferences {
+            mentions: vec![mention(Target::Equation, "3", 30, 0.8, 0.3)],
+            ..PageReferences::default()
+        };
+        let mut pages = vec![page(&items[..1], &early), page(&items[1..], &second)];
+        pages.extend((2..30).map(|_| page(&[], &none)));
+        pages.push(page(&[], &cites));
+        let graph = Graph::new(&pages);
+        assert!(matches!(
+            graph.citations_on(30)[0].resolution,
+            Resolution::Ambiguous(_)
+        ));
     }
 }
