@@ -10,6 +10,12 @@ The project is inspired by the everyday reading workflow of [SumatraPDF](https:/
 
 > **Current source version: 1.2.0** — references, bibliography and contents: clickable citations and equation references, link boxes with colours, printed page numbers, notes and formula search on top of the pure-Rust Hayro engine (one executable, no PDF library to ship).
 
+## Try it in the browser
+
+A **minimal** version of DDpdf runs in the browser, with nothing to download: **<https://everistenoir.github.io/DDpdf/>**. Open or drop a PDF and read it with the colour modes (Smart dark, Warm paper, Full invert), zoom, and text search with the matches highlighted. The file is read, drawn and searched in your browser and is never uploaded.
+
+It is a reduced edition and not a replacement for the application: it has none of the mathematics tools (Structure, references, notes), tabs, Smart Margin, split columns, outline, printing or saved reading position. For those, [download the application](#download-and-install). The page needs a current browser with WebAssembly SIMD (Chrome, Edge, Firefox, Safari 16.4 or later); its source is in [`web/`](web/proto/README.md).
+
 ## Features
 
 ### Reading and navigation
@@ -177,11 +183,13 @@ cargo about generate about.hbs --config about.toml -o THIRD_PARTY_LICENSES.html
 
 ## Automated CI and releases
 
-Three GitHub Actions workflows are included:
+Four GitHub Actions workflows are included:
 
 - **CI** (`.github/workflows/ci.yml`) runs on pushes to `main`, pull requests targeting `main`, and manual dispatch. It checks formatting, runs Clippy with warnings denied, runs tests, and compiles a Windows x64 release executable.
 - **Release Windows** (`.github/workflows/release-windows.yml`) runs when a version tag matching `vMAJOR.MINOR.PATCH` is pushed. It verifies that the tag matches the `version` in `Cargo.toml`, repeats the quality checks, generates the dependency license report, builds Windows x64, creates both distribution packages, and publishes them to GitHub Releases with checksums.
 - **Release Linux and macOS** (`.github/workflows/release-unix.yml`) runs on the same tags, checks the version the same way, runs the tests and publishes a Linux x86-64 tarball and a macOS universal (Apple Silicon and Intel) `DDpdf.app` in a ZIP, each with a checksum file, to the same GitHub Release. `scripts/package-unix.sh` does the packaging and can be run locally on the matching system.
+
+- **Web reader** (`.github/workflows/pages.yml`) builds the browser edition in `web/` on pull requests that touch it, and publishes it to GitHub Pages when such a change reaches `main`. It does not depend on the desktop version or its tags.
 
 To publish a new version:
 
@@ -260,6 +268,7 @@ The following table lists the default shortcuts. Supported actions can be reassi
 ## Project documents
 
 - [PLAN.md](PLAN.md) — milestone plan and scope.
+- [web/proto/README.md](web/proto/README.md) — the minimal browser edition: how it is built and run.
 - [docs/math-reading.md](docs/math-reading.md) — reading mathematics: Smart Margin, split columns, page labels, colour profiles.
 - [docs/m1-milestones.md](docs/m1-milestones.md) — feature-by-feature reader status and the M1.1–M1.6 verification checklists.
 - [PROGRESS.md](PROGRESS.md) — implementation notes and verification record.
