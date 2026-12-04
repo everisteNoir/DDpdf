@@ -1,0 +1,90 @@
+name: Web reader
+
+# Builds the browser reader in web/ (the engine as WebAssembly plus a static
+# page) on every pull request that touches it, and publishes it to GitHub Pages
+# when such a change reaches main. It is independent of the desktop releases.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'web/**'
+      - 'src/color.rs'
+      - '.github/workflows/pages.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'web/**'
+      - 'src/color.rs'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build the web reader
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo dependencies and build outputs
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: web/proto
+
+      - name: Build the WebAssembly engine
+        working-directory: web/proto
+        run: cargo build --release --locked --target wasm32-unknown-unknown
+
+      - name: Assemble the site
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir _site
+          cp web/site/index.html web/site/app.js web/site/worker.js \
+             web/site/NOTICES.txt web/site/THIRD_PARTY_LICENSES.html _site/
+          cp web/proto/target/wasm32-unknown-unknown/release/ddpdf_web_proto.wasm _site/ddpdf.wasm
+          # Make the browser fetch the files of this build, not an older copy.
+          v="${GITHUB_SHA::10}"
+          sed -i "s|src=\"app.js\"|src=\"app.js?v=$v\"|" _site/index.html
+          sed -i "s|new Worker('worker.js')|new Worker('worker.js?v=$v')|" _site/app.js
+          sed -i "s|fetch('ddpdf.wasm')|fetch('ddpdf.wasm?v=$v')|" _site/worker.js
+          grep -q "app.js?v=$v" _site/index.html
+          grep -q "worker.js?v=$v" _site/app.js
+          grep -q "ddpdf.wasm?v=$v" _site/worker.js
+          ls -l _site
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    name: Publish to GitHub Pages
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v5

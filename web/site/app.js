@@ -1,0 +1,340 @@
+'use strict';
+const $ = (id) => document.getElementById(id);
+const worker = new Worker('worker.js');
+const pending = new Map();
+let seq = 0;
+function call(type, data = {}, transfer = []) {
+  return new Promise((resolve) => {
+    const id = ++seq;
+    pending.set(id, resolve);
+    worker.postMessage({ type, seq: id, ...data }, transfer);
+  });
+}
+
+const PAGE_BG = ['#e9e9e9', '#14161a', '#d9d3c0', '#000'];
+const settings = Object.assign({ mode: 1, zoom: 0 }, JSON.parse(localStorage.getItem('ddpdf-web') || '{}'));
+const save = () => localStorage.setItem('ddpdf-web', JSON.stringify(settings));
+
+const GAP = 12;
+let sizes = [];
+let pageEls = [];
+let tops = []; // where each page starts inside the scroll area
+const rendered = new Map(); // page -> "width:mode" key of what its canvas shows
+let visible = new Set();
+let busy = false;
+let generation = 0;
+let searchSeq = 0;
+
+// ---- layout -------------------------------------------------------------
+function cssWidth() {
+  const room = $('scroll').clientWidth - 24;
+  if (!sizes.length) return room;
+  const widest = Math.max(...sizes.map((s) => s[0]));
+  const fit = Math.min(room, widest * 1.5);
+  return Math.max(120, settings.zoom ? settings.zoom : fit);
+}
+function layout() {
+  const width = cssWidth();
+  const widest = Math.max(...sizes.map((s) => s[0]));
+  sizes.forEach(([w, h], i) => {
+    const el = pageEls[i];
+    el.style.width = `${(width * w) / widest}px`;
+    el.style.height = `${(width * h) / widest}px`;
+  });
+  let y = GAP;
+  tops = sizes.map(([, h]) => {
+    const top = y;
+    y += (width * h) / widest + GAP;
+    return top;
+  });
+  invalidate();
+}
+function invalidate() {
+  generation++;
+  rendered.clear();
+  pump();
+}
+function applyMode() {
+  document.documentElement.style.setProperty('--canvas', PAGE_BG[settings.mode]);
+  $('mode').value = settings.mode;
+  pageEls.forEach((el) => (el.style.background = settings.mode ? PAGE_BG[settings.mode] : '#fff'));
+}
+
+// ---- rendering (one request at a time, nearest to the viewport first) ----
+function wanted() {
+  const middle = $('scroll').scrollTop + $('scroll').clientHeight / 2;
+  return [...visible].sort((a, b) => Math.abs(centre(a) - middle) - Math.abs(centre(b) - middle));
+}
+const centre = (i) => tops[i] + pageEls[i].offsetHeight / 2;
+
+// Pages far from the screen give their pixels back, so a long document does
+// not keep every page it has shown in memory.
+function evict() {
+  const middle = $('scroll').scrollTop + $('scroll').clientHeight / 2;
+  const reach = $('scroll').clientHeight * 4;
+  for (const page of [...rendered.keys()]) {
+    if (Math.abs(centre(page) - middle) > reach) {
+      pageEls[page].firstChild.width = 0;
+      rendered.delete(page);
+    }
+  }
+}
+
+async function pump() {
+  for (const page of visible) ensureHighlights(page);
+  if (busy) return;
+  evict();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  for (const page of wanted()) {
+    const el = pageEls[page];
+    const width = Math.min(Math.round(el.clientWidth * dpr), 2400);
+    const key = `${width}:${settings.mode}`;
+    if (rendered.get(page) === key) continue;
+    busy = true;
+    const started = generation;
+    const t0 = performance.now();
+    const reply = await call('render', { page, width, mode: settings.mode });
+    busy = false;
+    if (reply.pixels && started === generation) {
+      const canvas = el.firstChild;
+      canvas.width = reply.width;
+      canvas.height = reply.pixels.byteLength / 4 / reply.width;
+      canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(reply.pixels), reply.width), 0, 0);
+      rendered.set(page, key);
+      $('status').textContent = `page ${page + 1}: ${Math.round(performance.now() - t0)} ms`;
+    }
+    return pump();
+  }
+}
+
+const observer = new IntersectionObserver(
+  (entries) => {
+    for (const entry of entries) {
+      const i = pageEls.indexOf(entry.target);
+      entry.isIntersecting ? visible.add(i) : visible.delete(i);
+    }
+    pump();
+  },
+  { root: $('scroll'), rootMargin: '150% 0px' },
+);
+
+// ---- opening ------------------------------------------------------------
+async function openBytes(bytes, name) {
+  $('status').textContent = 'opening…';
+  const reply = await call('open', { bytes }, [bytes.buffer]);
+  if (reply.error) {
+    $('status').textContent = reply.error;
+    return;
+  }
+  observer.disconnect();
+  visible.clear();
+  $('pages').replaceChildren();
+  $('welcome').style.display = 'none';
+  sizes = reply.sizes;
+  pageEls = sizes.map((_, i) => {
+    const el = document.createElement('div');
+    el.className = 'page';
+    el.appendChild(document.createElement('canvas'));
+    const layer = document.createElement('div');
+    layer.className = 'hl';
+    el.appendChild(layer);
+    $('pages').appendChild(el);
+    observer.observe(el);
+    return el;
+  });
+  $('total').textContent = reply.pages;
+  $('query').disabled = false;
+  $('scroll').scrollTop = 0;
+  document.title = `${name} – DDpdf web reader`;
+  $('status').textContent = '';
+  closeResults();
+  applyMode();
+  layout();
+}
+async function openFile(file) {
+  openBytes(new Uint8Array(await file.arrayBuffer()), file.name);
+}
+$('open').onclick = () => $('file').click();
+$('file').onchange = () => $('file').files[0] && openFile($('file').files[0]);
+addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('drop'); });
+addEventListener('dragleave', () => document.body.classList.remove('drop'));
+addEventListener('drop', (e) => {
+  e.preventDefault();
+  document.body.classList.remove('drop');
+  const file = e.dataTransfer.files[0];
+  if (file) openFile(file);
+});
+// Development aid: ?url=/path/to.pdf opens a PDF from the same server.
+const url = new URLSearchParams(location.search).get('url');
+if (url) fetch(url).then((r) => r.arrayBuffer()).then((b) => openBytes(new Uint8Array(b), url.split('/').pop()));
+
+// ---- controls -----------------------------------------------------------
+$('mode').onchange = () => { settings.mode = +$('mode').value; save(); applyMode(); invalidate(); };
+const zoomBy = (factor) => { settings.zoom = Math.round(cssWidth() * factor); save(); keepPage(layout); };
+$('zoom-in').onclick = () => zoomBy(1.2);
+$('zoom-out').onclick = () => zoomBy(1 / 1.2);
+$('fit').onclick = () => { settings.zoom = 0; save(); keepPage(layout); };
+addEventListener('resize', () => sizes.length && !settings.zoom && keepPage(layout));
+function currentPage() {
+  const top = $('scroll').scrollTop + $('scroll').clientHeight / 3;
+  let low = 0;
+  let high = tops.length - 1;
+  while (low < high) {
+    const mid = (low + high + 1) >> 1;
+    tops[mid] <= top ? (low = mid) : (high = mid - 1);
+  }
+  return low;
+}
+function keepPage(change) {
+  const page = currentPage();
+  const el = pageEls[page];
+  const into = el ? ($('scroll').scrollTop - tops[page]) / el.offsetHeight : 0;
+  change();
+  if (el) $('scroll').scrollTop = tops[page] + into * el.offsetHeight;
+}
+function goTo(page) {
+  const i = Math.min(Math.max(page, 0), pageEls.length - 1);
+  if (pageEls[i]) $('scroll').scrollTop = tops[i] - 8;
+}
+$('goto').onchange = () => goTo((parseInt($('goto').value, 10) || 1) - 1);
+$('scroll').addEventListener('scroll', () => { if (pageEls.length) $('goto').value = currentPage() + 1; pump(); }, { passive: true });
+
+// ---- search and highlights ---------------------------------------------
+let query = '';
+let hits = []; // { page, count } in page order
+let hitPages = new Set();
+const marks = new Map(); // page -> matches, each a list of line boxes
+const asked = new Set();
+let current = null; // { page, k }
+
+function resetSearch() {
+  query = '';
+  hits = [];
+  hitPages = new Set();
+  marks.clear();
+  asked.clear();
+  current = null;
+  document.querySelectorAll('.hl').forEach((layer) => layer.replaceChildren());
+  $('matchinfo').textContent = '';
+  worker.postMessage({ type: 'cancel-search' });
+}
+function closeResults() { $('results').classList.remove('open'); $('query').value = ''; resetSearch(); }
+
+async function ensureHighlights(page) {
+  if (!hitPages.has(page) || marks.has(page) || asked.has(page)) return;
+  asked.add(page);
+  const asking = query;
+  const reply = await call('highlights', { page, query: asking });
+  if (asking !== query) return;
+  marks.set(page, reply.matches);
+  drawHighlights(page);
+}
+function drawHighlights(page) {
+  const layer = pageEls[page].lastChild;
+  layer.replaceChildren();
+  const [w, h] = sizes[page];
+  (marks.get(page) || []).forEach((lines, k) => {
+    for (const [x0, y0, x1, y1] of lines) {
+      const box = document.createElement('div');
+      box.className = current && current.page === page && current.k === k ? 'mark now' : 'mark';
+      box.style.cssText = `left:${(x0 / w) * 100}%;top:${(y0 / h) * 100}%;width:${((x1 - x0) / w) * 100}%;height:${((y1 - y0) / h) * 100}%`;
+      layer.appendChild(box);
+    }
+  });
+}
+async function showMatch(page, k) {
+  await ensureHighlightsNow(page);
+  const before = current;
+  current = { page, k };
+  if (before && before.page !== page && marks.has(before.page)) drawHighlights(before.page);
+  drawHighlights(page);
+  const [, h] = sizes[page];
+  const lines = (marks.get(page) || [])[k];
+  const y = lines && lines.length ? lines[0][1] : 0;
+  $('scroll').scrollTop = tops[page] + (y / h) * pageEls[page].offsetHeight - $('scroll').clientHeight / 3;
+  updateInfo();
+}
+async function ensureHighlightsNow(page) {
+  if (marks.has(page)) return;
+  asked.add(page);
+  const asking = query;
+  const reply = await call('highlights', { page, query: asking });
+  if (asking === query) marks.set(page, reply.matches);
+}
+function updateInfo() {
+  const all = hits.reduce((sum, hit) => sum + hit.count, 0);
+  if (!current) return ($('matchinfo').textContent = all ? `${all} found` : '');
+  let before = 0;
+  for (const hit of hits) {
+    if (hit.page === current.page) break;
+    before += hit.count;
+  }
+  $('matchinfo').textContent = `${before + current.k + 1} / ${all}`;
+}
+async function step(direction) {
+  if (!hits.length) return;
+  $('results').classList.remove('open');
+  let index = current ? hits.findIndex((hit) => hit.page === current.page) : -1;
+  let k = current ? current.k + direction : direction > 0 ? 0 : -1;
+  if (index < 0) {
+    // Start from the page being read.
+    const from = currentPage();
+    index = direction > 0 ? hits.findIndex((hit) => hit.page >= from) : hits.findLastIndex((hit) => hit.page <= from);
+    if (index < 0) index = direction > 0 ? 0 : hits.length - 1;
+    k = direction > 0 ? 0 : hits[index].count - 1;
+  } else if (k >= hits[index].count) {
+    index = (index + 1) % hits.length;
+    k = 0;
+  } else if (k < 0) {
+    index = (index - 1 + hits.length) % hits.length;
+    k = hits[index].count - 1;
+  }
+  showMatch(hits[index].page, k);
+}
+$('next').onclick = () => step(1);
+$('prev').onclick = () => step(-1);
+$('query').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1); } };
+
+let timer;
+$('query').oninput = () => {
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    const text = $('query').value;
+    $('results-list').replaceChildren();
+    resetSearch();
+    if (!text.trim()) { $('results').classList.remove('open'); return; }
+    query = text;
+    $('results').classList.add('open');
+    $('results-title').textContent = 'Searching…';
+    worker.postMessage({ type: 'search', id: ++searchSeq, query: text });
+  }, 250);
+};
+function onSearch(m) {
+  if (m.id !== searchSeq) return;
+  if (m.type === 'search-hit') {
+    hits.push({ page: m.page, count: m.count });
+    hitPages.add(m.page);
+    if (visible.has(m.page)) ensureHighlights(m.page);
+    updateInfo();
+    const b = document.createElement('button');
+    b.innerHTML = '<div class="where"></div><div class="snip"></div>';
+    b.firstChild.textContent = `Page ${m.page + 1} · ${m.count} match${m.count > 1 ? 'es' : ''}`;
+    b.lastChild.textContent = m.snippet;
+    b.onclick = () => { showMatch(m.page, 0); $('results').classList.remove('open'); };
+    $('results-list').appendChild(b);
+    $('results-title').textContent = `${hits.length} pages…`;
+  } else if (m.type === 'search-progress') {
+    $('results-title').textContent = `Searching… ${m.done}/${m.total}`;
+  } else if (m.type === 'search-done') {
+    $('results-title').textContent = m.hits.length ? `${m.hits.length} pages with the text` : 'Not found';
+    if (!m.hits.length) $('matchinfo').textContent = 'not found';
+  }
+}
+worker.onmessage = ({ data }) => {
+  if (data.type === 'reply') {
+    const resolve = pending.get(data.seq);
+    pending.delete(data.seq);
+    resolve(data);
+  } else onSearch(data);
+};
+applyMode();

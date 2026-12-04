@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Web reader (separate from the app).** A page that opens a PDF in the browser, with the colour modes of the app, zoom, and text search with the matches highlighted and next/previous. Nothing is uploaded; the engine (Hayro, as WebAssembly) runs in the browser. It lives in `web/`, builds and publishes itself to GitHub Pages through `.github/workflows/pages.yml`, and does not change the desktop app.
 - **Fix:** bookmarks that lost their Vietnamese letters in the PDF itself ("Ðinh lý", "Li nói u": the generator wrote them in an encoding without those letters) get them back from the table of contents or the headings the text prints at the same place. The viewer's font was never the cause: the letters are not in the file's bookmarks.
 - **Fix:** the Structure panel no longer overflows. The tabs and the filters wrap instead of running past the edge (a row too wide widened every row under it, which cut the page numbers of the list), and in the relations of an item the title gives way to the page and the tag, not the other way round.
 - **Fix:** a statement is peeked whole when its text is cut by a formula or a list: a second part "(ii) ..." after a display, a formula set on the line of the label with the end of the sentence below it ("Lemma 2.3 (Ribet)." ... "for irreducible"), and a statement on a page with no second column whose label line happens to end before the middle of the page. An equation number in brackets low on the page is no longer taken for a page number.

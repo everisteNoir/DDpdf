@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DDpdf web reader</title>
+<style>
+  :root { --bar: #23262d; --bar-text: #e6e8ec; --accent: #6aa3ff; --canvas: #e9e9e9; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font: 14px system-ui, sans-serif; background: var(--canvas); display: flex; flex-direction: column; }
+  header { background: var(--bar); color: var(--bar-text); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 10px; }
+  header button, header select, header input { font: inherit; color: inherit; background: #333843; border: 1px solid #4a5060; border-radius: 4px; padding: 4px 8px; }
+  header button { cursor: pointer; }
+  header button:hover { background: #3f4552; }
+  header input[type=search] { width: 14em; }
+  header input.pageno { width: 4em; text-align: center; }
+  .grow { flex: 1; }
+  #licences { color: #9aa3b5; font-size: 12px; }
+  main { flex: 1; display: flex; min-height: 0; position: relative; }
+  #scroll { flex: 1; overflow: auto; padding: 12px 0; }
+  #pages { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .page { background: #fff; box-shadow: 0 1px 6px #0006; position: relative; }
+  .page canvas { display: block; width: 100%; height: 100%; }
+  #results { position: absolute; right: 0; top: 0; bottom: 0; width: min(320px, 90vw); z-index: 2; background: #f6f6f6; border-left: 1px solid #bbb; box-shadow: -2px 0 8px #0005; overflow: auto; display: none; }
+  #results.open { display: block; }
+  #results h3 { margin: 0; padding: 8px 10px; font-size: 13px; background: #e4e4e4; position: sticky; top: 0; }
+  #results button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid #ddd; background: none; padding: 8px 10px; cursor: pointer; font: inherit; }
+  #results button:hover { background: #e9f0ff; }
+  #results .where { font-weight: 600; font-size: 12px; color: #335; }
+  #results .snip { color: #444; font-size: 12px; margin-top: 2px; }
+  .hl { position: absolute; inset: 0; pointer-events: none; }
+  .mark { position: absolute; background: rgba(255, 208, 0, .38); border-radius: 2px; }
+  .mark.now { background: rgba(255, 110, 0, .5); outline: 2px solid #ff6e00; }
+  #matchinfo { font-size: 12px; min-width: 4em; }
+  #welcome { margin: auto; text-align: center; color: #555; padding: 40px 20px; }
+  #welcome.drag { outline: 3px dashed var(--accent); }
+  #status { font-size: 12px; opacity: .8; }
+  body.drop #scroll { outline: 3px dashed var(--accent); outline-offset: -6px; }
+</style>
+</head>
+<body>
+<header>
+  <button id="open">Open PDF</button>
+  <input id="file" type="file" accept="application/pdf,.pdf" hidden>
+  <select id="mode" title="Colour mode">
+    <option value="0">Original</option>
+    <option value="1">Smart dark</option>
+    <option value="2">Warm paper</option>
+    <option value="3">Full invert</option>
+  </select>
+  <button id="zoom-out" title="Zoom out">−</button>
+  <button id="fit" title="Fit width">Fit</button>
+  <button id="zoom-in" title="Zoom in">+</button>
+  <span><input class="pageno" id="goto" value="1" inputmode="numeric"> / <span id="total">–</span></span>
+  <span class="grow"></span>
+  <input id="query" type="search" placeholder="Search text" disabled>
+  <button id="prev" title="Previous match (Shift+Enter)">▲</button>
+  <button id="next" title="Next match (Enter)">▼</button>
+  <span id="matchinfo"></span>
+  <span id="status"></span>
+  <a id="licences" href="NOTICES.txt" title="Licences and notices">Licences</a>
+</header>
+<main>
+  <div id="scroll">
+    <div id="welcome">
+      <h2>DDpdf web reader</h2>
+      <p>Open or drop a PDF to read it here.<br>The file stays in your browser; nothing is uploaded.</p>
+      <p><small><a href="NOTICES.txt">Licences</a> · <a href="THIRD_PARTY_LICENSES.html">Third-party licences</a></small></p>
+    </div>
+    <div id="pages"></div>
+  </div>
+  <aside id="results"><h3 id="results-title"></h3><div id="results-list"></div></aside>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

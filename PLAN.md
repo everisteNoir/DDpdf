@@ -299,6 +299,19 @@ Structure index, formula search, notes with anchors, explicit references with a 
 - [ ] Metrics on the local corpus: precision and recall per structure type, reference resolution accuracy, note-anchor recovery after re-reading, time to first result, peak memory.
 - [ ] A regression fixture for each reported detector bug, where licensing permits (`examples/make_corpus.rs`).
 
+## M9 — Web reader (exploration, planned)
+
+A static page that opens a PDF in the browser, with only recolouring (the colour modes of the app) and simple text search. Nothing is uploaded: the file is read, drawn and searched in the browser. It must not change the desktop app.
+
+- [x] Prototype apart from the app (`web/proto`, driven from Node.js): a separate crate (not a member of the app's workspace, so `Cargo.lock` and the app's build do not move) that opens a PDF with Hayro, draws a page, recolours it and searches its text, built for `wasm32-unknown-unknown`.
+- [~] Measure before committing: size of the `.wasm` (gzip), time to the first page, time per page, and memory on a large document, in a desktop and a phone browser.
+  - Measured in Node.js (single thread, `opt-level = "s"`, LTO): `.wasm` 3.9 MB raw, 1.7 MB gzip (Hayro's embedded fonts and cmaps included); instantiate about 15 ms; a 33 MB, 946-page book opens in about 90 ms; first page 35-300 ms, later pages 20-150 ms including the dark recolour at 900 px; text of a page 2-10 ms; memory 20-105 MiB. Then, in the in-app browser: WebAssembly SIMD (`+simd128`) made drawing two to three times faster (a page 20-90 ms before, 4-87 ms after, with `opt-level = 3`; the `.wasm` is 4.7 MB, 1.9 MB gzip); canvases of far pages are released while scrolling; the text of every page is read in the background so a search of a 946-page book answers in about 0.2 s once that is done (4.7 s when it is not). Still to do: a real phone.
+- [ ] Fonts: the app replaces fonts that are not embedded with the system's; a browser cannot list them, so decide on a small bundled fallback set (and its size and licences).
+- [ ] If the numbers are good: split the engine (open, draw, recolour, extract text, search) into a crate with no egui and no operating system code, used by the app and by the web page. Its own pull request, with the app's tests unchanged.
+- [~] Web page (`web/site`): open by picker or drop, scroll and zoom, colour mode, search (accent-insensitive) with jump to the page, remembered settings in `localStorage`. Matches are highlighted on the page, with next/previous (Enter, Shift+Enter) and a counter; tried in the in-app browser, desktop and phone size. Still to do: text selection. No Structure view, notes or Windows features.
+- [x] Single thread or a Web Worker instead of the PDF thread and the analysis threads; no use of the file system. (A Web Worker; rendering is one page at a time, nearest to the viewport first.)
+- [~] Release: static files on GitHub Pages, built by CI (`.github/workflows/pages.yml`: built on every pull request that touches `web/`, published when it reaches `main`, not from a tag: Pages refuses deployments from tags unless the environment is configured, and the page has its own life apart from the desktop versions), with the licence notices (`NOTICES.txt`, `THIRD_PARTY_LICENSES.html`). Waiting for the first deployment.
+
 ## Architecture principles
 
 - Rust owns application state, UI, navigation, settings, input and color policies.
