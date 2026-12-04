@@ -80,6 +80,16 @@ const handlers = {
     }, null);
     return pixels ? { pixels, width } : { error: 'render' };
   },
+  // The links the PDF has on a page: `{ b: [x0, y0, x1, y1], p, t }` to a page
+  // or `{ b, u }` to an address, boxes and `t` as shares of the page.
+  async links({ page }) {
+    const links = await guarded(() => {
+      const ptr = wasm.page_links(page);
+      if (!ptr) return [];
+      return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, ptr, wasm.links_len())));
+    }, []);
+    return { links };
+  },
   // The boxes of every match of `query` on a page, one list of line boxes
   // (`[x0, y0, x1, y1]`, page points) for each match.
   async highlights({ page, query }) {

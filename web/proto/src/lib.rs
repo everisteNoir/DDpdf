@@ -4,6 +4,7 @@
 
 #[path = "../../../src/color.rs"]
 mod color;
+mod links;
 
 use color::{ColorMode, ColorOptions, transform_rgba};
 use hayro::hayro_interpret::font::{Glyph, GlyphRun};
@@ -33,6 +34,8 @@ struct State {
     out: Vec<u8>,
     text: Vec<u8>,
     boxes: Vec<f32>,
+    targets: links::Targets,
+    links: String,
 }
 
 thread_local! {
@@ -82,6 +85,8 @@ pub unsafe extern "C" fn open(ptr: *mut u8, len: usize) -> i32 {
             out: Vec::new(),
             text: Vec::new(),
             boxes: Vec::new(),
+            targets: links::Targets::new(pdf),
+            links: String::new(),
         });
     });
     pages
@@ -284,4 +289,22 @@ pub extern "C" fn page_boxes() -> *const f32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn box_count() -> usize {
     with_state(|state| state.boxes.len()).unwrap_or(0)
+}
+
+/// The links of a page as JSON (see `links.rs`); a pointer to UTF-8, length by
+/// `links_len`.
+#[unsafe(no_mangle)]
+pub extern "C" fn page_links(index: usize) -> *const u8 {
+    with_state(|state| {
+        let page = page_of(state, index)?;
+        state.links = state.targets.page_links_json(page);
+        Some(state.links.as_ptr())
+    })
+    .flatten()
+    .unwrap_or(std::ptr::null())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn links_len() -> usize {
+    with_state(|state| state.links.len()).unwrap_or(0)
 }
