@@ -260,6 +260,114 @@ impl<'p> HayroDocument<'p> {
     }
 }
 
+/// Colour photographs are found by looking at the images a page draws.
+/// An image is probed at this size, which the decoder may meet cheaply.
+const PHOTO_PROBE: u32 = 64;
+/// A coloured pixel has this much difference between its channels at least.
+const PHOTO_CHROMA: u8 = 24;
+/// Share of coloured pixels (of a hundred) from which an image is a photograph
+/// and not a gray picture with a few coloured marks.
+const PHOTO_COLOURED_PERCENT: usize = 5;
+/// An image that covers this share of the page (of a hundred) is a scanned
+/// page or a background, which the colour mode recolours like the rest.
+const PHOTO_PAGE_PERCENT: f64 = 85.0;
+/// An image smaller than this (points, each way) is an icon or a bullet.
+const PHOTO_MIN_EDGE: f64 = 12.0;
+
+/// A drawing device that keeps the box of every colour image of a page.
+struct PhotoCollector {
+    page_area: f64,
+    boxes: Vec<[f32; 4]>,
+}
+
+impl<'a> Device<'a> for PhotoCollector {
+    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {}
+    fn push_clip_path(&mut self, _: &ClipPath) {}
+    fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode) {}
+    fn pop_clip(&mut self) {}
+    fn pop_transparency_group(&mut self) {}
+    fn draw_glyph_run(&mut self, _: &GlyphRun<'_, 'a>, _: DrawProps<'a>, _: &DrawMode) {}
+
+    fn draw_image(&mut self, image: Image<'a, '_>, props: ImageDrawProps<'a>) {
+        // A stencil is a mask the text colour is painted through.
+        let Image::Raster(raster) = image else {
+            return;
+        };
+        let local = Rect::new(
+            0.0,
+            0.0,
+            f64::from(raster.width()),
+            f64::from(raster.height()),
+        );
+        let bounds = props.transform.transform_rect_bbox(local);
+        if !bounds.is_finite()
+            || bounds.width() < PHOTO_MIN_EDGE
+            || bounds.height() < PHOTO_MIN_EDGE
+            || bounds.area() * 100.0 >= self.page_area * PHOTO_PAGE_PERCENT
+        {
+            return;
+        }
+        let mut coloured = false;
+        raster.with_rgba(
+            |data, _| coloured = is_coloured(&data),
+            Some((PHOTO_PROBE, PHOTO_PROBE)),
+        );
+        if coloured {
+            self.boxes.push([
+                bounds.x0 as f32,
+                bounds.y0 as f32,
+                bounds.x1 as f32,
+                bounds.y1 as f32,
+            ]);
+        }
+    }
+}
+
+/// Whether enough of an image's pixels have a colour (a gray image has none).
+fn is_coloured(data: &hayro::hayro_interpret::ImageData) -> bool {
+    use hayro::hayro_interpret::ImageData;
+    let ImageData::Rgb(rgb) = data else {
+        return false;
+    };
+    let pixels = rgb.data.len() / 3;
+    // At most about four thousand pixels are looked at.
+    let step = (pixels / 4096).max(1);
+    let (mut seen, mut coloured) = (0_usize, 0_usize);
+    for pixel in rgb.data.as_chunks::<3>().0.iter().step_by(step) {
+        seen += 1;
+        let max = pixel[0].max(pixel[1]).max(pixel[2]);
+        let min = pixel[0].min(pixel[1]).min(pixel[2]);
+        coloured += usize::from(max - min > PHOTO_CHROMA);
+    }
+    seen > 0 && coloured * 100 >= seen * PHOTO_COLOURED_PERCENT
+}
+
+impl<'p> HayroDocument<'p> {
+    /// The boxes (displayed page points) of the colour photographs a page draws.
+    /// Not cached; `cached_photo_boxes` is.
+    pub(super) fn page_photo_boxes(&self, page: &Page<'p>) -> Vec<[f32; 4]> {
+        let [width, height] = Self::page_size(page);
+        let mut settings = self.settings.clone();
+        settings.render_content = RenderContent::PAGE;
+        catch_unwind(AssertUnwindSafe(|| {
+            let mut context = Context::new(
+                page.initial_transform(true).to_kurbo(),
+                Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
+                &self.text_cache,
+                page.xref(),
+                settings,
+            );
+            let mut collector = PhotoCollector {
+                page_area: f64::from(width) * f64::from(height),
+                boxes: Vec::new(),
+            };
+            interpret_page(page, &mut context, &mut collector);
+            collector.boxes
+        }))
+        .unwrap_or_default()
+    }
+}
+
 /// A page's characters with their boxes as fractions of the page, for search.
 /// Boxes are stored as `u16` (precision about 1/65535 of the page) so a long
 /// book's text stays small: 12 bytes per character.

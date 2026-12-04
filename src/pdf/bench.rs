@@ -3,7 +3,7 @@
 //! ```text
 //! ddpdf --bench <file.pdf> [--width PX] [--pages N] [--search TEXT]
 //!       [--out DIR] [--tiles] [--margins] [--math-extract]
-//!       [--color original|smart-dark|warm-paper|full-invert|adaptive-invert]
+//!       [--color original|smart-dark|warm-paper|full-invert]
 //! ```
 //!
 //! Results go to stdout as `key=value` lines so runs can be diffed and
@@ -93,7 +93,6 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<BenchOption
                     "smart-dark" => ColorMode::SmartDark,
                     "warm-paper" => ColorMode::WarmPaper,
                     "full-invert" => ColorMode::FullInvert,
-                    "adaptive-invert" => ColorMode::AdaptiveInvert,
                     other => return Err(format!("unknown color mode {other:?}")),
                 };
             }

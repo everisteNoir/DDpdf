@@ -1351,7 +1351,9 @@ fn mentions(
             tail = next_end;
         }
         covered.push((begin, tail));
-        if !is_label && !heading_like && !caption {
+        // "Theorem 2.1.4 of [Wi1]" is a theorem of the work cited.
+        let external = names_a_work_after(&chars, tail);
+        if !is_label && !heading_like && !caption && !external {
             for (number, from, to) in numbers {
                 let shown = if from == begin {
                     begin
@@ -1377,6 +1379,18 @@ fn mentions(
         index += length.max(1);
     }
     bare_equations(page, line, &chars, &covered, out);
+}
+
+/// Whether the words after a mention are "of [12]", "in [Ri2]": the thing is in
+/// another work.
+fn names_a_work_after(chars: &[char], at: usize) -> bool {
+    let at = skip_spaces(chars, at);
+    let word: String = chars[at.min(chars.len())..]
+        .iter()
+        .take_while(|c| c.is_alphabetic())
+        .collect();
+    matches!(word.as_str(), "of" | "in" | "from")
+        && chars.get(skip_spaces(chars, at + word.len())) == Some(&'[')
 }
 
 /// What a line is told besides its text: where it stands.
@@ -2627,5 +2641,21 @@ mod tests {
         assert_eq!(guessed.bounds, [1.0; 4]);
         // Placed by the text, it stays.
         assert!(!pages[0].captions[0].object_below);
+    }
+
+    #[test]
+    fn a_statement_of_a_work_cited_is_not_a_mention() {
+        let refs = found(&[(
+            "By Theorem 2.1.4 of [Wi1] and Lemma 3 in [4], but Lemma 5 of this paper",
+            50.0,
+            200.0,
+        )]);
+        let texts: Vec<&str> = refs
+            .mentions
+            .iter()
+            .filter(|m| m.target != Target::Citation)
+            .map(|m| m.text.as_str())
+            .collect();
+        assert_eq!(texts, vec!["Lemma 5"]);
     }
 }

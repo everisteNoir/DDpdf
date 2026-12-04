@@ -59,15 +59,18 @@ pages with a prefix. Go To takes a label or a plain page number.
 
 Set in the Appearance menu or the command palette ("Cycle PDF color mode").
 
-- **Smart Dark** — light text on a dark surface; dark graph lines and coloured
-  terms are lifted until they read, bright fills are dimmed. (It absorbed the
-  former Math Dark.)
+- **Smart Dark** — light text on a dark surface; coloured lines and terms go
+  where the same lightness of gray goes and keep their hue (a dark blue line
+  turns light blue, a pale yellow fill turns dim yellow, red stays red).
+  Colour photographs are put back as the PDF draws them: DDpdf reads which
+  images a page draws and leaves the colour ones alone (not scanned pages,
+  gray images or masks). Warm Paper and Custom do the same. It absorbed the
+  former Math Dark and Adaptive Inversion.
 - **Warm Paper** — dark text on warm paper; colours kept. (It absorbed the
   former Math Paper.)
-- **Adaptive Inversion** — flips lightness only, so red stays red.
 - Original, Full Invert and Custom as before.
 
-Settings saved with Math Dark or Math Paper load as Smart Dark or Warm Paper.
+Settings saved with Math Dark, Adaptive Inversion or Math Paper load as Smart Dark or Warm Paper.
 
 ## Per-document settings
 

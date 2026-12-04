@@ -58,12 +58,16 @@ pub(crate) fn sample_pdf() -> Vec<u8> {
 }
 
 fn with_sample(check: impl FnOnce(&dyn PdfDocumentBackend)) {
+    with_pdf(sample_pdf(), check);
+}
+
+fn with_pdf(pdf: Vec<u8>, check: impl FnOnce(&dyn PdfDocumentBackend)) {
     let path = std::env::temp_dir().join(format!(
         "ddpdf-hayro-test-{}-{:?}.pdf",
         std::process::id(),
         std::thread::current().id()
     ));
-    std::fs::write(&path, sample_pdf()).expect("write sample PDF");
+    std::fs::write(&path, pdf).expect("write sample PDF");
     let mut check = Some(check);
     let result = HayroEngine::new().with_document(&path, &mut |document| {
         (check.take().expect("session runs once"))(document)
@@ -613,4 +617,58 @@ fn analysis_separates_the_header_and_page_number_of_a_page() {
         "{:?}",
         bounds.body
     );
+}
+
+/// A page with a 2 × 2 colour image (red, green, blue, yellow) over a white page.
+fn photo_pdf() -> Vec<u8> {
+    let content = b"q 80 0 0 60 20 20 cm /Im1 Do Q";
+    let content_object = [
+        format!(
+            "<< /Length {} >>
+stream
+",
+            content.len()
+        )
+        .into_bytes(),
+        content.to_vec(),
+        b"
+endstream"
+            .to_vec(),
+    ]
+    .concat();
+    let mut image = b"<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length 12 >>
+stream
+".to_vec();
+    image.extend_from_slice(&[255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0]);
+    image.extend_from_slice(
+        b"
+endstream",
+    );
+    let objects: Vec<&[u8]> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R /Resources << /XObject << /Im1 5 0 R >> >> >>",
+        &content_object,
+        &image,
+    ];
+    build_pdf(&objects, "")
+}
+
+#[test]
+fn a_colour_photograph_keeps_its_colours_in_a_dark_mode() {
+    with_pdf(photo_pdf(), |document| {
+        let pixel = |page: &RenderedPage, x: usize, y: usize| page.image.pixels[y * 200 + x];
+        let original = rendered(document, request(0, 200));
+        let mut dark = request(0, 200);
+        dark.color_mode = ColorMode::SmartDark;
+        let kept = rendered(document, dark.clone());
+        // Inside the image the pixels are the page's own; the page is dark.
+        assert_eq!(pixel(&kept, 30, 25), pixel(&original, 30, 25));
+        assert_eq!(pixel(&kept, 90, 70), pixel(&original, 90, 70));
+        assert_ne!(pixel(&kept, 5, 5), pixel(&original, 5, 5));
+        // Without the option the image is recoloured with the rest.
+        dark.color_options.preserve_color_pixels = false;
+        let recoloured = rendered(document, dark);
+        assert_ne!(pixel(&recoloured, 30, 25), pixel(&original, 30, 25));
+    });
 }

@@ -129,6 +129,9 @@ pub(super) struct HayroDocument<'p> {
     /// Pages whose tiles were slow to render; see `render::SLOW_TILE`.
     heavy_pages: RefCell<HashSet<usize>>,
     page_raster: RefCell<Option<render::CachedRaster>>,
+    /// The colour photographs of each page seen in a colour mode (a few boxes
+    /// a page).
+    photo_pages: RefCell<HashMap<usize, Rc<Vec<[f32; 4]>>>>,
 }
 
 impl<'p> HayroDocument<'p> {
@@ -150,7 +153,20 @@ impl<'p> HayroDocument<'p> {
             link_pages: RefCell::new(HashMap::new()),
             heavy_pages: RefCell::new(HashSet::new()),
             page_raster: RefCell::new(None),
+            photo_pages: RefCell::new(HashMap::new()),
         }
+    }
+
+    /// The boxes of a page's colour photographs, found once.
+    fn cached_photo_boxes(&self, page_index: usize, page: &Page<'p>) -> Rc<Vec<[f32; 4]>> {
+        if let Some(boxes) = self.photo_pages.borrow().get(&page_index) {
+            return Rc::clone(boxes);
+        }
+        let boxes = Rc::new(self.page_photo_boxes(page));
+        self.photo_pages
+            .borrow_mut()
+            .insert(page_index, Rc::clone(&boxes));
+        boxes
     }
 
     fn page(&self, page_index: usize) -> Option<&'p Page<'p>> {
