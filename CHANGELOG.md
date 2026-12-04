@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fix:** bookmarks that lost their Vietnamese letters in the PDF itself ("Ðinh lý", "Li nói u": the generator wrote them in an encoding without those letters) get them back from the table of contents or the headings the text prints at the same place. The viewer's font was never the cause: the letters are not in the file's bookmarks.
 - **Fix:** the Structure panel no longer overflows. The tabs and the filters wrap instead of running past the edge (a row too wide widened every row under it, which cut the page numbers of the list), and in the relations of an item the title gives way to the page and the tag, not the other way round.
 - **Fix:** a statement is peeked whole when its text is cut by a formula or a list: a second part "(ii) ..." after a display, a formula set on the line of the label with the end of the sentence below it ("Lemma 2.3 (Ribet)." ... "for irreducible"), and a statement on a page with no second column whose label line happens to end before the middle of the page. An equation number in brackets low on the page is no longer taken for a page number.
 - **Contents from the document's own table of contents.** A PDF without bookmarks now shows in the Outline the table of contents it prints for itself ("1.2 Simple iteration . . . 17", "Preface vi"), with each entry going to the page that shows the number it names (printed page numbers, page labels or Roman numerals). Only when the text has no such table are the sections found by scanning the pages used, as before.

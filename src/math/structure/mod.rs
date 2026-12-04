@@ -16,6 +16,7 @@ mod symbols;
 pub use self::contents::{place, ContentsEntry};
 pub use self::detector::{detect_page, has_text};
 pub use self::graph::{Basis, Citation, Graph, Loc, PageView, Resolution, Spot};
+pub use self::labels::fold_with_origin;
 #[cfg(test)]
 pub use self::pagination::NumberKind;
 pub use self::pagination::{infer_labels, printed_numbers, PrintedNumber};

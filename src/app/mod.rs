@@ -5,6 +5,7 @@
 
 mod actions;
 mod assets;
+mod bookmarks;
 mod input;
 mod layout;
 mod margin_store;

@@ -449,6 +449,7 @@ impl DdPdfApp {
             Some(path) => self.structure.fuller_outline(&path, &outline),
             None => outline,
         };
+        let outline = self.repair_lossy_bookmarks(outline);
         self.outline_entries(ui, outline);
     }
 
