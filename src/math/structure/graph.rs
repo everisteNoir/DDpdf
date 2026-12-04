@@ -32,6 +32,11 @@ pub enum Spot {
         page: usize,
         index: usize,
     },
+    /// The `index`-th caption of a figure or a table on a page.
+    Caption {
+        page: usize,
+        index: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,6 +263,8 @@ struct Index<'a> {
     chapters: HashMap<&'a str, Vec<Loc>>,
     equations: HashMap<&'a str, Vec<Spot>>,
     entries: HashMap<&'a str, Vec<Spot>>,
+    /// Figures and tables, by what they are and their number.
+    captions: HashMap<(Target, &'a str), Vec<Spot>>,
     /// Sections numbered "4.1" by the chapter they stand in and their own
     /// number ("1.") under the heading "Chapter 4".
     by_chapter: HashMap<String, Vec<Loc>>,
@@ -273,12 +280,14 @@ impl<'a> Index<'a> {
             chapters: HashMap::new(),
             equations: HashMap::new(),
             entries: HashMap::new(),
+            captions: HashMap::new(),
             by_chapter: HashMap::new(),
             chapter_of: HashMap::new(),
         };
         // A plain number at the left margin that stands more than once is a
         // list's, which starts over at every section: not an equation's.
         // The same goes for one that a label of another kind already has.
+        let mut weak: HashMap<(Target, &str), Vec<Spot>> = HashMap::new();
         let mut plain: HashMap<&str, usize> = HashMap::new();
         for label in pages.iter().flat_map(|view| &view.references.equations) {
             *plain.entry(label.number.as_str()).or_default() += 1;
@@ -322,6 +331,19 @@ impl<'a> Index<'a> {
                     .or_default()
                     .push(Spot::Entry { page, index: at });
             }
+            for (at, caption) in view.references.captions.iter().enumerate() {
+                let key = (caption.target, caption.number.as_str());
+                let spot = Spot::Caption { page, index: at };
+                if caption.weak {
+                    weak.entry(key).or_default().push(spot);
+                } else {
+                    index.captions.entry(key).or_default().push(spot);
+                }
+            }
+        }
+        // A caption taken from where it stands counts when no other has the number.
+        for (key, spots) in weak {
+            index.captions.entry(key).or_insert(spots);
         }
         index.keep_the_one_in_sequence();
         index.number_sections_by_chapter();
@@ -499,6 +521,21 @@ impl<'a> Index<'a> {
             Target::Chapter => items(self.chapters.get(number)),
             Target::Equation => self.equations.get(number).cloned().unwrap_or_default(),
             Target::Citation => self.entries.get(number).cloned().unwrap_or_default(),
+            Target::Figure | Target::Table => {
+                let found = |number: &str| {
+                    self.captions
+                        .get(&(target, number))
+                        .cloned()
+                        .unwrap_or_default()
+                };
+                let mut spots = found(number);
+                // "Fig. 2b" is the figure 2 when only that has a caption.
+                let whole = number.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+                if spots.is_empty() && !whole.is_empty() && whole != number {
+                    spots = found(whole);
+                }
+                spots
+            }
         };
         match spots.as_slice() {
             [] => Resolution::Unresolved,
@@ -575,11 +612,28 @@ impl<'a> Index<'a> {
                 .or(spots.last())
                 .copied();
         }
+        // Figures of several chapters that start their numbers again: the one
+        // nearest in pages.
+        if spots
+            .iter()
+            .all(|spot| matches!(spot, Spot::Caption { .. }))
+        {
+            let distance = |spot: &Spot| match spot {
+                Spot::Caption { page: at, .. } => at.abs_diff(page),
+                _ => usize::MAX,
+            };
+            let nearest = spots.iter().map(distance).min()?;
+            let mut best = spots.iter().filter(|spot| distance(spot) == nearest);
+            return match (best.next(), best.next()) {
+                (Some(only), None) => Some(*only),
+                _ => None,
+            };
+        }
         let here = self.section_at(page, top)?;
         let section_of = |spot: &Spot| match spot {
             Spot::Item(loc) if self.item(*loc).kind == Kind::Section => Some(*loc),
             Spot::Item(loc) => sections.get(loc).copied(),
-            Spot::Equation { .. } | Spot::Entry { .. } => None,
+            Spot::Equation { .. } | Spot::Entry { .. } | Spot::Caption { .. } => None,
         };
         let same: Vec<&Spot> = spots
             .iter()
@@ -674,6 +728,7 @@ mod tests {
             entries: Vec::new(),
             numbers: Vec::new(),
             contents: Vec::new(),
+            captions: Vec::new(),
         };
         let third = vec![item(Kind::Remark, "3", 2, 0.05)];
         let pages = [
@@ -738,6 +793,7 @@ mod tests {
             entries: Vec::new(),
             numbers: Vec::new(),
             contents: Vec::new(),
+            captions: Vec::new(),
         };
         let none = PageReferences::default();
         let third = vec![item(Kind::Remark, "9", 2, 0.1)];
@@ -855,6 +911,7 @@ mod tests {
             entries: Vec::new(),
             numbers: Vec::new(),
             contents: Vec::new(),
+            captions: Vec::new(),
         };
         let pages = [PageView {
             items: &items,
@@ -904,6 +961,7 @@ mod tests {
             entries: Vec::new(),
             numbers: Vec::new(),
             contents: Vec::new(),
+            captions: Vec::new(),
         };
         let pages = [PageView {
             items: &items,
@@ -931,6 +989,7 @@ mod tests {
             entries: Vec::new(),
             numbers: Vec::new(),
             contents: Vec::new(),
+            captions: Vec::new(),
         };
         let cites = PageReferences {
             mentions: vec![mention(Target::Equation, "2.8", 1, 0.2, 0.3)],
@@ -938,6 +997,7 @@ mod tests {
             entries: Vec::new(),
             numbers: Vec::new(),
             contents: Vec::new(),
+            captions: Vec::new(),
         };
         let no_items: Vec<MathItem> = Vec::new();
         let pages = [page(&no_items, &equations), page(&no_items, &cites)];
@@ -1104,6 +1164,7 @@ mod tests {
             entries: Vec::new(),
             numbers: Vec::new(),
             contents: Vec::new(),
+            captions: Vec::new(),
         };
         let pages = [PageView {
             items: &items,
@@ -1135,5 +1196,105 @@ mod tests {
         assert_eq!(proof.statement, Loc { page: 0, index: 1 });
         assert_eq!(proof.basis, Basis::Inferred);
         assert!(proof.evidence.contains("Lemma 2.4"));
+    }
+
+    fn caption(
+        target: Target,
+        number: &str,
+        page: u32,
+        weak: bool,
+    ) -> crate::math::structure::references::Caption {
+        crate::math::structure::references::Caption {
+            target,
+            number: number.to_owned(),
+            page,
+            bounds: [0.1, 0.2, 0.9, 0.5],
+            text: String::new(),
+            above: [0.1, 0.2, 0.9, 0.5],
+            below: [0.1, 0.2, 0.9, 0.7],
+            object_below: false,
+            weak,
+            sure: false,
+        }
+    }
+
+    #[test]
+    fn figures_and_tables_resolve_to_their_captions() {
+        let figures = PageReferences {
+            captions: vec![
+                caption(Target::Figure, "2", 0, false),
+                caption(Target::Table, "2", 0, false),
+                caption(Target::Figure, "3", 0, true),
+            ],
+            ..PageReferences::default()
+        };
+        let cites = PageReferences {
+            mentions: vec![
+                mention(Target::Figure, "2", 1, 0.3, 0.3),
+                mention(Target::Table, "2", 1, 0.4, 0.3),
+                // "Fig. 2b" is a part of figure 2.
+                mention(Target::Figure, "2b", 1, 0.5, 0.3),
+                // A caption that is only a guess serves when it is the only one.
+                mention(Target::Figure, "3", 1, 0.6, 0.3),
+                mention(Target::Figure, "9", 1, 0.7, 0.3),
+            ],
+            ..PageReferences::default()
+        };
+        let graph = Graph::new(&[page(&[], &figures), page(&[], &cites)]);
+        let found: Vec<Resolution> = graph
+            .citations_on(1)
+            .iter()
+            .map(|c| c.resolution.clone())
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                Resolution::Resolved(Spot::Caption { page: 0, index: 0 }),
+                Resolution::Resolved(Spot::Caption { page: 0, index: 1 }),
+                Resolution::Resolved(Spot::Caption { page: 0, index: 0 }),
+                Resolution::Resolved(Spot::Caption { page: 0, index: 2 }),
+                Resolution::Unresolved,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_guessed_caption_gives_way_to_a_written_one_and_the_nearest_of_equals_is_taken() {
+        let early = PageReferences {
+            captions: vec![caption(Target::Figure, "1", 0, false)],
+            ..PageReferences::default()
+        };
+        let guessed = PageReferences {
+            captions: vec![caption(Target::Figure, "1", 2, true)],
+            ..PageReferences::default()
+        };
+        let late = PageReferences {
+            captions: vec![caption(Target::Figure, "1", 4, false)],
+            mentions: vec![mention(Target::Figure, "1", 4, 0.8, 0.3)],
+            ..PageReferences::default()
+        };
+        let cites = PageReferences {
+            mentions: vec![mention(Target::Figure, "1", 1, 0.3, 0.3)],
+            ..PageReferences::default()
+        };
+        let none = PageReferences::default();
+        let graph = Graph::new(&[
+            page(&[], &early),
+            page(&[], &cites),
+            page(&[], &guessed),
+            page(&[], &none),
+            page(&[], &late),
+        ]);
+        // Figure 1 is on pages 0 and 4 (the guess on page 2 is dropped): the
+        // mention on page 1 is nearer to the first, the one on page 4 to the
+        // second.
+        assert_eq!(
+            graph.citations_on(1)[0].resolution,
+            Resolution::Resolved(Spot::Caption { page: 0, index: 0 })
+        );
+        assert_eq!(
+            graph.citations_on(4)[0].resolution,
+            Resolution::Resolved(Spot::Caption { page: 4, index: 0 })
+        );
     }
 }

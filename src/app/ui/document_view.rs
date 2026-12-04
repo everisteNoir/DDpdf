@@ -868,7 +868,14 @@ impl DdPdfApp {
                 );
                 // The reader sees where the links are, whatever the PDF draws.
                 if self.settings.reference_links {
-                    let citation = mention.is_some_and(|(citation, _)| citation);
+                    let by_text = mention.is_some_and(|(citation, _)| citation);
+                    let by_destination = match (&link.target, &self.document_path) {
+                        (PdfLinkTarget::InternalPage(page), Some(path)) => {
+                            self.structure.lands_on_entry(path, *page, link.top)
+                        }
+                        _ => false,
+                    };
+                    let citation = by_text || by_destination;
                     let ink = self.link_ink(citation, link.color);
                     super::references_view::link_box(ui, link_rect, ink, false, response.hovered());
                 }

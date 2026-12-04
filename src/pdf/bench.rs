@@ -323,6 +323,7 @@ fn bench_math_extract(
         reference_time += reference_started.elapsed();
         found.extend(items.iter().cloned());
         per_page.push((items, references));
+        let references = &per_page[per_page.len() - 1].1;
         blocks += page.blocks.len();
         fonts += page.fonts.len();
         for block in &page.blocks {
@@ -332,13 +333,16 @@ fn bench_math_extract(
                 spans_with_font += line.spans.iter().filter(|span| span.font.is_some()).count();
             }
         }
-        if let (Some(directory), true) = (&options.out_dir, page_index < OVERLAY_PAGES) {
+        // DDPDF_BENCH_OVERLAY=N draws page N (1-based) too, whatever its place.
+        let wanted = std::env::var("DDPDF_BENCH_OVERLAY")
+            .is_ok_and(|value| value.parse::<usize>().ok() == Some(page_index + 1));
+        if let (Some(directory), true) = (&options.out_dir, page_index < OVERLAY_PAGES || wanted) {
             if let Ok(rendered) = document.render(render_request(
                 page_index,
                 options.width,
                 ColorMode::Original,
             )) {
-                save_overlay(directory, page_index, &rendered.image, &page)?;
+                save_overlay(directory, page_index, &rendered.image, &page, references)?;
             }
         }
     }
@@ -370,6 +374,12 @@ fn bench_math_extract(
         kinds.join(" "),
         millis(detect_time)
     );
+    // As the reader settles them once the whole document is read.
+    let mut settled: Vec<_> = per_page.iter().map(|(_, found)| found.clone()).collect();
+    crate::math::structure::settle_captions(&mut settled);
+    for ((_, found), settled) in per_page.iter_mut().zip(settled) {
+        *found = settled;
+    }
     report_references(&per_page, reference_time);
     let shown = if std::env::var_os("DDPDF_BENCH_ITEMS").is_some() {
         usize::MAX
@@ -443,11 +453,51 @@ fn report_references(
         millis(reference_time),
         millis(graph_time),
     );
+    let objects = |citation: &&crate::math::structure::Citation| {
+        matches!(
+            per_page[citation.page].1.mentions[citation.mention].target,
+            crate::math::structure::Target::Figure | crate::math::structure::Target::Table
+        )
+    };
+    println!(
+        "figure_table_mentions={} resolved={} ambiguous={} unresolved={}",
+        graph.citations.iter().filter(objects).count(),
+        graph
+            .citations
+            .iter()
+            .filter(objects)
+            .filter(|c| matches!(c.resolution, Resolution::Resolved(_)))
+            .count(),
+        graph
+            .citations
+            .iter()
+            .filter(objects)
+            .filter(|c| matches!(c.resolution, Resolution::Ambiguous(_)))
+            .count(),
+        graph
+            .citations
+            .iter()
+            .filter(objects)
+            .filter(|c| matches!(c.resolution, Resolution::Unresolved))
+            .count(),
+    );
     let is_citation = |citation: &crate::math::structure::Citation| {
         per_page[citation.page].1.mentions[citation.mention].target
             == crate::math::structure::Target::Citation
     };
     for (page, (_, references)) in per_page.iter().enumerate() {
+        for caption in &references.captions {
+            println!(
+                "caption page={} {} [{:.3} {:.3} {:.3} {:.3}] {:?}",
+                page + 1,
+                caption.label(),
+                caption.bounds[0],
+                caption.bounds[1],
+                caption.bounds[2],
+                caption.bounds[3],
+                caption.text.chars().take(40).collect::<String>()
+            );
+        }
         if !references.equations.is_empty() {
             let numbers: Vec<&str> = references
                 .equations
@@ -602,6 +652,7 @@ fn save_overlay(
     page_index: usize,
     image: &ColorImage,
     page: &crate::math::ExtractedPage,
+    references: &crate::math::structure::PageReferences,
 ) -> Result<(), String> {
     std::fs::create_dir_all(directory)
         .map_err(|error| format!("could not create {}: {error}", directory.display()))?;
@@ -631,6 +682,16 @@ fn save_overlay(
             outline(line.bounds, [30, 80, 255, 255]);
         }
         outline(block.bounds, [255, 0, 0, 255]);
+    }
+    // What the reader takes a peek at: captions with their figure or table
+    // (green) and numbered equations (magenta), as shares of the page.
+    let (width, height) = (page.page_width, page.page_height);
+    let scaled = |b: [f32; 4]| [b[0] * width, b[1] * height, b[2] * width, b[3] * height];
+    for caption in &references.captions {
+        outline(scaled(caption.bounds), [0, 170, 0, 255]);
+    }
+    for label in &references.equations {
+        outline(scaled(label.bounds), [220, 0, 220, 255]);
     }
     let path = directory.join(format!("structure-{:04}.png", page_index + 1));
     buffer

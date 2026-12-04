@@ -562,6 +562,7 @@ impl StructureState {
         let usable =
             document.graph.is_some() && (!document.graph_stale || (document.pending() && recent));
         if !usable {
+            crate::math::structure::settle_captions(&mut document.references);
             let empty = PageReferences::default();
             let views: Vec<PageView<'_>> = document
                 .pages
@@ -606,6 +607,10 @@ impl StructureState {
                 .references(path, page)
                 .and_then(|found| found.entries.get(index))
                 .map(|entry| (format!("Reference [{}]", entry.number), page, entry.bounds)),
+            Spot::Caption { page, index } => self
+                .references(path, page)
+                .and_then(|found| found.captions.get(index))
+                .map(|caption| (caption.label(), page, caption.bounds)),
         }
     }
 
@@ -632,6 +637,29 @@ impl StructureState {
             .into_iter()
             .filter(|bounds| bounds[1] >= top - 0.03 && bounds[1] <= top + 0.06)
             .min_by(|a, b| (a[1] - top).abs().total_cmp(&(b[1] - top).abs()))
+    }
+
+    /// Whether a link of the PDF that names `top` on `page` lands on an entry
+    /// of the list of references (a citation, whatever its text looks like:
+    /// "Smith (2010)", "[Ri2]", a bare number).
+    pub(in crate::app) fn lands_on_entry(
+        &self,
+        path: &Path,
+        page: usize,
+        top: Option<f32>,
+    ) -> bool {
+        self.documents
+            .get(path)
+            .and_then(|document| document.references.get(page))
+            .is_some_and(|references| match top {
+                Some(top) => references
+                    .entries
+                    .iter()
+                    .any(|entry| entry.bounds[1] >= top - 0.03 && entry.bounds[1] <= top + 0.06),
+                // A link to a page as a whole: a list of references is what it
+                // names when the page is mostly one.
+                None => references.entries.len() >= 5,
+            })
     }
 
     /// Keeps a statement on screen; the same place is kept once and the
