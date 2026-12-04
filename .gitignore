@@ -68,3 +68,9 @@ Desktop.ini
 # ==========================================
 
 /.claude/settings.json
+
+# ==========================================
+# Web reader: the built wasm is made by web/build.ps1
+# ==========================================
+
+/web/site/ddpdf.wasm

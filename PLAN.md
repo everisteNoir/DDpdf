@@ -308,8 +308,8 @@ A static page that opens a PDF in the browser, with only recolouring (the colour
   - Measured in Node.js (single thread, `opt-level = "s"`, LTO): `.wasm` 3.9 MB raw, 1.7 MB gzip (Hayro's embedded fonts and cmaps included); instantiate about 15 ms; a 33 MB, 946-page book opens in about 90 ms; first page 35-300 ms, later pages 20-150 ms including the dark recolour at 900 px; text of a page 2-10 ms; memory 20-105 MiB. Still to do: a real browser, and a phone.
 - [ ] Fonts: the app replaces fonts that are not embedded with the system's; a browser cannot list them, so decide on a small bundled fallback set (and its size and licences).
 - [ ] If the numbers are good: split the engine (open, draw, recolour, extract text, search) into a crate with no egui and no operating system code, used by the app and by the web page. Its own pull request, with the app's tests unchanged.
-- [ ] Web page: open by picker or drop, scroll and zoom, colour mode, search with jump to the result, remembered settings in `localStorage`. No Structure view, notes or Windows features.
-- [ ] Single thread or a Web Worker instead of the PDF thread and the analysis threads; no use of the file system.
+- [~] Web page (`web/site`): open by picker or drop, scroll and zoom, colour mode, search (accent-insensitive) with jump to the page, remembered settings in `localStorage`. Done and tried in the in-app browser, desktop and phone size. Still to do: highlight the matches on the page, next/previous match, text selection. No Structure view, notes or Windows features.
+- [x] Single thread or a Web Worker instead of the PDF thread and the analysis threads; no use of the file system. (A Web Worker; rendering is one page at a time, nearest to the viewport first.)
 - [ ] Release: static files on GitHub Pages, built by CI from a tag, with the licence notices.
 
 ## Architecture principles
