@@ -271,12 +271,9 @@ impl<'a> Index<'a> {
         };
         // A plain number at the left margin that stands more than once is a
         // list's, which starts over at every section: not an equation's.
+        // The same goes for one that a label of another kind already has.
         let mut plain: HashMap<&str, usize> = HashMap::new();
-        for label in pages
-            .iter()
-            .flat_map(|view| &view.references.equations)
-            .filter(|label| label.plain_left)
-        {
+        for label in pages.iter().flat_map(|view| &view.references.equations) {
             *plain.entry(label.number.as_str()).or_default() += 1;
         }
         for (page, view) in pages.iter().enumerate() {
@@ -772,6 +769,40 @@ mod tests {
             graph.citations[1].resolution,
             Resolution::Resolved(_)
         ));
+    }
+
+    #[test]
+    fn a_plain_left_number_gives_way_to_a_label_of_another_kind() {
+        let label = |number: &str, page: u32, plain_left: bool| EquationLabel {
+            number: number.to_owned(),
+            page,
+            bounds: [0.1, 0.5, 0.9, 0.52],
+            text: String::new(),
+            plain_left,
+        };
+        let no_items: Vec<MathItem> = Vec::new();
+        let left = PageReferences {
+            equations: vec![label("3", 0, true)],
+            ..PageReferences::default()
+        };
+        let right = PageReferences {
+            equations: vec![label("3", 1, false)],
+            ..PageReferences::default()
+        };
+        let cites = PageReferences {
+            mentions: vec![mention(Target::Equation, "3", 2, 0.2, 0.3)],
+            ..PageReferences::default()
+        };
+        let pages = [
+            page(&no_items, &left),
+            page(&no_items, &right),
+            page(&no_items, &cites),
+        ];
+        let graph = Graph::new(&pages);
+        assert_eq!(
+            graph.citations[0].resolution,
+            Resolution::Resolved(Spot::Equation { page: 1, index: 0 })
+        );
     }
 
     #[test]

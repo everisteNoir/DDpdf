@@ -1063,6 +1063,7 @@ fn leading_equation_label(
         || !(number.contains('.') || formula)
         || rest.is_empty()
         || !chars.get(close + 1).is_some_and(|c| c.is_whitespace())
+        || reads_like_a_sentence(rest)
         || (has_long_word(rest) && !has_math_sign(rest))
         || !at_left_margin(page, column, all_lines, line)
     {
@@ -1085,9 +1086,26 @@ fn has_math_sign(text: &str) -> bool {
         .any(|c| c == '=' || (!c.is_ascii() && !c.is_alphabetic()))
 }
 
+/// Two of the little words of a sentence ("and", "that", "we", "have"): a
+/// formula has hardly any.
+fn reads_like_a_sentence(text: &str) -> bool {
+    const SENTENCE_WORDS: [&str; 14] = [
+        "and", "the", "that", "we", "have", "has", "is", "are", "then", "which", "this", "with",
+        "can", "be",
+    ];
+    text.split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|word| SENTENCE_WORDS.contains(&word.to_ascii_lowercase().as_str()))
+        .take(2)
+        .count()
+        >= 2
+}
+
 /// What a display looks like, as opposed to prose: a sign of mathematics and
 /// at most one word the length of "arctan".
 fn looks_like_formula(text: &str) -> bool {
+    if reads_like_a_sentence(text) {
+        return false;
+    }
     let words = text
         .split(|c: char| !c.is_ascii_alphabetic())
         .filter(|word| word.len() >= 4)
