@@ -119,13 +119,18 @@ const observer = new IntersectionObserver(
 );
 
 // ---- opening ------------------------------------------------------------
+let saved = null; // the open file, for the Save button
 async function openBytes(bytes, name) {
   $('status').textContent = 'opening…';
+  // The engine takes the bytes over, so keep the file as a Blob first.
+  const blob = new Blob([bytes], { type: 'application/pdf' });
   const reply = await call('open', { bytes }, [bytes.buffer]);
   if (reply.error) {
     $('status').textContent = reply.error;
     return;
   }
+  saved = { blob, name: /\.pdf$/i.test(name) ? name : `${name}.pdf` };
+  $('save').disabled = false;
   observer.disconnect();
   visible.clear();
   $('pages').replaceChildren();
@@ -155,6 +160,14 @@ async function openFile(file) {
   openBytes(new Uint8Array(await file.arrayBuffer()), file.name);
 }
 $('open').onclick = () => $('file').click();
+$('save').onclick = () => {
+  if (!saved) return;
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(saved.blob);
+  link.download = saved.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+};
 $('file').onchange = () => $('file').files[0] && openFile($('file').files[0]);
 addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('drop'); });
 addEventListener('dragleave', () => document.body.classList.remove('drop'));

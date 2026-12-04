@@ -12,7 +12,7 @@ The project is inspired by the everyday reading workflow of [SumatraPDF](https:/
 
 ## Try it in the browser
 
-A **minimal** version of DDpdf runs in the browser, with nothing to download: **<https://everistenoir.github.io/DDpdf/>**. Open or drop a PDF and read it with the colour modes (Smart dark, Warm paper, Full invert), zoom, and text search with the matches highlighted. The file is read, drawn and searched in your browser and is never uploaded.
+A **minimal** version of DDpdf runs in the browser, with nothing to download: **<https://everistenoir.github.io/DDpdf/>**. Open or drop a PDF and read it with the colour modes (Smart dark, Warm paper, Full invert), zoom, and text search with the matches highlighted; **Save PDF** gives back a copy of the file. The file is read, drawn and searched in your browser and is never uploaded.
 
 It is a reduced edition and not a replacement for the application: it has none of the mathematics tools (Structure, references, notes), tabs, Smart Margin, split columns, outline, printing or saved reading position. For those, [download the application](#download-and-install). The page needs a current browser with WebAssembly SIMD (Chrome, Edge, Firefox, Safari 16.4 or later); its source is in [`web/`](web/proto/README.md).
 
