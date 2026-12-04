@@ -158,6 +158,15 @@ fn bench_document(
     engine_time: Duration,
     open_time: Duration,
 ) -> Result<(), String> {
+    // DDPDF_BENCH_OUTLINE=1 prints the bookmarks of the document.
+    if std::env::var_os("DDPDF_BENCH_OUTLINE").is_some() {
+        for entry in document.outline() {
+            println!(
+                "outline depth={} page={:?} {:?}",
+                entry.depth, entry.page_index, entry.title
+            );
+        }
+    }
     let page_count = document.page_count();
     let pages = options.max_pages.unwrap_or(page_count).min(page_count);
     println!(
