@@ -5,6 +5,7 @@
 
 mod actions;
 mod assets;
+mod bookmarks;
 mod input;
 mod layout;
 mod margin_store;
@@ -52,10 +53,10 @@ use crate::pdf::{
 };
 use crate::settings::{
     any_session_window_in_use, claim_session_window, load_session_window, load_session_windows,
-    new_session_window_id, remove_session_window, save_session_window, AppIconVariant, AppSettings,
-    DocumentPageState, FavoritePage, PageLayout, SessionClaim, SessionTabState, SessionWindowState,
-    ShortcutAction, ShortcutBinding, ShortcutKey, SidebarMode, SmartMarginMode, UiStyle, UiTheme,
-    SESSION_WINDOW_ARGUMENT,
+    new_session_window_id, remove_session_window, save_session_window, AnalysisWorkload,
+    AppIconVariant, AppSettings, DocumentPageState, FavoritePage, PageLayout, SessionClaim,
+    SessionTabState, SessionWindowState, ShortcutAction, ShortcutBinding, ShortcutKey, SidebarMode,
+    SmartMarginMode, UiStyle, UiTheme, SESSION_WINDOW_ARGUMENT,
 };
 use eframe::egui::{self, Color32, ColorImage, Rect, TextureHandle, TextureOptions, Vec2};
 use std::collections::{HashMap, HashSet, VecDeque};

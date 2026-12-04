@@ -271,21 +271,25 @@ Structure index, formula search, notes with anchors, explicit references with a 
 - [ ] Link a note to another note or to an object; filters by section and object type.
 
 ### Index views and relations
-- [ ] Equations view (numbered and, where reliable, unnumbered displays) and Symbols view (frequent symbols with the nearby explanation); a user collection of pinned results.
-- [ ] Filter the Structure list by chapter and confidence.
-- [ ] Links added or removed by hand; show every link's basis.
+- [x] Equations view (numbered equations) and Symbols view (frequent symbols with the nearby explanation, from "Let G be ..." and "where n is ...").
+- [ ] Unnumbered displays in the Equations view where reliable; a user collection of pinned results.
+- [x] Filter the Structure list by chapter and confidence.
+- [x] Links added or removed by hand; every link's basis is shown (stated, inferred, added, removed).
 - [ ] Relationship kinds beyond mention/contains/proof: `uses`, `defines`, `same_symbol`, `related_to` (each marked as inferred).
-- [ ] Mentions not recognised yet: plural keywords ("Lemmas 1 and 2"), "by the previous proposition" where the target is certain.
-- [ ] Chapter map and document map next to the local map (collapsible, with a list alternative).
-- [ ] Statements, proofs and tables that continue on the next page: the peek and the box show only the part on the page of the label.
+- [x] Mentions: plural keywords ("Lemmas 1 and 2") and "by the previous proposition" (the nearest of the kind within two pages, not the one the words are in).
+- [x] Chapter map and document map next to the local map (with a list alternative).
+- [x] Statements and tables that continue on the next page (a theorem left open at the foot of a page; a table with "(continued)" captions): the peek and the box show the parts.
+- [ ] Proofs, which are taken as the block of their label only, and tables whose second part has no caption.
 
 ### Formula search
 - [ ] Small syntax tree for structural and subexpression matching; search from a symbol to the pages and statements that use it.
 
 ### Analysis control
-- [ ] A status for the document (not read, reading, partly read, ready, needs review) with pause, cancel and restart.
-- [ ] Settings: automatic or manual analysis, background workload, size of the stored index.
-- [ ] Further speed: fewer per-line allocations in the mention scan, pages analysed on several threads.
+- [x] A status for the document (not read, reading, partly read, ready, needs review) with pause, cancel and restart.
+- [x] Settings: automatic or manual analysis, background workload.
+- [ ] Settings: size of the stored index.
+- [x] Pages analysed on several threads (detection and references; reading the text stays on the PDF thread, which is about four fifths of the time).
+- [ ] Further speed: fewer per-line allocations in the mention scan.
 
 ### OCR and advanced recognition
 - [ ] Optional OCR for pages with no text layer (explicit action, cancellable, replaceable backend, confidence and coordinates kept, review and correction UI).

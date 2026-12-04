@@ -158,6 +158,15 @@ fn bench_document(
     engine_time: Duration,
     open_time: Duration,
 ) -> Result<(), String> {
+    // DDPDF_BENCH_OUTLINE=1 prints the bookmarks of the document.
+    if std::env::var_os("DDPDF_BENCH_OUTLINE").is_some() {
+        for entry in document.outline() {
+            println!(
+                "outline depth={} page={:?} {:?}",
+                entry.depth, entry.page_index, entry.title
+            );
+        }
+    }
     let page_count = document.page_count();
     let pages = options.max_pages.unwrap_or(page_count).min(page_count);
     println!(
@@ -323,6 +332,36 @@ fn bench_math_extract(
         found.extend(items.iter().cloned());
         per_page.push((items, references));
         let references = &per_page[per_page.len() - 1].1;
+        // DDPDF_BENCH_OPEN=1 prints the statements that go on overleaf and the
+        // pages that have the rest of one at their head.
+        if std::env::var_os("DDPDF_BENCH_OPEN").is_some() {
+            for item in per_page[per_page.len() - 1]
+                .0
+                .iter()
+                .filter(|item| item.open_end)
+            {
+                println!("open_end page={} {:?}", page_index + 1, item.label);
+            }
+            if let Some(head) = references.head {
+                println!("head page={} {head:?}", page_index + 1);
+            }
+        }
+        // DDPDF_BENCH_SYMBOLS=1 prints what each page says its symbols are.
+        if std::env::var_os("DDPDF_BENCH_SYMBOLS").is_some() {
+            for note in references
+                .symbols
+                .iter()
+                .filter(|note| note.meaning.is_some())
+            {
+                println!(
+                    "symbol page={} {} uses={} {:?}",
+                    page_index + 1,
+                    note.symbol,
+                    note.uses,
+                    note.meaning
+                );
+            }
+        }
         blocks += page.blocks.len();
         fonts += page.fonts.len();
         for block in &page.blocks {
@@ -394,12 +433,16 @@ fn bench_math_extract(
     };
     for item in found.iter().take(shown) {
         println!(
-            "item page={} {:?} {:?} {:?} {:?}",
+            "item page={} {:?} {:?} {:?} {:?} bounds=[{:.3} {:.3} {:.3} {:.3}]",
             item.page + 1,
             item.kind,
             item.confidence,
             item.label,
-            item.evidence.chars().take(60).collect::<String>()
+            item.evidence.chars().take(60).collect::<String>(),
+            item.bounds[0],
+            item.bounds[1],
+            item.bounds[2],
+            item.bounds[3]
         );
     }
     Ok(())

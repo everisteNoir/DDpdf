@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use self::options::{
-    AppIconVariant, PageLayout, SidebarMode, SmartMarginMode, UiStyle, UiTheme,
+    AnalysisWorkload, AppIconVariant, PageLayout, SidebarMode, SmartMarginMode, UiStyle, UiTheme,
 };
 pub use self::session::{
     any_session_window_in_use, claim_session_window, load_session_window, load_session_windows,
@@ -107,6 +107,11 @@ pub struct AppSettings {
     /// While nothing is being done, the whole document is read in the
     /// background; otherwise only the pages near the reading position are.
     pub background_reading: bool,
+    /// Nothing is read until the reader asks for it (the Analyse button of
+    /// the Structure view).
+    pub analysis_manual: bool,
+    /// How much of the machine the reading of pages may use.
+    pub analysis_workload: AnalysisWorkload,
     /// How fast the mouse wheel and the touchpad scroll the document (1 = the usual speed).
     pub scroll_speed: f32,
     /// Appearance and margin choices that belong to single documents.
@@ -301,6 +306,8 @@ impl Default for AppSettings {
             magnifier_zoom: 3.0,
             magnifier_round: true,
             background_reading: false,
+            analysis_manual: false,
+            analysis_workload: AnalysisWorkload::Normal,
             scroll_speed: 1.0,
             document_profiles: Vec::new(),
             base_profile: None,

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Bump when the detector changes what it reports for a page.
-pub(super) const DETECTOR_VERSION: u32 = 21;
+pub(super) const DETECTOR_VERSION: u32 = 24;
 /// Files of each sort kept; the least recently written go first.
 const KEPT_FILES: usize = 200;
 /// Larger files are not read (a damaged or foreign file).
@@ -49,6 +49,20 @@ pub(in crate::app) struct Correction {
 
 pub(in crate::app) type Corrections = HashMap<String, Correction>;
 
+/// A link the reader added or removed by hand.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::app) enum ManualLink {
+    /// The item `from` mentions the item `to` (ids of items).
+    Added { from: String, to: String },
+    /// The mention the key names is no link (see `mention_key`).
+    Removed { mention: String },
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct StoredLinks {
+    links: Vec<ManualLink>,
+}
+
 #[derive(Serialize, Deserialize, Default)]
 struct StoredCorrections {
     items: Corrections,
@@ -71,6 +85,33 @@ pub(super) fn load_corrections(document: &Path) -> Corrections {
     directory()
         .map(|directory| load_corrections_from(&directory, document))
         .unwrap_or_default()
+}
+
+pub(super) fn load_links(document: &Path) -> Vec<ManualLink> {
+    directory()
+        .and_then(|directory| {
+            let name = file_name("lnk", document, None)?;
+            read_json::<StoredLinks>(&directory.join(name))
+        })
+        .map(|stored| stored.links)
+        .unwrap_or_default()
+}
+
+pub(super) fn save_links(document: &Path, links: &[ManualLink]) {
+    let Some(directory) = directory() else {
+        return;
+    };
+    let Some(name) = file_name("lnk", document, None) else {
+        return;
+    };
+    // A failed write only means the links are lost with the session.
+    let _ = write_json(
+        &directory,
+        &name,
+        &StoredLinks {
+            links: links.to_vec(),
+        },
+    );
 }
 
 pub(super) fn save_corrections(document: &Path, corrections: &Corrections) {
@@ -231,6 +272,7 @@ mod tests {
             method: Method::ExplicitLabel,
             evidence: "Theorem 2.1. Every".to_owned(),
             depth: 0,
+            open_end: false,
         }
     }
 

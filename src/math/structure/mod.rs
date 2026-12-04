@@ -11,19 +11,22 @@ mod graph;
 mod labels;
 mod pagination;
 mod references;
+mod symbols;
 
 pub use self::contents::{place, ContentsEntry};
 pub use self::detector::{detect_page, has_text};
 pub use self::graph::{Basis, Citation, Graph, Loc, PageView, Resolution, Spot};
+pub use self::labels::fold_with_origin;
 #[cfg(test)]
 pub use self::pagination::NumberKind;
 pub use self::pagination::{infer_labels, printed_numbers, PrintedNumber};
 pub use self::references::{
-    find_references, is_chapter_label, settle_captions, PageReferences, Target,
+    find_references, is_chapter_label, settle_captions, PageReferences, Reference, Target,
 };
+pub use self::symbols::SymbolNote;
 
 #[cfg(test)]
-pub use self::references::Caption;
+pub use self::references::{Caption, EquationLabel};
 
 use serde::{Deserialize, Serialize};
 
@@ -118,6 +121,10 @@ pub struct MathItem {
     pub evidence: String,
     /// Nesting of a section (0 for a chapter, 1 for "2.", 2 for "2.3").
     pub depth: u8,
+    /// The statement reaches the foot of the page with its sentence unfinished:
+    /// it goes on at the head of the next page.
+    #[serde(default)]
+    pub open_end: bool,
 }
 
 impl MathItem {

@@ -7,18 +7,23 @@
 //! view, only the pages near the reading position are read, unless the reader
 //! asked for the whole document to be read while idle.
 
-use crate::app::structure_store::{self, Correction, Corrections, StoredPage};
+use crate::app::structure_store::{self, Correction, Corrections, ManualLink, StoredPage};
 use crate::app::*;
 use crate::math::structure::{
-    Confidence, Graph, Kind, MathItem, Method, PageReferences, PageView, Spot,
+    Confidence, Graph, Kind, Loc, MathItem, Method, PageReferences, PageView, Reference, Spot,
 };
 use std::collections::HashSet;
 use std::path::Path;
 
-/// Pages asked for per frame at most; the worker's background queue is small.
-const PAGES_PER_FRAME: usize = 2;
-/// Pages outstanding at once.
-const MAX_OUTSTANDING: usize = 3;
+/// Pages asked for per frame, pages outstanding at once, and the pause between
+/// two requests, by workload. The worker's background queue is small.
+fn workload_limits(workload: AnalysisWorkload) -> (usize, usize, Duration) {
+    match workload {
+        AnalysisWorkload::Low => (1, 1, Duration::from_millis(60)),
+        AnalysisWorkload::Normal => (2, 3, Duration::ZERO),
+        AnalysisWorkload::High => (4, 4, Duration::ZERO),
+    }
+}
 /// A section label on this many pages is a running head.
 const RUNNING_HEAD_PAGES: usize = 3;
 /// A stretch of this many pages or more with no bookmark is filled with the
@@ -40,8 +45,50 @@ enum PageStructure {
     Items(Vec<MathItem>),
 }
 
+/// Whether the reading of a document's pages goes on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Run {
+    #[default]
+    Going,
+    /// Stopped by the reader; the pages already asked for still arrive.
+    Paused,
+    /// Stopped by the reader; the pages asked for are forgotten.
+    Cancelled,
+}
+
+/// Where the reading of a document stands, for the Structure view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum AnalysisStatus {
+    NotRead,
+    Reading,
+    Paused,
+    Cancelled,
+    /// Some pages are read and none is being read now.
+    Partly,
+    Ready,
+    /// Read, with weak matches the reader has not checked.
+    NeedsReview,
+}
+
+impl AnalysisStatus {
+    pub(in crate::app) fn label(self) -> &'static str {
+        match self {
+            Self::NotRead => "Not read",
+            Self::Reading => "Reading",
+            Self::Paused => "Paused",
+            Self::Cancelled => "Cancelled",
+            Self::Partly => "Partly read",
+            Self::Ready => "Ready",
+            Self::NeedsReview => "Needs review",
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct DocumentStructure {
+    run: Run,
+    /// The reader asked for this document to be read (matters when analysis is manual).
+    started: bool,
     pages: Vec<PageStructure>,
     /// What each page refers to, parallel to `pages`.
     references: Vec<PageReferences>,
@@ -51,6 +98,8 @@ struct DocumentStructure {
     graph_stale: bool,
     graph_built: Option<Instant>,
     corrections: Corrections,
+    /// Links the reader added or removed by hand.
+    links: Vec<ManualLink>,
     /// The stored index and corrections were looked for.
     restored: bool,
     /// Pages read since the last write.
@@ -167,27 +216,85 @@ impl DocumentStructure {
     }
 }
 
+/// A stretch of pages named by the heading that opens it.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::app) struct Chapter {
+    pub label: String,
+    /// The first page, and one past the last.
+    pub from: usize,
+    pub to: usize,
+}
+
 /// What the Structure list shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(in crate::app) struct StructureFilter {
     /// Only this kind (by the reader's correction when there is one).
     pub kind: Option<Kind>,
-    /// Weak matches (Low confidence) are listed too.
-    pub candidates: bool,
+    /// Matches less sure than this are not listed. What the reader confirmed
+    /// counts as High.
+    pub min_confidence: Confidence,
     /// Items the reader hid are listed too.
     pub hidden: bool,
+    /// Only what is on the pages of this chapter.
+    pub chapter: Option<Chapter>,
 }
 
 impl Default for StructureFilter {
     fn default() -> Self {
         Self {
             kind: None,
-            candidates: true,
+            min_confidence: Confidence::Low,
             hidden: false,
+            chapter: None,
         }
     }
 }
 
+impl StructureFilter {
+    fn has_page(&self, page: usize) -> bool {
+        self.chapter
+            .as_ref()
+            .is_none_or(|chapter| (chapter.from..chapter.to).contains(&page))
+    }
+}
+
+/// What the map window draws.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::app) enum MapView {
+    /// The links of the chosen item.
+    #[default]
+    Local,
+    /// The links of the chapter the chosen item is in, to the other chapters.
+    Chapter,
+    /// The links between all the chapters.
+    Document,
+}
+
+/// What the Structure view lists.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::app) enum StructureTab {
+    #[default]
+    Statements,
+    Equations,
+    Symbols,
+}
+
+/// A symbol of the document: all its uses, and its first meaning.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::app) struct SymbolRow {
+    pub symbol: String,
+    pub uses: u32,
+    pub meaning: Option<String>,
+    /// Where the meaning is, or the first use when the text gives none.
+    pub page: usize,
+    pub bounds: [f32; 4],
+}
+
+/// A symbol used fewer times than this, with no meaning stated, is noise.
+const MIN_SYMBOL_USES: u32 = 3;
+
+/// A table runs over this many pages at most.
+const MAX_CONTINUED_PAGES: usize = 3;
 /// Pinned statements per document, at most.
 const MAX_PINS: usize = 4;
 /// While pages are still being read, the relations are rebuilt at most this often.
@@ -209,20 +316,53 @@ pub(in crate::app) struct ItemRef {
     pub index: usize,
 }
 
+/// The document, the pages read and the chapter a list of symbols was made from.
+type SymbolsKey = (PathBuf, usize, Option<Chapter>);
+
+/// A name for a mention that stays the same when the page is read again.
+pub(in crate::app) fn mention_key(mention: &Reference) -> String {
+    format!(
+        "{}|{}|{}|{}",
+        mention.page,
+        (mention.bounds[1] * 200.0).round() as i32,
+        (mention.bounds[0] * 50.0).round() as i32,
+        mention.text
+    )
+}
+
+/// A list kept with what it was made from, to be made again only when that changes.
+struct Cached<K, V> {
+    made_from: K,
+    value: std::rc::Rc<V>,
+}
+
 #[derive(Default)]
 pub(in crate::app) struct StructureState {
     documents: HashMap<PathBuf, DocumentStructure>,
     pub filter: StructureFilter,
+    pub tab: StructureTab,
+    /// The chapters found last, with the document and the pages read then.
+    chapters: Option<Cached<(PathBuf, usize), Vec<Chapter>>>,
+    /// The symbols listed last, with what they were made from: the document,
+    /// the pages read and the chapter.
+    symbols: Option<Cached<SymbolsKey, Vec<SymbolRow>>>,
     /// The item last chosen in the list, drawn on its page: page and bounds.
     pub highlight: Option<(usize, [f32; 4])>,
+    /// The parts of the item drawn on later pages.
+    pub highlight_more: Vec<(usize, [f32; 4])>,
     /// Statements kept on screen while reading on.
     pub pins: Vec<Pin>,
     /// The item whose relations are shown.
     pub selected: Option<ItemRef>,
-    /// The local map of the selected item is open.
+    /// The map window is open.
     pub map_open: bool,
+    pub map_view: MapView,
+    /// The map is shown as a list.
+    pub map_list: bool,
     /// When the reader last did anything (scrolled, moved the mouse, typed).
     last_activity: Option<Instant>,
+    /// When a page was last asked for (the low workload spaces requests).
+    last_request: Option<Instant>,
 }
 
 impl StructureState {
@@ -254,6 +394,7 @@ impl StructureState {
         }
         self.documents.remove(path);
         self.highlight = None;
+        self.highlight_more.clear();
         self.selected = None;
         self.map_open = false;
         self.pins.retain(|pin| pin.path != path);
@@ -272,6 +413,10 @@ impl StructureState {
         let Some(page) = document.pages.get_mut(page_index) else {
             return;
         };
+        // Nobody is waiting for this page (the reading was cancelled).
+        if *page == PageStructure::Unknown {
+            return;
+        }
         if let Some(slot) = document.references.get_mut(page_index) {
             *slot = references;
         }
@@ -298,14 +443,19 @@ impl StructureState {
                 let kind = correction.and_then(|c| c.kind).unwrap_or(item.kind);
                 let hidden = correction.is_some_and(|c| c.hidden);
                 let confirmed = correction.is_some_and(|c| c.confirmed);
-                let candidate = item.confidence == Confidence::Low && !confirmed;
+                let strength = if confirmed {
+                    Confidence::High
+                } else {
+                    item.confidence
+                };
                 // Sections are in the Outline view, not here.
                 if kind == Kind::Section {
                     continue;
                 }
                 if (hidden && !self.filter.hidden)
-                    || (candidate && !self.filter.candidates)
+                    || strength < self.filter.min_confidence
                     || self.filter.kind.is_some_and(|wanted| wanted != kind)
+                    || !self.filter.has_page(page)
                 {
                     continue;
                 }
@@ -313,6 +463,131 @@ impl StructureState {
             }
         }
         found
+    }
+
+    /// The chapters of `path`: the top level of the sections found in the text,
+    /// each with the pages up to the next.
+    pub(in crate::app) fn chapters(&mut self, path: &Path) -> std::rc::Rc<Vec<Chapter>> {
+        let key = (path.to_path_buf(), self.progress(path).0);
+        if let Some(cached) = self
+            .chapters
+            .as_ref()
+            .filter(|cached| cached.made_from == key)
+        {
+            return cached.value.clone();
+        }
+        let value = std::rc::Rc::new(self.read_chapters(path));
+        self.chapters = Some(Cached {
+            made_from: key,
+            value: value.clone(),
+        });
+        value
+    }
+
+    fn read_chapters(&self, path: &Path) -> Vec<Chapter> {
+        let Some(document) = self.documents.get(path) else {
+            return Vec::new();
+        };
+        let contents = self.contents(path);
+        let top = contents
+            .iter()
+            .filter(|entry| entry.page_index.is_some())
+            .map(|entry| entry.depth)
+            .min();
+        let mut chapters: Vec<Chapter> = contents
+            .iter()
+            .filter(|entry| Some(entry.depth) == top)
+            .filter_map(|entry| {
+                Some(Chapter {
+                    label: entry.title.clone(),
+                    from: entry.page_index?,
+                    to: document.pages.len(),
+                })
+            })
+            .collect();
+        chapters.dedup_by_key(|chapter| chapter.from);
+        for at in 1..chapters.len() {
+            chapters[at - 1].to = chapters[at].from.max(chapters[at - 1].from + 1);
+        }
+        chapters
+    }
+
+    /// The numbered equations of `path` on the pages the filter allows, in
+    /// reading order, as a page and the place in that page's list. A plain
+    /// number at the margin that comes back is a list's, and is left out.
+    pub(in crate::app) fn equations(&self, path: &Path) -> Vec<(usize, usize)> {
+        let Some(document) = self.documents.get(path) else {
+            return Vec::new();
+        };
+        let mut plain: HashMap<&str, usize> = HashMap::new();
+        for label in document.references.iter().flat_map(|page| &page.equations) {
+            if label.plain_left {
+                *plain.entry(label.number.as_str()).or_default() += 1;
+            }
+        }
+        let mut found = Vec::new();
+        for (page, references) in document.references.iter().enumerate() {
+            if !self.filter.has_page(page) {
+                continue;
+            }
+            for (index, label) in references.equations.iter().enumerate() {
+                if label.plain_left && plain.get(label.number.as_str()).copied() > Some(1) {
+                    continue;
+                }
+                found.push((page, index));
+            }
+        }
+        found
+    }
+
+    /// The symbols of the pages the filter allows, the most used first.
+    pub(in crate::app) fn symbols(&mut self, path: &Path) -> std::rc::Rc<Vec<SymbolRow>> {
+        let done = self.progress(path).0;
+        let key = (path.to_path_buf(), done, self.filter.chapter.clone());
+        if let Some(cached) = self
+            .symbols
+            .as_ref()
+            .filter(|cached| cached.made_from == key)
+        {
+            return cached.value.clone();
+        }
+        let mut all: HashMap<&str, SymbolRow> = HashMap::new();
+        if let Some(document) = self.documents.get(path) {
+            for (page, references) in document.references.iter().enumerate() {
+                if !self.filter.has_page(page) {
+                    continue;
+                }
+                for note in &references.symbols {
+                    let row = all
+                        .entry(note.symbol.as_str())
+                        .or_insert_with(|| SymbolRow {
+                            symbol: note.symbol.clone(),
+                            uses: 0,
+                            meaning: None,
+                            page,
+                            bounds: note.bounds,
+                        });
+                    row.uses += note.uses;
+                    // The first page that says what it is names the place.
+                    if row.meaning.is_none() && note.meaning.is_some() {
+                        row.meaning.clone_from(&note.meaning);
+                        row.page = page;
+                        row.bounds = note.bounds;
+                    }
+                }
+            }
+        }
+        let mut rows: Vec<SymbolRow> = all
+            .into_values()
+            .filter(|row| row.meaning.is_some() || row.uses >= MIN_SYMBOL_USES)
+            .collect();
+        rows.sort_by(|a, b| b.uses.cmp(&a.uses).then_with(|| a.symbol.cmp(&b.symbol)));
+        let rows = std::rc::Rc::new(rows);
+        self.symbols = Some(Cached {
+            made_from: key,
+            value: rows.clone(),
+        });
+        rows
     }
 
     pub(in crate::app) fn item(&self, path: &Path, at: ItemRef) -> Option<&MathItem> {
@@ -631,6 +906,82 @@ impl StructureState {
         }
     }
 
+    /// The parts of what `spot` names that stand on later pages: the rest of a
+    /// statement that runs over the page, the rest of a table that has its
+    /// caption again ("Table 3 (continued)").
+    pub(in crate::app) fn more_parts(&self, path: &Path, spot: Spot) -> Vec<(usize, [f32; 4])> {
+        match spot {
+            Spot::Item(loc) => {
+                let item = self.item(
+                    path,
+                    ItemRef {
+                        page: loc.page,
+                        index: loc.index,
+                    },
+                );
+                match (item, self.references(path, loc.page + 1)) {
+                    (Some(item), Some(next)) if item.open_end => next
+                        .head
+                        .map(|head| (loc.page + 1, head))
+                        .into_iter()
+                        .collect(),
+                    _ => Vec::new(),
+                }
+            }
+            Spot::Caption { page, index } => {
+                let Some(caption) = self
+                    .references(path, page)
+                    .and_then(|found| found.captions.get(index))
+                else {
+                    return Vec::new();
+                };
+                let mut parts = Vec::new();
+                for next in page + 1..=page + MAX_CONTINUED_PAGES {
+                    let Some(found) = self.references(path, next) else {
+                        break;
+                    };
+                    let Some(again) = found.captions.iter().find(|other| {
+                        other.continued()
+                            && other.target == caption.target
+                            && other.number == caption.number
+                    }) else {
+                        break;
+                    };
+                    parts.push((next, again.bounds));
+                }
+                parts
+            }
+            Spot::Equation { .. } | Spot::Entry { .. } => Vec::new(),
+        }
+    }
+
+    /// `more_parts` of the item or caption that stands at `bounds` on `page`.
+    pub(in crate::app) fn more_at(
+        &self,
+        path: &Path,
+        page: usize,
+        bounds: [f32; 4],
+    ) -> Vec<(usize, [f32; 4])> {
+        let document = match self.documents.get(path) {
+            Some(document) => document,
+            None => return Vec::new(),
+        };
+        if let Some(PageStructure::Items(items)) = document.pages.get(page) {
+            if let Some(index) = items.iter().position(|item| item.bounds == bounds) {
+                return self.more_parts(path, Spot::Item(Loc { page, index }));
+            }
+        }
+        match document.references.get(page) {
+            Some(found) => found
+                .captions
+                .iter()
+                .position(|caption| caption.bounds == bounds)
+                .map(|index| self.more_parts(path, Spot::Caption { page, index }))
+                .unwrap_or_default(),
+            None => Vec::new(),
+        }
+    }
+
     /// What the document has at about `top` (a share of the page from the
     /// top) on `page`: the statement, entry of the references or numbered
     /// equation that starts there, for a link of the PDF that names a height.
@@ -758,6 +1109,140 @@ impl StructureState {
         structure_store::save_corrections(path, &document.corrections);
     }
 
+    /// The links added or removed by hand in `path`.
+    pub(in crate::app) fn links(&self, path: &Path) -> &[ManualLink] {
+        self.documents
+            .get(path)
+            .map_or(&[], |document| document.links.as_slice())
+    }
+
+    /// Whether the reader removed the link the mention makes.
+    pub(in crate::app) fn mention_removed(&self, path: &Path, mention: &Reference) -> bool {
+        let key = mention_key(mention);
+        self.links(path)
+            .iter()
+            .any(|link| matches!(link, ManualLink::Removed { mention } if *mention == key))
+    }
+
+    /// Adds `link`, or takes away the one that cancels it; saved at once.
+    pub(in crate::app) fn change_link(&mut self, path: &Path, link: ManualLink, on: bool) {
+        let Some(document) = self.documents.get_mut(path) else {
+            return;
+        };
+        document.links.retain(|known| *known != link);
+        if on {
+            document.links.push(link);
+        }
+        structure_store::save_links(path, &document.links);
+    }
+
+    /// The place of the item with this id, when it is in the pages read.
+    pub(in crate::app) fn item_by_id(&self, path: &Path, id: &str) -> Option<ItemRef> {
+        let document = self.documents.get(path)?;
+        document
+            .pages
+            .iter()
+            .enumerate()
+            .find_map(|(page, entry)| match entry {
+                PageStructure::Items(items) => items
+                    .iter()
+                    .position(|item| item.id() == id)
+                    .map(|index| ItemRef { page, index }),
+                _ => None,
+            })
+    }
+
+    /// Stops asking for pages; those already asked for still arrive.
+    pub(in crate::app) fn pause(&mut self, path: &Path) {
+        if let Some(document) = self.documents.get_mut(path) {
+            document.run = Run::Paused;
+        }
+    }
+
+    /// Stops asking for pages and forgets those asked for.
+    pub(in crate::app) fn cancel(&mut self, path: &Path) {
+        self.forget_outstanding(path);
+        if let Some(document) = self.documents.get_mut(path) {
+            document.run = Run::Cancelled;
+        }
+    }
+
+    /// Goes on reading after a pause or a cancel, or starts when analysis is manual.
+    pub(in crate::app) fn resume(&mut self, path: &Path) {
+        if let Some(document) = self.documents.get_mut(path) {
+            document.run = Run::Going;
+            document.started = true;
+        }
+    }
+
+    /// Reads every page again; the reader's corrections are kept.
+    pub(in crate::app) fn restart(&mut self, path: &Path) {
+        if let Some(document) = self.documents.get_mut(path) {
+            let count = document.pages.len();
+            document.pages = vec![PageStructure::Unknown; count];
+            document.references = vec![PageReferences::default(); count];
+            document.graph = None;
+            document.graph_stale = false;
+            document.unsaved = true;
+        }
+        self.highlight = None;
+        self.highlight_more.clear();
+        self.selected = None;
+        self.resume(path);
+    }
+
+    /// Whether pages of `path` may be asked for now.
+    fn may_read(&self, path: &Path, manual: bool) -> bool {
+        self.documents
+            .get(path)
+            .is_none_or(|document| document.run == Run::Going && (!manual || document.started))
+    }
+
+    /// Where the reading of `path` stands. `active` is whether pages are being
+    /// asked for now; `waiting` whether pages near the reading position remain.
+    pub(in crate::app) fn status(
+        &self,
+        path: &Path,
+        active: bool,
+        waiting: bool,
+    ) -> AnalysisStatus {
+        let Some(document) = self.documents.get(path) else {
+            return AnalysisStatus::NotRead;
+        };
+        if document.pages.is_empty() {
+            return AnalysisStatus::NotRead;
+        }
+        if !document.pending() {
+            let unchecked = document.pages.iter().any(|page| match page {
+                PageStructure::Items(items) => items.iter().any(|item| {
+                    let correction = document.corrections.get(&item.id());
+                    item.kind != Kind::Section
+                        && item.confidence == Confidence::Low
+                        && !correction.is_some_and(|c| c.confirmed || c.hidden)
+                }),
+                _ => false,
+            });
+            return if unchecked {
+                AnalysisStatus::NeedsReview
+            } else {
+                AnalysisStatus::Ready
+            };
+        }
+        match document.run {
+            Run::Paused => AnalysisStatus::Paused,
+            Run::Cancelled => AnalysisStatus::Cancelled,
+            Run::Going if active && waiting => AnalysisStatus::Reading,
+            Run::Going => {
+                let (done, _) = self.progress(path);
+                if done == 0 {
+                    AnalysisStatus::NotRead
+                } else {
+                    AnalysisStatus::Partly
+                }
+            }
+        }
+    }
+
     /// Pages read and pages to read, for the list's footer.
     pub(in crate::app) fn progress(&self, path: &Path) -> (usize, usize) {
         self.documents.get(path).map_or((0, 0), |document| {
@@ -863,6 +1348,8 @@ impl DdPdfApp {
             self.refresh_printed_labels();
         }
         let reach = self.structure_reach();
+        let manual = self.settings.analysis_manual;
+        let (per_frame, outstanding_limit, gap) = workload_limits(self.settings.analysis_workload);
         let (Some(path), Some(worker)) = (self.document_path.clone(), self.worker.as_ref()) else {
             return;
         };
@@ -873,6 +1360,7 @@ impl DdPdfApp {
         if !document.restored {
             document.restored = true;
             document.corrections = structure_store::load_corrections(&path);
+            document.links = structure_store::load_links(&path);
             if let Some((stored, references)) = structure_store::load_index(&path, page_count) {
                 document.references = references;
                 // The numbers printed on the pages were stored with them.
@@ -900,12 +1388,23 @@ impl DdPdfApp {
         {
             document.flush(&path);
         }
+        if document.run != Run::Going || (manual && !document.started) {
+            return;
+        }
+        if gap > Duration::ZERO
+            && self
+                .structure
+                .last_request
+                .is_some_and(|at| at.elapsed() < gap)
+        {
+            return;
+        }
         let outstanding = document
             .pages
             .iter()
             .filter(|page| **page == PageStructure::Requested)
             .count();
-        let mut budget = PAGES_PER_FRAME.min(MAX_OUTSTANDING.saturating_sub(outstanding));
+        let mut budget = per_frame.min(outstanding_limit.saturating_sub(outstanding));
         // Outwards from the reading position: the page, the next, the previous, ...
         for distance in 0..=reach.min(page_count) {
             if budget == 0 {
@@ -923,6 +1422,7 @@ impl DdPdfApp {
                     return;
                 }
                 document.pages[page] = PageStructure::Requested;
+                self.structure.last_request = Some(Instant::now());
                 budget -= 1;
             }
         }
@@ -937,10 +1437,27 @@ impl DdPdfApp {
             && self
                 .document_path
                 .as_ref()
+                .is_some_and(|path| self.structure.may_read(path, self.settings.analysis_manual))
+            && self
+                .document_path
+                .as_ref()
                 .and_then(|path| self.structure.documents.get(path))
                 .is_none_or(|document| {
                     document.pending_within(self.page_index, self.structure_reach())
                 })
+    }
+
+    /// Where the reading of the open document stands.
+    pub(in crate::app) fn analysis_status(&self) -> AnalysisStatus {
+        let Some(path) = self.document_path.as_ref() else {
+            return AnalysisStatus::NotRead;
+        };
+        let active = self.reading_structure()
+            && self.structure.may_read(path, self.settings.analysis_manual);
+        let waiting = self.structure.documents.get(path).is_some_and(|document| {
+            document.pending_within(self.page_index, self.structure_reach())
+        });
+        self.structure.status(path, active, waiting)
     }
 
     pub(in crate::app) fn record_structure(
@@ -973,6 +1490,7 @@ mod tests {
             method: Method::ExplicitLabel,
             evidence: String::new(),
             depth: 0,
+            open_end: false,
         }
     }
 
@@ -986,6 +1504,63 @@ mod tests {
             },
         );
         state
+    }
+
+    #[test]
+    fn what_goes_on_overleaf_is_a_part_of_the_object() {
+        use crate::math::structure::{Caption, Loc, Spot, Target};
+        let path = Path::new("paper.pdf");
+        let mut open = item(Kind::Theorem, 0, 0.8, Confidence::High);
+        open.bounds = [0.1, 0.8, 0.9, 0.93];
+        open.open_end = true;
+        let closed = item(Kind::Lemma, 0, 0.3, Confidence::High);
+        let mut state = state_with(
+            path,
+            vec![
+                PageStructure::Items(vec![closed, open.clone()]),
+                PageStructure::Items(Vec::new()),
+                PageStructure::Items(Vec::new()),
+            ],
+        );
+        let table = |page: u32, text: &str, top: f32| Caption {
+            target: Target::Table,
+            number: "3".to_owned(),
+            page,
+            bounds: [0.1, top, 0.9, top + 0.3],
+            text: text.to_owned(),
+            above: [0.1, top, 0.9, top + 0.3],
+            below: [0.1, top, 0.9, top + 0.3],
+            object_below: false,
+            weak: false,
+            sure: false,
+        };
+        let document = state.documents.get_mut(path).expect("document");
+        document.references = vec![
+            PageReferences {
+                captions: vec![table(0, "Table 3. Values", 0.5)],
+                ..PageReferences::default()
+            },
+            PageReferences {
+                head: Some([0.1, 0.06, 0.9, 0.12]),
+                captions: vec![table(1, "Table 3 (continued)", 0.15)],
+                ..PageReferences::default()
+            },
+            PageReferences::default(),
+        ];
+        // The open theorem goes on at the head of the next page; the closed lemma does not.
+        let at = |index| Spot::Item(Loc { page: 0, index });
+        assert!(state.more_parts(path, at(0)).is_empty());
+        assert_eq!(
+            state.more_parts(path, at(1)),
+            vec![(1, [0.1, 0.06, 0.9, 0.12])]
+        );
+        // The table has its caption again overleaf.
+        let parts = state.more_parts(path, Spot::Caption { page: 0, index: 0 });
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].0, 1);
+        // Found again from the box alone, as a link of the PDF is.
+        assert_eq!(state.more_at(path, 0, open.bounds).len(), 1);
+        assert!(state.more_at(path, 0, [0.0, 0.0, 1.0, 1.0]).is_empty());
     }
 
     #[test]
@@ -1070,6 +1645,153 @@ mod tests {
                 ("3 Fields", Some(7), 1),
             ]
         );
+    }
+
+    fn book_of_two_chapters(path: &Path) -> StructureState {
+        let chapter = |page: u32, number: &str| {
+            let mut heading = item(Kind::Section, page, 0.1, Confidence::High);
+            heading.number = Some(number.to_owned());
+            heading.label = format!("{number}. Chapter {number}");
+            heading
+        };
+        let mut state = state_with(
+            path,
+            vec![
+                PageStructure::Items(vec![
+                    chapter(0, "1"),
+                    item(Kind::Theorem, 0, 0.4, Confidence::High),
+                ]),
+                PageStructure::Items(vec![item(Kind::Lemma, 1, 0.2, Confidence::Low)]),
+                PageStructure::Unreadable,
+                PageStructure::Items(vec![
+                    chapter(3, "2"),
+                    item(Kind::Proof, 3, 0.4, Confidence::Medium),
+                ]),
+                PageStructure::Items(vec![item(Kind::Example, 4, 0.2, Confidence::High)]),
+            ],
+        );
+        let document = state.documents.get_mut(path).expect("document");
+        document.references = vec![PageReferences::default(); 5];
+        state
+    }
+
+    #[test]
+    fn chapters_are_the_top_headings_and_filter_every_list() {
+        let path = Path::new("book.pdf");
+        let mut state = book_of_two_chapters(path);
+        let chapters = state.chapters(path);
+        let ranges: Vec<(usize, usize)> = chapters
+            .iter()
+            .map(|chapter| (chapter.from, chapter.to))
+            .collect();
+        assert_eq!(ranges, vec![(0, 3), (3, 5)]);
+        assert_eq!(state.visible(path).len(), 4);
+        state.filter.chapter = chapters.get(1).cloned();
+        assert_eq!(
+            state.visible(path),
+            vec![ItemRef { page: 3, index: 1 }, ItemRef { page: 4, index: 0 }]
+        );
+        assert_eq!(state.chapters(Path::new("other.pdf")).len(), 0);
+    }
+
+    #[test]
+    fn a_confirmed_match_passes_the_confidence_filter() {
+        let path = Path::new("book.pdf");
+        let mut state = book_of_two_chapters(path);
+        state.filter.min_confidence = Confidence::High;
+        // Only the sure ones: the theorem and the example.
+        assert_eq!(state.visible(path).len(), 2);
+        let lemma = item(Kind::Lemma, 1, 0.2, Confidence::Low);
+        state.correct(path, &lemma, |entry| entry.confirmed = true);
+        assert_eq!(state.visible(path).len(), 3);
+    }
+
+    #[test]
+    fn equations_are_listed_except_the_numbers_of_lists() {
+        use crate::math::structure::EquationLabel;
+        let label = |number: &str, page: u32, plain_left: bool| EquationLabel {
+            number: number.to_owned(),
+            page,
+            bounds: [0.1, 0.5, 0.9, 0.55],
+            text: "x = 1".to_owned(),
+            plain_left,
+        };
+        let path = Path::new("book.pdf");
+        let mut state = book_of_two_chapters(path);
+        let document = state.documents.get_mut(path).expect("document");
+        document.references[0].equations = vec![label("1.1", 0, false), label("1", 0, true)];
+        document.references[3].equations = vec![label("1", 3, true), label("2.1", 3, false)];
+        // The plain "1" comes back on two pages: a list's.
+        assert_eq!(state.equations(path), vec![(0, 0), (3, 1)]);
+        let chapters = state.chapters(path);
+        state.filter.chapter = chapters.first().cloned();
+        assert_eq!(state.equations(path), vec![(0, 0)]);
+    }
+
+    #[test]
+    fn a_link_added_or_removed_by_hand_stays_until_it_is_undone() {
+        let path = Path::new("book.pdf");
+        let mut state = book_of_two_chapters(path);
+        let mention = Reference {
+            target: crate::math::structure::Target::Statement(Kind::Lemma),
+            number: "1".to_owned(),
+            page: 1,
+            bounds: [0.2, 0.4, 0.3, 0.42],
+            text: "Lemma 1".to_owned(),
+            context: String::new(),
+            relative: None,
+        };
+        assert!(!state.mention_removed(path, &mention));
+        let removed = ManualLink::Removed {
+            mention: mention_key(&mention),
+        };
+        state.change_link(path, removed.clone(), true);
+        state.change_link(path, removed.clone(), true);
+        assert!(state.mention_removed(path, &mention));
+        assert_eq!(state.links(path).len(), 1);
+        // The same words at another place are another mention.
+        let mut elsewhere = mention.clone();
+        elsewhere.bounds = [0.2, 0.8, 0.3, 0.82];
+        assert!(!state.mention_removed(path, &elsewhere));
+        state.change_link(path, removed, false);
+        assert!(!state.mention_removed(path, &mention));
+        // An item is found again by its id.
+        let theorem = item(Kind::Theorem, 0, 0.4, Confidence::High);
+        assert_eq!(
+            state.item_by_id(path, &theorem.id()),
+            Some(ItemRef { page: 0, index: 1 })
+        );
+        assert_eq!(state.item_by_id(path, "nothing"), None);
+    }
+
+    #[test]
+    fn symbols_add_their_uses_and_keep_the_first_meaning() {
+        use crate::math::structure::SymbolNote;
+        let note = |symbol: &str, uses: u32, meaning: Option<&str>, y: f32| SymbolNote {
+            symbol: symbol.to_owned(),
+            uses,
+            meaning: meaning.map(str::to_owned),
+            bounds: [0.1, y, 0.9, y + 0.02],
+        };
+        let path = Path::new("book.pdf");
+        let mut state = book_of_two_chapters(path);
+        let document = state.documents.get_mut(path).expect("document");
+        document.references[0].symbols = vec![note("G", 2, None, 0.2), note("x", 1, None, 0.3)];
+        document.references[1].symbols = vec![note("G", 3, Some("a group"), 0.6)];
+        document.references[3].symbols = vec![note("G", 1, Some("a graph"), 0.5)];
+        let rows = state.symbols(path);
+        // "x" is used once and means nothing stated: noise.
+        assert_eq!(rows.len(), 1);
+        let g = &rows[0];
+        assert_eq!(
+            (g.uses, g.meaning.as_deref(), g.page),
+            (6, Some("a group"), 1)
+        );
+        // Within the second chapter the meaning is that chapter's own.
+        let chapters = state.chapters(path);
+        state.filter.chapter = chapters.get(1).cloned();
+        let rows = state.symbols(path);
+        assert_eq!(rows[0].meaning.as_deref(), Some("a graph"));
     }
 
     #[test]
@@ -1186,7 +1908,7 @@ mod tests {
             ],
         );
         assert_eq!(state.visible(path).len(), 3);
-        state.filter.candidates = false;
+        state.filter.min_confidence = Confidence::Medium;
         assert_eq!(state.visible(path).len(), 2);
         state.filter.kind = Some(Kind::Lemma);
         assert_eq!(state.visible(path), vec![ItemRef { page: 3, index: 0 }]);
@@ -1219,7 +1941,7 @@ mod tests {
                     confirmed: true,
                 },
             );
-        state.filter.candidates = false;
+        state.filter.min_confidence = Confidence::Medium;
         // Confirmed, so it stays although its confidence is low, now as a remark.
         state.filter.kind = Some(Kind::Remark);
         assert_eq!(state.visible(path), vec![ItemRef { page: 0, index: 1 }]);
@@ -1292,10 +2014,65 @@ mod tests {
     }
 
     #[test]
+    fn a_cancelled_reading_forgets_its_requests_and_ignores_their_answers() {
+        let path = Path::new("book.pdf");
+        let mut state = state_with(path, vec![PageStructure::Requested, PageStructure::Unknown]);
+        state.cancel(path);
+        assert_eq!(state.documents[path].pages[0], PageStructure::Unknown);
+        assert!(!state.may_read(path, false));
+        // The answer of the request that was already on its way is dropped.
+        state.record(path, 0, None, PageReferences::default());
+        assert_eq!(state.progress(path), (0, 2));
+        state.resume(path);
+        assert!(state.may_read(path, false));
+    }
+
+    #[test]
+    fn a_pause_keeps_the_answers_still_on_their_way() {
+        let path = Path::new("book.pdf");
+        let mut state = state_with(path, vec![PageStructure::Requested, PageStructure::Unknown]);
+        state.pause(path);
+        state.record(path, 0, None, PageReferences::default());
+        assert_eq!(state.progress(path), (1, 2));
+        assert_eq!(state.status(path, true, true), AnalysisStatus::Paused);
+    }
+
+    #[test]
+    fn manual_analysis_waits_for_the_reader_and_restart_reads_again() {
+        let path = Path::new("book.pdf");
+        let mut state = state_with(path, vec![PageStructure::Unknown; 3]);
+        assert!(state.may_read(path, false));
+        assert!(!state.may_read(path, true));
+        assert_eq!(state.status(path, false, true), AnalysisStatus::NotRead);
+        state.resume(path);
+        assert!(state.may_read(path, true));
+        assert_eq!(state.status(path, true, true), AnalysisStatus::Reading);
+        state.record(path, 0, None, PageReferences::default());
+        // Not recorded: page 0 was never asked for.
+        assert_eq!(state.progress(path), (0, 3));
+        let document = state.documents.get_mut(path).expect("document");
+        document.pages = vec![PageStructure::Unreadable; 3];
+        assert_eq!(state.status(path, true, false), AnalysisStatus::Ready);
+        state.restart(path);
+        assert_eq!(state.progress(path), (0, 3));
+        assert_eq!(state.status(path, false, true), AnalysisStatus::NotRead);
+    }
+
+    #[test]
+    fn weak_matches_nobody_checked_ask_for_a_review() {
+        let path = Path::new("book.pdf");
+        let weak = item(Kind::Proof, 0, 0.4, Confidence::Low);
+        let mut state = state_with(path, vec![PageStructure::Items(vec![weak.clone()])]);
+        assert_eq!(state.status(path, true, false), AnalysisStatus::NeedsReview);
+        state.correct(path, &weak, |entry| entry.confirmed = true);
+        assert_eq!(state.status(path, true, false), AnalysisStatus::Ready);
+    }
+
+    #[test]
     fn the_numbers_printed_on_the_pages_read_name_all_the_pages() {
         use crate::math::structure::{NumberKind, PrintedNumber};
         let path = Path::new("book.pdf");
-        let mut state = state_with(path, vec![PageStructure::Unknown; 10]);
+        let mut state = state_with(path, vec![PageStructure::Requested; 10]);
         state
             .documents
             .get_mut(path)
@@ -1341,6 +2118,7 @@ mod tests {
             method: Method::NumberedHeading,
             evidence: String::new(),
             depth,
+            open_end: false,
         };
         let pages = vec![
             PageStructure::Items(vec![

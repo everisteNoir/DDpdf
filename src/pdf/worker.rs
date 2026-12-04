@@ -355,6 +355,7 @@ pub(super) fn worker_main(
         request_rx,
         background_rx,
         wake_rx,
+        analysis: AnalysisPool::spawn(&event_tx, analysis_thread_count()),
         event_tx,
     };
 
@@ -403,6 +404,78 @@ struct WorkerQueues {
     background_rx: Receiver<Request>,
     wake_rx: Receiver<()>,
     event_tx: EventSender,
+    analysis: AnalysisPool,
+}
+
+/// Threads that find the structure of pages the worker has read the text of.
+///
+/// Reading the text takes the engine and stays on the worker thread; deciding
+/// what the text holds needs only the text, so it goes to these threads and the
+/// worker is free for rendering at once.
+struct AnalysisPool {
+    jobs: Sender<AnalysisJob>,
+}
+
+struct AnalysisJob {
+    generation: u64,
+    page_index: usize,
+    page: crate::math::ExtractedPage,
+}
+
+/// Environment variable that sets the number of analysis threads.
+const ANALYSIS_THREADS_ENV_VAR: &str = "DDPDF_ANALYSIS_THREADS";
+/// Most analysis threads by default: rendering uses the other cores.
+const MAX_ANALYSIS_THREADS: usize = 2;
+
+fn analysis_thread_count() -> usize {
+    let requested = std::env::var(ANALYSIS_THREADS_ENV_VAR)
+        .ok()
+        .and_then(|value| value.trim().parse::<usize>().ok());
+    let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
+    requested.unwrap_or_else(|| cores.saturating_sub(1).clamp(1, MAX_ANALYSIS_THREADS))
+}
+
+/// The structure of one page and what it refers to.
+fn analyse_page(
+    page: &crate::math::ExtractedPage,
+) -> (
+    Option<Vec<crate::math::structure::MathItem>>,
+    crate::math::structure::PageReferences,
+) {
+    let items = crate::math::structure::detect_page(page);
+    let references = crate::math::structure::find_references(page, &items);
+    (Some(items), references)
+}
+
+impl AnalysisPool {
+    fn spawn(event_tx: &EventSender, threads: usize) -> Self {
+        let (jobs, queue) = mpsc::channel::<AnalysisJob>();
+        let queue = Arc::new(std::sync::Mutex::new(queue));
+        for number in 0..threads {
+            let (queue, event_tx) = (Arc::clone(&queue), event_tx.clone());
+            let _ = thread::Builder::new()
+                .name(format!("ddpdf-analysis-{number}"))
+                .spawn(move || loop {
+                    let job = match queue.lock() {
+                        Ok(queue) => queue.recv(),
+                        Err(_) => return,
+                    };
+                    let Ok(job) = job else {
+                        return;
+                    };
+                    let (items, references) = analyse_page(&job.page);
+                    if !event_tx.send(PdfEvent::StructureExtracted {
+                        generation: job.generation,
+                        page_index: job.page_index,
+                        items,
+                        references,
+                    }) {
+                        return;
+                    }
+                });
+        }
+        Self { jobs }
+    }
 }
 
 impl WorkerQueues {
@@ -515,21 +588,36 @@ impl WorkerQueues {
                 page_index,
             } => {
                 // A page with no text of its own (a scan) is not read at all.
-                let (items, references) = document
+                match document
                     .extract_page(page_index)
                     .filter(crate::math::structure::has_text)
-                    .map(|page| {
-                        let items = crate::math::structure::detect_page(&page);
-                        let references = crate::math::structure::find_references(&page, &items);
-                        (Some(items), references)
-                    })
-                    .unwrap_or_default();
-                let _ = event_tx.send(PdfEvent::StructureExtracted {
-                    generation,
-                    page_index,
-                    items,
-                    references,
-                });
+                {
+                    Some(page) => {
+                        // The pool decides what the text holds; if it is gone,
+                        // this thread does.
+                        if let Err(failed) = self.analysis.jobs.send(AnalysisJob {
+                            generation,
+                            page_index,
+                            page,
+                        }) {
+                            let (items, references) = analyse_page(&failed.0.page);
+                            let _ = event_tx.send(PdfEvent::StructureExtracted {
+                                generation,
+                                page_index,
+                                items,
+                                references,
+                            });
+                        }
+                    }
+                    None => {
+                        let _ = event_tx.send(PdfEvent::StructureExtracted {
+                            generation,
+                            page_index,
+                            items: None,
+                            references: Default::default(),
+                        });
+                    }
+                }
             }
             Request::LoadSignatures { generation } => {
                 let signatures = document.signatures();
