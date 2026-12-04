@@ -303,8 +303,9 @@ Structure index, formula search, notes with anchors, explicit references with a 
 
 A static page that opens a PDF in the browser, with only recolouring (the colour modes of the app) and simple text search. Nothing is uploaded: the file is read, drawn and searched in the browser. It must not change the desktop app.
 
-- [ ] Prototype apart from the app: a separate crate (not a member of the app's workspace, so `Cargo.lock` and the app's build do not move) that opens a PDF with Hayro, draws a page, recolours it and searches its text, built for `wasm32-unknown-unknown`.
-- [ ] Measure before committing: size of the `.wasm` (gzip), time to the first page, time per page, and memory on a large document, in a desktop and a phone browser.
+- [x] Prototype apart from the app (`web/proto`, driven from Node.js): a separate crate (not a member of the app's workspace, so `Cargo.lock` and the app's build do not move) that opens a PDF with Hayro, draws a page, recolours it and searches its text, built for `wasm32-unknown-unknown`.
+- [~] Measure before committing: size of the `.wasm` (gzip), time to the first page, time per page, and memory on a large document, in a desktop and a phone browser.
+  - Measured in Node.js (single thread, `opt-level = "s"`, LTO): `.wasm` 3.9 MB raw, 1.7 MB gzip (Hayro's embedded fonts and cmaps included); instantiate about 15 ms; a 33 MB, 946-page book opens in about 90 ms; first page 35-300 ms, later pages 20-150 ms including the dark recolour at 900 px; text of a page 2-10 ms; memory 20-105 MiB. Still to do: a real browser, and a phone.
 - [ ] Fonts: the app replaces fonts that are not embedded with the system's; a browser cannot list them, so decide on a small bundled fallback set (and its size and licences).
 - [ ] If the numbers are good: split the engine (open, draw, recolour, extract text, search) into a crate with no egui and no operating system code, used by the app and by the web page. Its own pull request, with the app's tests unchanged.
 - [ ] Web page: open by picker or drop, scroll and zoom, colour mode, search with jump to the result, remembered settings in `localStorage`. No Structure view, notes or Windows features.
