@@ -30,6 +30,9 @@
   #results .where { font-weight: 600; font-size: 12px; color: #335; }
   #results .snip { color: #444; font-size: 12px; margin-top: 2px; }
   .hl { position: absolute; inset: 0; pointer-events: none; }
+  .links { position: absolute; inset: 0; pointer-events: none; }
+  .links a { position: absolute; pointer-events: auto; border-radius: 2px; }
+  .links a:hover { background: rgba(106, 163, 255, .22); outline: 1px solid rgba(106, 163, 255, .8); }
   .mark { position: absolute; background: rgba(255, 208, 0, .38); border-radius: 2px; }
   .mark.now { background: rgba(255, 110, 0, .5); outline: 2px solid #ff6e00; }
   #matchinfo { font-size: 12px; min-width: 4em; }
@@ -42,6 +45,7 @@
 <body>
 <header>
   <button id="open">Open PDF</button>
+  <button id="save" title="Save a copy of this PDF" disabled>Save PDF</button>
   <input id="file" type="file" accept="application/pdf,.pdf" hidden>
   <select id="mode" title="Colour mode">
     <option value="0">Original</option>
@@ -49,6 +53,7 @@
     <option value="2">Warm paper</option>
     <option value="3">Full invert</option>
   </select>
+  <button id="back" title="Back to where you followed a link (Alt+Left)" disabled>◀ Back</button>
   <button id="zoom-out" title="Zoom out">−</button>
   <button id="fit" title="Fit width">Fit</button>
   <button id="zoom-in" title="Zoom in">+</button>

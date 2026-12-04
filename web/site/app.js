@@ -81,7 +81,10 @@ function evict() {
 }
 
 async function pump() {
-  for (const page of visible) ensureHighlights(page);
+  for (const page of visible) {
+    ensureHighlights(page);
+    ensureLinks(page);
+  }
   if (busy) return;
   evict();
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -119,15 +122,23 @@ const observer = new IntersectionObserver(
 );
 
 // ---- opening ------------------------------------------------------------
+let saved = null; // the open file, for the Save button
 async function openBytes(bytes, name) {
   $('status').textContent = 'opening…';
+  // The engine takes the bytes over, so keep the file as a Blob first.
+  const blob = new Blob([bytes], { type: 'application/pdf' });
   const reply = await call('open', { bytes }, [bytes.buffer]);
   if (reply.error) {
     $('status').textContent = reply.error;
     return;
   }
+  saved = { blob, name: /\.pdf$/i.test(name) ? name : `${name}.pdf` };
+  $('save').disabled = false;
   observer.disconnect();
   visible.clear();
+  linkPages.clear();
+  trail.length = 0;
+  $('back').disabled = true;
   $('pages').replaceChildren();
   $('welcome').style.display = 'none';
   sizes = reply.sizes;
@@ -138,6 +149,9 @@ async function openBytes(bytes, name) {
     const layer = document.createElement('div');
     layer.className = 'hl';
     el.appendChild(layer);
+    const links = document.createElement('div');
+    links.className = 'links';
+    el.appendChild(links);
     $('pages').appendChild(el);
     observer.observe(el);
     return el;
@@ -155,6 +169,14 @@ async function openFile(file) {
   openBytes(new Uint8Array(await file.arrayBuffer()), file.name);
 }
 $('open').onclick = () => $('file').click();
+$('save').onclick = () => {
+  if (!saved) return;
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(saved.blob);
+  link.download = saved.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+};
 $('file').onchange = () => $('file').files[0] && openFile($('file').files[0]);
 addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('drop'); });
 addEventListener('dragleave', () => document.body.classList.remove('drop'));
@@ -199,6 +221,46 @@ function goTo(page) {
 $('goto').onchange = () => goTo((parseInt($('goto').value, 10) || 1) - 1);
 $('scroll').addEventListener('scroll', () => { if (pageEls.length) $('goto').value = currentPage() + 1; pump(); }, { passive: true });
 
+// ---- the links the PDF already has -----------------------------------------
+const linkPages = new Set();
+const trail = []; // scroll positions to go back to after following a link
+async function ensureLinks(page) {
+  if (linkPages.has(page)) return;
+  linkPages.add(page);
+  const { links } = await call('links', { page });
+  const layer = pageEls[page] && pageEls[page].querySelector('.links');
+  if (!layer) return;
+  for (const link of links) {
+    const [x0, y0, x1, y1] = link.b;
+    const a = document.createElement('a');
+    a.style.cssText = `left:${x0 * 100}%;top:${y0 * 100}%;width:${(x1 - x0) * 100}%;height:${(y1 - y0) * 100}%`;
+    if (link.u) {
+      a.href = link.u;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.title = link.u;
+    } else {
+      a.href = '#';
+      a.title = `Page ${link.p + 1}`;
+      a.onclick = (e) => { e.preventDefault(); followLink(link.p, link.t); };
+    }
+    layer.appendChild(a);
+  }
+}
+function followLink(page, top) {
+  trail.push($('scroll').scrollTop);
+  $('back').disabled = false;
+  const into = top === undefined ? 0 : top * pageEls[page].offsetHeight;
+  $('scroll').scrollTop = Math.max(0, tops[page] + into - (top === undefined ? 8 : 60));
+}
+function goBack() {
+  if (!trail.length) return;
+  $('scroll').scrollTop = trail.pop();
+  $('back').disabled = !trail.length;
+}
+$('back').onclick = goBack;
+addEventListener('keydown', (e) => { if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); goBack(); } });
+
 // ---- search and highlights ---------------------------------------------
 let query = '';
 let hits = []; // { page, count } in page order
@@ -230,7 +292,7 @@ async function ensureHighlights(page) {
   drawHighlights(page);
 }
 function drawHighlights(page) {
-  const layer = pageEls[page].lastChild;
+  const layer = pageEls[page].querySelector('.hl');
   layer.replaceChildren();
   const [w, h] = sizes[page];
   (marks.get(page) || []).forEach((lines, k) => {
