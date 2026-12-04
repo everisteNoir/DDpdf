@@ -332,7 +332,6 @@ impl DdPdfApp {
         let mut change: Option<(ManualLink, bool)> = None;
         ui.separator();
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(&item.label).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let label = if self.structure.map_open {
                     "Close map"
@@ -342,6 +341,10 @@ impl DdPdfApp {
                 if ui.small_button(label).clicked() {
                     self.structure.map_open = !self.structure.map_open;
                 }
+                // The name gives way to the button when it is long.
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(&item.label).strong()).truncate());
+                });
             });
         });
         egui::ScrollArea::vertical()
@@ -360,35 +363,44 @@ impl DdPdfApp {
                     }
                     let page = self.page_label(link.page);
                     ui.horizontal(|ui| {
-                        let text = egui::RichText::new(&link.title).color(p.text);
-                        let response = ui
-                            .add(
-                                egui::Label::new(text)
-                                    .truncate()
-                                    .sense(egui::Sense::click()),
-                            )
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .on_hover_text(&link.note);
-                        if response.clicked() {
-                            jump = Some(link.target);
-                        }
-                        response.context_menu(|ui| {
-                            if let Some(LinkEdit::Set { link: manual, on }) = &link.edit {
-                                let label = if *on {
-                                    "Bring this link back"
-                                } else {
-                                    "Remove this link"
-                                };
-                                if ui.button(label).clicked() {
-                                    change = Some((manual.clone(), *on));
-                                    ui.close_menu();
-                                }
+                        // The page and the tag stay in view; the title gives way.
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if let Some((tag, color)) = status_tag(&p, link.status) {
+                                ui.label(egui::RichText::new(tag).small().italics().color(color));
                             }
+                            ui.small(format!("p. {page}"));
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    let text = egui::RichText::new(&link.title).color(p.text);
+                                    let response = ui
+                                        .add(
+                                            egui::Label::new(text)
+                                                .truncate()
+                                                .sense(egui::Sense::click()),
+                                        )
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .on_hover_text(&link.note);
+                                    if response.clicked() {
+                                        jump = Some(link.target);
+                                    }
+                                    response.context_menu(|ui| {
+                                        if let Some(LinkEdit::Set { link: manual, on }) = &link.edit
+                                        {
+                                            let label = if *on {
+                                                "Bring this link back"
+                                            } else {
+                                                "Remove this link"
+                                            };
+                                            if ui.button(label).clicked() {
+                                                change = Some((manual.clone(), *on));
+                                                ui.close_menu();
+                                            }
+                                        }
+                                    });
+                                },
+                            );
                         });
-                        ui.small(format!("p. {page}"));
-                        if let Some((tag, color)) = status_tag(&p, link.status) {
-                            ui.label(egui::RichText::new(tag).small().italics().color(color));
-                        }
                     });
                 }
             });
@@ -766,21 +778,27 @@ fn link_list(
             }
             for link in links {
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(link.group.title()).small().weak());
-                    let response = ui
-                        .add(
-                            egui::Label::new(egui::RichText::new(&link.title).color(p.text))
-                                .truncate()
-                                .sense(egui::Sense::click()),
-                        )
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(&link.note);
-                    if response.clicked() {
-                        jump = Some(link.target);
-                    }
-                    if let Some((tag, color)) = status_tag(p, link.status) {
-                        ui.label(egui::RichText::new(tag).small().italics().color(color));
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if let Some((tag, color)) = status_tag(p, link.status) {
+                            ui.label(egui::RichText::new(tag).small().italics().color(color));
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.label(egui::RichText::new(link.group.title()).small().weak());
+                            let response = ui
+                                .add(
+                                    egui::Label::new(
+                                        egui::RichText::new(&link.title).color(p.text),
+                                    )
+                                    .truncate()
+                                    .sense(egui::Sense::click()),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .on_hover_text(&link.note);
+                            if response.clicked() {
+                                jump = Some(link.target);
+                            }
+                        });
+                    });
                 });
             }
         });

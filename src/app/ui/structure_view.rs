@@ -37,7 +37,11 @@ impl DdPdfApp {
             return;
         };
         let p = self.palette();
-        ui.horizontal(|ui| {
+        // The controls of this panel wrap instead of running past its edge: a
+        // row that is too wide would widen everything under it.
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().button_padding.x = 6.0;
+            ui.spacing_mut().item_spacing.x = 3.0;
             for (tab, label) in [
                 (StructureTab::Statements, "Statements"),
                 (StructureTab::Equations, "Equations"),
@@ -80,7 +84,7 @@ impl DdPdfApp {
                 });
         });
         if self.structure.tab == StructureTab::Statements {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let filter = &mut self.structure.filter;
                 egui::ComboBox::from_id_salt("structure_kind")
                     .width(92.0)
