@@ -5,12 +5,14 @@
 //! how sure that is. A guess is never presented as a fact: weak matches are
 //! `Candidate`s that the reader can confirm, correct or hide.
 
+mod contents;
 mod detector;
 mod graph;
 mod labels;
 mod pagination;
 mod references;
 
+pub use self::contents::{place, ContentsEntry};
 pub use self::detector::{detect_page, has_text};
 pub use self::graph::{Basis, Citation, Graph, Loc, PageView, Resolution, Spot};
 #[cfg(test)]

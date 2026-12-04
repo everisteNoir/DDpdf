@@ -457,6 +457,36 @@ impl StructureState {
         found
     }
 
+    /// The table of contents the document prints for itself, as outline
+    /// entries. `labels` is what each page shows as its number; an entry goes
+    /// to the page that shows the number it names. `None` when the text has no
+    /// such table, or too few of its entries can be placed.
+    pub(in crate::app) fn document_contents(
+        &self,
+        path: &Path,
+        labels: &[String],
+    ) -> Option<Vec<OutlineEntry>> {
+        let document = self.documents.get(path)?;
+        let placed = crate::math::structure::place(
+            document.references.iter().flat_map(|page| &page.contents),
+            labels,
+        )?;
+        Some(
+            placed
+                .into_iter()
+                .map(|found| OutlineEntry {
+                    title: if found.entry.number.is_empty() {
+                        found.entry.title.clone()
+                    } else {
+                        format!("{} {}", found.entry.number, found.entry.title)
+                    },
+                    page_index: found.page,
+                    depth: usize::from(found.entry.depth),
+                })
+                .collect(),
+        )
+    }
+
     /// The bookmarks of a document, made fuller with what the text says: a
     /// bookmark gets the number its heading has ("Giới thiệu" → "1.1. Giới
     /// thiệu"), and a long stretch of pages with no bookmark gets the sections
@@ -703,6 +733,19 @@ impl DdPdfApp {
             && (self.settings.sidebar_mode == SidebarMode::Structure
                 || (self.settings.sidebar_mode == SidebarMode::Outline
                     && self.details_loaded_mask & DETAILS_OUTLINE != 0))
+    }
+
+    /// The document's own table of contents, when its page numbers can be
+    /// told: what each page shows is the number its entries name.
+    pub(in crate::app) fn printed_contents(&self) -> Option<Vec<OutlineEntry>> {
+        let path = self.document_path.as_ref()?;
+        if !self.pdf_names_pages && !self.printed_labels.iter().any(Option::is_some) {
+            return None;
+        }
+        let labels: Vec<String> = (0..self.page_count)
+            .map(|page| self.page_label(page))
+            .collect();
+        self.structure.document_contents(path, &labels)
     }
 
     /// The PDF names no pages, so what each page prints is read from the text

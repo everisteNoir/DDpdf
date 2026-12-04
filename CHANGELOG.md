@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Contents from the document's own table of contents.** A PDF without bookmarks now shows in the Outline the table of contents it prints for itself ("1.2 Simple iteration . . . 17", "Preface vi"), with each entry going to the page that shows the number it names (printed page numbers, page labels or Roman numerals). Only when the text has no such table are the sections found by scanning the pages used, as before.
+- **Fix:** equation numbers at the left margin are found when the equation stands on the same line as its number ("(1.11) H1(Qp, V) = ..."), when the equation is set close beside the number, and when the number stands beside the middle of a display of several lines.
+- `.claude/settings.json` is no longer tracked by git.
+
 ## 1.2.0 — References, notes and contents
 
 ### Bibliography and contents

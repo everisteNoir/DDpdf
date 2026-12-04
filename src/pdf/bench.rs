@@ -432,11 +432,40 @@ fn report_references(
             println!("equation_numbers page={} {}", page + 1, numbers.join(" "));
         }
     }
+    let toc: Vec<(usize, &crate::math::structure::ContentsEntry)> = per_page
+        .iter()
+        .enumerate()
+        .flat_map(|(page, (_, references))| references.contents.iter().map(move |e| (page, e)))
+        .collect();
+    println!("contents_entries={}", toc.len());
+    for (page, entry) in toc.iter().step_by((toc.len() / 8).max(1)) {
+        println!(
+            "contents page={} depth={} {:?} {:?} -> {}",
+            page + 1,
+            entry.depth,
+            entry.number,
+            entry.title,
+            entry.printed
+        );
+    }
     let printed: Vec<&[crate::math::structure::PrintedNumber]> = per_page
         .iter()
         .map(|(_, references)| references.numbers.as_slice())
         .collect();
     let labels = crate::math::structure::infer_labels(&printed);
+    let shown: Vec<String> = labels
+        .iter()
+        .enumerate()
+        .map(|(page, label)| label.clone().unwrap_or_else(|| format!("({})", page + 1)))
+        .collect();
+    match crate::math::structure::place(toc.iter().map(|(_, entry)| *entry), &shown) {
+        Some(placed) => println!(
+            "contents_placed={}/{}",
+            placed.iter().filter(|found| found.page.is_some()).count(),
+            placed.len()
+        ),
+        None => println!("contents_placed=none"),
+    }
     let named = labels.iter().filter(|label| label.is_some()).count();
     let sample: Vec<String> = labels
         .iter()

@@ -67,6 +67,9 @@ pub struct PageReferences {
     /// The numbers the page prints at its head and foot.
     #[serde(default)]
     pub numbers: Vec<super::PrintedNumber>,
+    /// The lines of a table of contents, when the page is one.
+    #[serde(default)]
+    pub contents: Vec<super::ContentsEntry>,
 }
 
 /// Words that introduce a section or a chapter, besides the headings' own.
@@ -159,6 +162,7 @@ pub fn find_references(page: &ExtractedPage, items: &[MathItem]) -> PageReferenc
     let all_lines: Vec<&TextLine> = page.blocks.iter().flat_map(|block| &block.lines).collect();
     found.entries = bibliography_entries(page, &all_lines);
     found.numbers = super::printed_numbers(page);
+    found.contents = super::contents::contents_entries(page, &all_lines);
     let columns = Columns::of(page, &all_lines);
     for block in &page.blocks {
         for line in &block.lines {
@@ -611,7 +615,7 @@ fn citations(
     }
 }
 
-fn has_leader_dots(text: &str) -> bool {
+pub(super) fn has_leader_dots(text: &str) -> bool {
     text.contains(". .") || text.contains("...") || text.contains('…')
 }
 
@@ -921,7 +925,14 @@ fn equation_label(
         return;
     }
     if chars.first() == Some(&'(')
-        && leading_equation_label(page, columns.around(page, line), all_lines, line, &chars, out)
+        && leading_equation_label(
+            page,
+            columns.around(page, line),
+            all_lines,
+            line,
+            &chars,
+            out,
+        )
     {
         return;
     }

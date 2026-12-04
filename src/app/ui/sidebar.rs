@@ -459,7 +459,7 @@ impl DdPdfApp {
             return;
         };
         ui.label(
-            egui::RichText::new("No bookmarks in this file. Sections found in the text:")
+            egui::RichText::new("No bookmarks in this file. Contents found in the text:")
                 .small()
                 .color(ui.visuals().weak_text_color()),
         );
@@ -470,7 +470,9 @@ impl DdPdfApp {
                 ui.small(format!("Reading pages… {done} of {total}"));
             });
         }
-        let entries = self.structure.contents(&path);
+        let entries = self
+            .printed_contents()
+            .unwrap_or_else(|| self.structure.contents(&path));
         if entries.is_empty() {
             if done == total {
                 ui.label("No numbered sections were found.");
