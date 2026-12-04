@@ -15,6 +15,7 @@
 - **Fix:** sections numbered "1.", "2.", "3." under a "Chapter 4"-style heading no longer hide the chapters of the contents from the text; a section heading set at the centre of the page, in a block of several lines or with a closing bracket ("3. Some results on subgroups of GL2(k)"), is found.
 - **Take a peek shows the whole statement.** A theorem, lemma or definition that a display splits into blocks ("... Then", the formula, "where ...") is shown to its end: the display after it, the words that go on from it and the items of its list, up to the proof or the next statement; before only the part with the label was shown.
 - **Fix:** a table or figure no longer takes in the second line of the caption of the one above it (Table 3 showed the end of Table 2's caption).
+- **Fix:** a link of the PDF itself to a figure or table (hyperref's red "Table 3") shows the whole figure or table with its caption when rested on, not a band of the page at the height it names.
 - **Faster reading of a document's structure:** labels are looked for in a line only where a word could begin one, and accents are folded only for letters that have any; about a quarter less time for a 900-page book.
 - `.claude/settings.json` is no longer tracked by git.
 

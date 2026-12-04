@@ -646,6 +646,16 @@ impl StructureState {
             );
         }
         if let Some(references) = document.references.get(page) {
+            // A link to a figure or table lands on its caption or on the
+            // object (hyperref puts the anchor where the float starts), and
+            // what it names is all of it.
+            if let Some(caption) = references
+                .captions
+                .iter()
+                .find(|caption| top >= caption.bounds[1] - 0.03 && top <= caption.bounds[3])
+            {
+                return Some(caption.bounds);
+            }
             found.extend(references.entries.iter().map(|entry| entry.bounds));
             found.extend(references.equations.iter().map(|label| label.bounds));
         }
@@ -976,6 +986,38 @@ mod tests {
             },
         );
         state
+    }
+
+    #[test]
+    fn a_link_that_lands_in_a_table_names_the_whole_table() {
+        use crate::math::structure::{Caption, Target};
+        let path = Path::new("paper.pdf");
+        let mut state = state_with(path, vec![PageStructure::Items(Vec::new()); 2]);
+        let table = [0.13, 0.24, 0.87, 0.39];
+        state.documents.get_mut(path).expect("document").references = vec![
+            PageReferences::default(),
+            PageReferences {
+                captions: vec![Caption {
+                    target: Target::Table,
+                    number: "3".to_owned(),
+                    page: 1,
+                    bounds: table,
+                    text: String::new(),
+                    above: table,
+                    below: table,
+                    object_below: false,
+                    weak: false,
+                    sure: false,
+                }],
+                ..PageReferences::default()
+            },
+        ];
+        // At the caption, in the rows and a little above the table.
+        for top in [0.37, 0.3, 0.22] {
+            assert_eq!(state.spot_at(path, 1, top), Some(table), "{top}");
+        }
+        assert_eq!(state.spot_at(path, 1, 0.6), None);
+        assert_eq!(state.spot_at(path, 0, 0.3), None);
     }
 
     #[test]

@@ -22,6 +22,9 @@ pub use self::references::{
     find_references, is_chapter_label, settle_captions, PageReferences, Target,
 };
 
+#[cfg(test)]
+pub use self::references::Caption;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
