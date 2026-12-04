@@ -422,6 +422,16 @@ fn report_references(
         per_page[citation.page].1.mentions[citation.mention].target
             == crate::math::structure::Target::Citation
     };
+    for (page, (_, references)) in per_page.iter().enumerate() {
+        if !references.equations.is_empty() {
+            let numbers: Vec<&str> = references
+                .equations
+                .iter()
+                .map(|label| label.number.as_str())
+                .collect();
+            println!("equation_numbers page={} {}", page + 1, numbers.join(" "));
+        }
+    }
     let printed: Vec<&[crate::math::structure::PrintedNumber]> = per_page
         .iter()
         .map(|(_, references)| references.numbers.as_slice())

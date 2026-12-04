@@ -171,7 +171,7 @@ pub fn find_references(page: &ExtractedPage, items: &[MathItem]) -> PageReferenc
             // "k = 0, 1, 2, . . . , (1.17)" has dots like a contents line but
             // ends in a number in brackets, which a contents line does not.
             if has_leader_dots(&text) {
-                if text.trim_end().ends_with(')') {
+                if text.trim_end().ends_with(')') || text.trim_start().starts_with('(') {
                     equation_label(
                         page,
                         &columns,
@@ -920,6 +920,11 @@ fn equation_label(
         trailing_equation_label(page, columns, line, text, out);
         return;
     }
+    if chars.first() == Some(&'(')
+        && leading_equation_label(page, columns.around(page, line), all_lines, line, &chars, out)
+    {
+        return;
+    }
     if chars.first() != Some(&'(') || chars.last() != Some(&')') {
         return;
     }
@@ -967,23 +972,14 @@ fn equation_label(
     });
 }
 
-/// An equation numbered at the left margin: "(2.27)" on a line of its own at
-/// the left edge of the column, level with an equation set well to its right.
-/// A list item "(1) For ..." has its text close by, and is not one.
-fn left_equation_label(
+/// Whether `line` starts where the long lines of its column start.
+fn at_left_margin(
     page: &ExtractedPage,
     column: [f32; 2],
     all_lines: &[&TextLine],
     line: &TextLine,
-    number: String,
-    out: &mut Vec<EquationLabel>,
-) {
-    // A plain "(3)" at the left margin is a list item far more often than an
-    // equation number; "(2.27)" is not.
-    if !number.contains('.') {
-        return;
-    }
-    let [left, _, right, _] = normalise(line.bounds, page);
+) -> bool {
+    let left = normalise(line.bounds, page)[0];
     let width = (column[1] - column[0]).max(0.05);
     // The left edge of the text: where the long lines start.
     let margin = all_lines
@@ -1000,10 +996,86 @@ fn left_equation_label(
     } else {
         margin
     };
-    if (left - margin) / width > LEFT_LABEL_EDGE {
+    (left - margin) / width <= LEFT_LABEL_EDGE
+}
+
+/// "(1.11) H1(Qp, Vr) = ...": the number at the left margin and the equation
+/// on the same line. Prose would have a word after a number like that
+/// ("(2.1) holds for ..."), a display has only symbols and short names.
+fn leading_equation_label(
+    page: &ExtractedPage,
+    column: [f32; 2],
+    all_lines: &[&TextLine],
+    line: &TextLine,
+    chars: &[char],
+    out: &mut Vec<EquationLabel>,
+) -> bool {
+    let Some(close) = chars.iter().position(|c| *c == ')') else {
+        return false;
+    };
+    let Some((number, used)) = reference_number(&chars[1..close]) else {
+        return false;
+    };
+    let rest: String = chars[close + 1..].iter().collect();
+    let rest = rest.trim();
+    if used != close - 1
+        || !number.contains('.')
+        || rest.is_empty()
+        || !chars.get(close + 1).is_some_and(|c| c.is_whitespace())
+        || (has_long_word(rest) && !has_math_sign(rest))
+        || !at_left_margin(page, column, all_lines, line)
+    {
+        return false;
+    }
+    out.push(EquationLabel {
+        number,
+        page: page.page_index,
+        bounds: normalise(line.bounds, page),
+        text: rest.chars().take(TEXT_CHARS).collect(),
+    });
+    true
+}
+
+/// An equals sign or a symbol outside ASCII that is not a letter.
+fn has_math_sign(text: &str) -> bool {
+    text.chars()
+        .any(|c| c == '=' || (!c.is_ascii() && !c.is_alphabetic()))
+}
+
+/// A run of four letters or more: a word of prose, not a name in a formula.
+fn has_long_word(text: &str) -> bool {
+    let mut run = 0;
+    for c in text.chars() {
+        run = if c.is_ascii_alphabetic() { run + 1 } else { 0 };
+        if run >= 4 {
+            return true;
+        }
+    }
+    false
+}
+
+/// An equation numbered at the left margin: "(2.27)" on a line of its own at
+/// the left edge of the column, level with an equation set well to its right.
+/// A list item "(1) For ..." has its text close by, and is not one.
+fn left_equation_label(
+    page: &ExtractedPage,
+    column: [f32; 2],
+    all_lines: &[&TextLine],
+    line: &TextLine,
+    number: String,
+    out: &mut Vec<EquationLabel>,
+) {
+    // A plain "(3)" at the left margin is a list item far more often than an
+    // equation number; "(2.27)" is not.
+    if !number.contains('.') {
         return;
     }
-    let room = 0.05;
+    let [_, _, right, _] = normalise(line.bounds, page);
+    let width = (column[1] - column[0]).max(0.05);
+    if !at_left_margin(page, column, all_lines, line) {
+        return;
+    }
+    let room = 0.012;
     let height = (line.bounds[3] - line.bounds[1]).max(1.0);
     let middle = 0.5 * (line.bounds[1] + line.bounds[3]);
     let Some(equation) = all_lines
@@ -1017,6 +1089,26 @@ fn left_equation_label(
                 && other.text().chars().any(|c| !c.is_whitespace())
         })
         .min_by(|a, b| a.bounds[0].total_cmp(&b.bounds[0]))
+        .or_else(|| {
+            // A display of several lines has its number beside the middle of
+            // it, not on a baseline of its own: take the nearest indented line.
+            let centre = |other: &&&TextLine| 0.5 * (other.bounds[1] + other.bounds[3]);
+            all_lines
+                .iter()
+                .filter(|other| {
+                    let [other_left, _, other_right, _] = normalise(other.bounds, page);
+                    (centre(other) - middle).abs() <= 3.0 * height
+                        && other_left >= right + room * width
+                        && (other_left - column[0]) / width >= DISPLAY_INDENT
+                        && other_right <= column[1] + 0.01
+                        && other.text().chars().any(|c| !c.is_whitespace())
+                })
+                .min_by(|a, b| {
+                    (centre(a) - middle)
+                        .abs()
+                        .total_cmp(&(centre(b) - middle).abs())
+                })
+        })
     else {
         return;
     };
@@ -1556,6 +1648,39 @@ mod tests {
         ]);
         let numbers: Vec<&str> = refs.equations.iter().map(|e| e.number.as_str()).collect();
         assert_eq!(numbers, vec!["2.27"]);
+    }
+
+    #[test]
+    fn a_number_and_its_equation_on_one_line_at_the_left_margin_is_a_label() {
+        let refs = found(&[
+            // Long lines fix where the text starts.
+            (
+                "These groups have the property that for s and r, and then we get",
+                50.0,
+                250.0,
+            ),
+            ("(1.11) H(Qp, Vr) = HF(Qp, Vr)", 50.0, 300.0),
+            ("(2.30) ordq (level g) = ordq N", 50.0, 400.0),
+            // Prose after a number is a reference at the start of a line.
+            ("(2.1) holds for every ring that we met", 50.0, 500.0),
+        ]);
+        let numbers: Vec<&str> = refs.equations.iter().map(|e| e.number.as_str()).collect();
+        assert_eq!(numbers, vec!["1.11", "2.30"]);
+    }
+
+    #[test]
+    fn a_number_beside_the_middle_of_an_indented_display_is_its_label() {
+        let refs = found(&[
+            (
+                "which is given by the formula below in the case that the map is flat",
+                50.0,
+                250.0,
+            ),
+            ("(3.3)", 50.0, 300.0),
+            ("T = TD if the group scheme is flat or not", 200.0, 316.0),
+        ]);
+        let numbers: Vec<&str> = refs.equations.iter().map(|e| e.number.as_str()).collect();
+        assert_eq!(numbers, vec!["3.3"]);
     }
 
     #[test]
