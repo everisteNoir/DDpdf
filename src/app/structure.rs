@@ -934,6 +934,58 @@ mod tests {
     }
 
     #[test]
+    fn the_contents_the_document_prints_are_placed_by_the_numbers_pages_show() {
+        use crate::math::structure::ContentsEntry;
+        let path = Path::new("book.pdf");
+        let entry = |number: &str, title: &str, printed: &str, depth: u8| ContentsEntry {
+            number: number.to_owned(),
+            title: title.to_owned(),
+            printed: printed.to_owned(),
+            depth,
+            top: 0.0,
+        };
+        let mut state = state_with(path, vec![PageStructure::Unreadable; 8]);
+        assert!(!state.has_contents(path));
+        // Page 2 (index 1) is the contents; page 3 shows "1".
+        state.documents.get_mut(path).expect("document").references = (0..8)
+            .map(|page| PageReferences {
+                contents: if page == 1 {
+                    vec![
+                        entry("", "Preface", "i", 1),
+                        entry("1", "Rings", "1", 1),
+                        entry("1.1", "Ideals", "2", 2),
+                        entry("2", "Modules", "4", 1),
+                        entry("3", "Fields", "6", 1),
+                    ]
+                } else {
+                    PageReferences::default().contents
+                },
+                ..PageReferences::default()
+            })
+            .collect();
+        assert!(state.has_contents(path));
+        let labels: Vec<String> = ["", "ii", "1", "2", "3", "4", "5", "6"]
+            .iter()
+            .map(|label| (*label).to_owned())
+            .collect();
+        let found = state.document_contents(path, &labels).expect("a table");
+        let shown: Vec<(&str, Option<usize>, usize)> = found
+            .iter()
+            .map(|entry| (entry.title.as_str(), entry.page_index, entry.depth))
+            .collect();
+        assert_eq!(
+            shown,
+            vec![
+                ("Preface", None, 1),
+                ("1 Rings", Some(2), 1),
+                ("1.1 Ideals", Some(3), 2),
+                ("2 Modules", Some(5), 1),
+                ("3 Fields", Some(7), 1),
+            ]
+        );
+    }
+
+    #[test]
     fn contents_are_the_sound_sections_in_reading_order() {
         let path = Path::new("book.pdf");
         let mut deep = item(Kind::Section, 2, 0.3, Confidence::Medium);
