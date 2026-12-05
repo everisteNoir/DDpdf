@@ -8,15 +8,17 @@ Status words: ORIGINAL (made for DDpdf), THIRD-PARTY (taken from outside), AI-GE
 
 | File | Use | Status |
 | --- | --- | --- |
-| `assets/ddpdf-icon.png`, `assets/ddpdf-icon-256.png`, `assets/ddpdf-icon-preview.png`, `assets/ddpdf-logo-transparent.png` | application and window icon, welcome screen | UNKNOWN |
-| `assets/dragon-head.png`, `assets/dragon-head-256.png` | welcome-screen mark | UNKNOWN |
-| `assets/ddpdf.ico` | Windows executable and installer icon (16 to 256 px) | UNKNOWN |
-| `assets/ddpdf-logo-variants-preview.jpg` | contact sheet of the variants, review only | UNKNOWN |
-| `assets/icons/ddpdf-{primary,obsidian,ivory,frost,ember,christmas}.png` with `-256` and `-preview` copies | the built-in icon choices in Settings | UNKNOWN |
+| `assets/ddpdf-icon.png`, `assets/ddpdf-icon-256.png`, `assets/ddpdf-icon-preview.png`, `assets/ddpdf-logo-transparent.png` | application and window icon, welcome screen | AI-GENERATED (Gemini), per the owner |
+| `assets/dragon-head.png`, `assets/dragon-head-256.png` | welcome-screen mark | AI-GENERATED (Gemini), per the owner |
+| `assets/ddpdf.ico` | Windows executable and installer icon (16 to 256 px) | made from the logo (not stated; assumed) |
+| `assets/ddpdf-logo-variants-preview.jpg` | contact sheet of the variants, review only | made from the logo (not stated; assumed) |
+| `assets/icons/ddpdf-{primary,obsidian,ivory,frost,ember,christmas}.png` with `-256` and `-preview` copies | the built-in icon choices in Settings | AI-GENERATED (Gemini), per the owner |
 
-What the repository shows: the files were first committed on 2026-11-27 and 2026-11-28 by the project owner (`847f042`, `c91de92`, `e00bd4e`). The PNG files carry no author or tool metadata (no text, EXIF or XMP chunks). `LOGO-ASSETS.md` says what each file is for, not who made it. Nothing in the repository, its documents or its history states who drew the dragon, with what tool, or under what terms. The colour variants look derived from one design, so they are most likely covered by whatever applies to the primary mark, but that is an inference.
+What the repository shows: the files were first committed on 2026-11-27 and 2026-11-28 by the project owner (`847f042`, `c91de92`, `e00bd4e`). The PNG files carry no author or tool metadata (no text, EXIF or XMP chunks), so the origin below rests on the owner's statement, not on anything in the files.
 
-**Owner to confirm** (one line each is enough): who created the dragon (hand-drawn, commissioned, AI-generated, or adapted from another work); if a tool or a person other than the owner was involved, the terms under which the result may be redistributed under the project's name; and whether the owner holds the right to place it under the same MIT terms as the code, or wants to keep the logo apart as a trademark-style asset ("the code is MIT; the DDpdf name and dragon logo are not licensed for use as the name of a modified distribution"). Until confirmed, nothing is removed or replaced.
+**Owner's statement (recorded 2026-12-05):** the dragon logo was generated for the owner with Google's Gemini, and the owner considers it their own and part of the project. DDpdf's maintainers therefore treat the logo and its colour variants as the project's own artwork, to be distributed with the project under the project's licence.
+
+Limits of this record, so nobody over-reads it: this audit did not read Gemini's terms and cannot say what they allow; the legal status of AI-generated images differs between countries; and the prompts, dates and original outputs are not in the repository. A short private note of the date and prompt used, and a copy of the terms of use in force when the images were made, is the useful evidence to keep. If the owner wants to protect the artwork, one option is to license the code under MIT and keep the DDpdf name and dragon logo out of the licence for modified distributions. That is a choice, not a requirement.
 
 ## Fonts
 

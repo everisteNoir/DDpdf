@@ -8,7 +8,7 @@ Method: the committed files, `Cargo.toml`/`Cargo.lock`, `cargo metadata --locked
 
 - DDpdf can stay MIT. No dependency in the shipped graph is GPL, LGPL or AGPL, and nothing found requires DDpdf's own code to be under another licence.
 - The audit found three gaps in the *notices* shipped with the program, all fixed in this change: the BSD-3-Clause notices of the PDFium/Foxit standard fonts and of Adobe's CMap resources (both compiled into the executable by Hayro) were not in the desktop distribution, and the MIT/Bitstream Vera and OFL notices of three egui fonts were not in the generated report.
-- The origin of the dragon logo and the icon variants cannot be established from the repository. This needs the owner's answer (see `ASSET_SOURCES.md`).
+- The dragon logo and the icon variants were generated with Google's Gemini, by the owner's statement (the files carry no metadata, so the repository cannot show it). They are treated as the project's own artwork; what could not be checked is in `ASSET_SOURCES.md`.
 - No sign of copied third-party source code was found. Two small ideas from SumatraPDF are used and are described in section 5.
 - The published `v1.3.0` packages were built before these fixes, so they lack the new files in `licenses/`. The next release will carry them.
 
@@ -17,7 +17,7 @@ Final status: **MINOR ISSUES REMAIN** (section 11).
 ## 2. Main MIT licence assessment
 
 - `LICENSE` is the standard MIT text, "Copyright (c) 2026 DarkDragon / DDpdf contributors". `Cargo.toml` says `license = "MIT"`; the README badge and licence section say MIT. No file declares another licence for DDpdf's own code. MIT applies correctly.
-- The publisher name differs between files: `LICENSE` "DarkDragon / DDpdf contributors", the installer script "DDpdf Project", the Windows resource `CompanyName` "EveristeNoir". These are not legal conflicts, but the owner should choose the names to use (section 9). Not changed.
+- The holder's name differed between files: `LICENSE` "DarkDragon / DDpdf contributors", the installer script "DDpdf Project", the Windows resource `CompanyName` "EveristeNoir". The owner chose "DDpdf contributors" (the project has two contributors), and the three places now use it.
 - Versions: `Cargo.toml`, `Cargo.lock`, `DDpdf-Setup.iss`, the CHANGELOG heading, README and PLAN all say 1.3.0. The generated licence report named the package as `ddpdf 0.3.4` and `THIRD_PARTY_NOTICES.md` still spoke of a "0.1.1 source drop"; both fixed.
 - DDpdf's own source files carry no per-file licence header. That is normal for an MIT project whose `LICENSE` covers the repository; it is stated here so it is a choice, not an oversight.
 - Own code, generated files and bundled data are separate: own code is under `src/`, `examples/`, `web/`, `scripts/`; generated files are `THIRD_PARTY_LICENSES.html` and the web report; bundled data comes from crates (section 4) and the `assets/` folder (section 6).
@@ -68,11 +68,11 @@ Special attention:
 
 ## 6. Asset provenance
 
-See `ASSET_SOURCES.md`. Summary: the 26 logo and icon files are **UNKNOWN**: first committed by the owner on 2026-11-27/28, no embedded author or tool metadata, no statement of origin in any document. No font is added by DDpdf itself; fonts and data come from crates and are documented. No image, font or icon from SumatraPDF or Okular is in the repository.
+See `ASSET_SOURCES.md`. Summary: the 26 logo and icon files were first committed by the owner on 2026-11-27/28 and carry no author or tool metadata; the owner states they were generated with Google's Gemini and are the project's own. They are recorded as AI-GENERATED on that statement. This audit did not read Gemini's terms, the prompts and dates are not in the repository, and the legal status of AI-generated images differs between countries, so the record is the owner's word, not independent proof. No font is added by DDpdf itself; fonts and data come from crates and are documented. No image, font or icon from SumatraPDF or Okular is in the repository.
 
 ## 7. Git history and contributors
 
-- 166 commits. Authors: `everisteNoir` and `Éveriste` (same GitHub noreply address) and, for 22 commits, `Cao Lê Phúc Thịnh` / `Thinh` (a second address). The latter set includes the merges of pull requests #2 and #3 from branches of the `everisteNoir` repository, which suggests the same person with a second git identity, but the repository cannot prove it. **Owner to confirm.**
+- 166 commits. Authors: `everisteNoir` and `Éveriste` (same GitHub noreply address) and, for 22 commits, `Cao Lê Phúc Thịnh` / `Thinh` (a second address). The latter set includes the merges of pull requests #2 and #3 from branches of the `everisteNoir` repository, which suggests the same person with a second git identity. **The owner confirms** it is a friend of theirs who works on the project, and that the project has two contributors in all; the repository itself cannot prove who is behind an identity.
 - No third-party source import, vendored code or externally sourced asset was found in the history other than the logo files (section 6). One stash commit (`764261f`) touches a `DDpdf-session-restore/session-restore.patch`; it is not on a branch and not in the tree.
 - `CONTRIBUTING.md` did not exist. **Added:** a short page asking contributors to confirm they have the right to submit under MIT, to avoid copying code from incompatible licences, and to document new dependencies and assets. No CLA.
 
@@ -90,16 +90,17 @@ Checked from the scripts and workflows (`release-windows.yml`, `release-unix.yml
 
 ## 9. Unresolved questions
 
-1. **Logo and icons:** who made them, with what tool, and under what terms (section 6). Needed before the logo can be called verified.
-2. **Name of the copyright holder** to use consistently in `LICENSE`, the installer and the Windows resources.
-3. **Second git identity:** confirm that "Cao Lê Phúc Thịnh" / "Thinh" is the owner or a contributor who agrees to MIT.
+1. **Logo and icons:** answered (Gemini-generated, the owner's). Still open: a private note of the date and prompt, and a copy of the Gemini terms in force at the time, would make the record stronger.
+2. ~~Name of the copyright holder~~ answered: "DDpdf contributors", applied in `LICENSE`, the installer and the Windows resources.
+3. ~~Second git identity~~ answered: same person, a friend of the owner and a contributor.
 4. Whether to keep the SumatraPDF acknowledgement as it is or add the memory-release rule (section 5).
 5. Whether the dragon logo should be covered by the MIT licence or reserved (a common choice: code under MIT, name and logo not licensed for a modified distribution to use). Not a requirement.
 
 ## 10. Recommended actions
 
 - Merge this change and publish the next release (1.3.1 or later) so the downloads include the new notices.
-- Answer questions 1 to 3 in `ASSET_SOURCES.md` and here, then change UNKNOWN to ORIGINAL (or the true source).
+- Keep a private note of the date and prompt of the logo and the Gemini terms of use at that time (section 9, question 1).
+- The second contributor can say so in a pull request or a line in `CONTRIBUTING.md` if they want the project's history to name them; this is optional.
 - When a Hayro, egui or `epaint_default_fonts` version changes, re-read the `assets/` licence files of the new crate versions (the audit found that the data licences are not shown by `cargo about`), and rerun `cargo about`.
 - Optionally add a CI step that runs `cargo about generate` and fails on a diff, so the committed report cannot go stale.
 
@@ -112,13 +113,13 @@ Findings by level:
 | MEDIUM | Foxit/PDFium BSD-3 notice missing from the desktop distribution | fixed |
 | MEDIUM | Adobe CMap BSD-3 notice missing everywhere | fixed |
 | MEDIUM | Hack and emoji-icon-font MIT notices missing from the report | fixed |
-| MEDIUM | Origin of logo and icon variants unknown | open, needs owner |
+| MEDIUM | Origin of logo and icon variants not provable from the repository | recorded from the owner's statement (Gemini-generated, theirs); terms not checked |
 | LOW | Stale `THIRD_PARTY_NOTICES.md` text and licence report version | fixed |
 | LOW | No `CONTRIBUTING.md` | fixed |
-| LOW | Inconsistent publisher names; second git identity | open, needs owner |
+| LOW | Inconsistent holder names; second git identity | fixed ("DDpdf contributors"); identity confirmed by the owner |
 | LOW | Published v1.3.0 archives predate the notice fixes | open until the next release |
 | INFORMATIONAL | MPL-2.0 `option-ext`; LGPL option of `r-efi`; SumatraPDF formula and default | no action required |
 
-Answers: (1) yes, MIT can continue. (2) Yes for the shipped graph, subject to the notice fixes above. (3) Only `option-ext` (MPL-2.0), used unmodified; no GPL, LGPL or AGPL in the shipped graph. (4) Yes, now. (5) Fonts yes; logo and icons not verified. (6) No evidence of copied third-party source. (7) Now, with `CONTRIBUTING.md`; contributor identities need one confirmation. (8) The scripts are compliant; the published 1.3.0 files predate the fixes and were not opened. (9) Fixed: sections 3, 4, 7. (10) Open: section 9.
+Answers: (1) yes, MIT can continue. (2) Yes for the shipped graph, subject to the notice fixes above. (3) Only `option-ext` (MPL-2.0), used unmodified; no GPL, LGPL or AGPL in the shipped graph. (4) Yes, now. (5) Fonts yes; logo and icons are recorded as Gemini-generated by the owner's statement, not verified independently. (6) No evidence of copied third-party source. (7) Yes, with `CONTRIBUTING.md`; the two git identities are confirmed as one contributor, so the project has two. (8) The scripts are compliant; the published 1.3.0 files predate the fixes and were not opened. (9) Fixed: sections 3, 4, 7. (10) Open: section 9 (a record of the logo's creation, the Gemini terms) and the next release.
 
 **MINOR ISSUES REMAIN.** This is a statement about the evidence available, not a formal legal opinion.
