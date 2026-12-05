@@ -16,6 +16,7 @@ const settings = Object.assign({ mode: 1, zoom: 0 }, JSON.parse(localStorage.get
 const save = () => localStorage.setItem('ddpdf-web', JSON.stringify(settings));
 
 const GAP = 12;
+const TOP = 64; // room under the floating bar
 let sizes = [];
 let pageEls = [];
 let tops = []; // where each page starts inside the scroll area
@@ -41,12 +42,13 @@ function layout() {
     el.style.width = `${(width * w) / widest}px`;
     el.style.height = `${(width * h) / widest}px`;
   });
-  let y = GAP;
+  let y = TOP;
   tops = sizes.map(([, h]) => {
     const top = y;
     y += (width * h) / widest + GAP;
     return top;
   });
+  showZoom();
   invalidate();
 }
 function invalidate() {
@@ -56,7 +58,7 @@ function invalidate() {
 }
 function applyMode() {
   document.documentElement.style.setProperty('--canvas', PAGE_BG[settings.mode]);
-  $('mode').value = settings.mode;
+  markMenu('modemenu', settings.mode);
   pageEls.forEach((el) => (el.style.background = settings.mode ? PAGE_BG[settings.mode] : '#fff'));
 }
 
@@ -191,11 +193,41 @@ const url = new URLSearchParams(location.search).get('url');
 if (url) fetch(url).then((r) => r.arrayBuffer()).then((b) => openBytes(new Uint8Array(b), url.split('/').pop()));
 
 // ---- controls -----------------------------------------------------------
-$('mode').onchange = () => { settings.mode = +$('mode').value; save(); applyMode(); invalidate(); };
+// Small drop-down menus: [label, value] items that call back with the value.
+const menus = {};
+function makeMenu(id, items, choose) {
+  const box = $(id);
+  const list = box.lastElementChild;
+  menus[id] = items;
+  items.forEach(([label, value]) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.dataset.value = value;
+    b.onclick = () => { box.classList.remove('open'); choose(value); };
+    list.appendChild(b);
+  });
+  box.firstElementChild.onclick = (e) => {
+    e.stopPropagation();
+    document.querySelectorAll('.menu.open').forEach((m) => m !== box && m.classList.remove('open'));
+    box.classList.toggle('open');
+  };
+}
+function markMenu(id, value) {
+  document.querySelectorAll(`#${id} > div button`).forEach((b) => b.classList.toggle('cur', b.dataset.value === String(value)));
+}
+addEventListener('click', () => document.querySelectorAll('.menu.open').forEach((m) => m.classList.remove('open')));
+makeMenu('modemenu', [['Original', 0], ['Smart dark', 1], ['Warm paper', 2], ['Full invert', 3]], (v) => {
+  settings.mode = +v; save(); applyMode(); invalidate();
+});
+// 100% is the widest page at 96 dpi (1 pt = 4/3 px).
+const widestPx = () => (sizes.length ? Math.max(...sizes.map((s) => s[0])) * (4 / 3) : 1);
+makeMenu('zoommenu', [['Fit width', 0], ...[50, 75, 100, 125, 150, 200, 300].map((p) => [`${p}%`, p])], (v) => {
+  settings.zoom = +v ? Math.round((+v / 100) * widestPx()) : 0; save(); keepPage(layout);
+});
+function showZoom() { $('zoombtn').textContent = `${Math.round((cssWidth() / widestPx()) * 100)}% ▾`; }
 const zoomBy = (factor) => { settings.zoom = Math.round(cssWidth() * factor); save(); keepPage(layout); };
 $('zoom-in').onclick = () => zoomBy(1.2);
 $('zoom-out').onclick = () => zoomBy(1 / 1.2);
-$('fit').onclick = () => { settings.zoom = 0; save(); keepPage(layout); };
 addEventListener('resize', () => sizes.length && !settings.zoom && keepPage(layout));
 function currentPage() {
   const top = $('scroll').scrollTop + $('scroll').clientHeight / 3;
@@ -216,7 +248,7 @@ function keepPage(change) {
 }
 function goTo(page) {
   const i = Math.min(Math.max(page, 0), pageEls.length - 1);
-  if (pageEls[i]) $('scroll').scrollTop = tops[i] - 8;
+  if (pageEls[i]) $('scroll').scrollTop = tops[i] - TOP + 8;
 }
 $('goto').onchange = () => goTo((parseInt($('goto').value, 10) || 1) - 1);
 $('scroll').addEventListener('scroll', () => { if (pageEls.length) $('goto').value = currentPage() + 1; pump(); }, { passive: true });
@@ -251,7 +283,7 @@ function followLink(page, top) {
   trail.push($('scroll').scrollTop);
   $('back').disabled = false;
   const into = top === undefined ? 0 : top * pageEls[page].offsetHeight;
-  $('scroll').scrollTop = Math.max(0, tops[page] + into - (top === undefined ? 8 : 60));
+  $('scroll').scrollTop = Math.max(0, tops[page] + into - (top === undefined ? TOP - 8 : TOP + 20));
 }
 function goBack() {
   if (!trail.length) return;
