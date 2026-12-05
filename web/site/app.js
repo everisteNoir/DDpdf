@@ -11,7 +11,7 @@ function call(type, data = {}, transfer = []) {
   });
 }
 
-const PAGE_BG = ['#e9e9e9', '#14161a', '#d9d3c0', '#000'];
+const PAGE_BG = ['#ECECEF', '#0A0A0C', '#d9d3c0', '#000'];
 const settings = Object.assign({ mode: 1, zoom: 0 }, JSON.parse(localStorage.getItem('ddpdf-web') || '{}'));
 const save = () => localStorage.setItem('ddpdf-web', JSON.stringify(settings));
 
