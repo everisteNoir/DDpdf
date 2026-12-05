@@ -17,7 +17,7 @@ fn embed_windows_resources() {
         .set_icon("assets/ddpdf.ico")
         .set("FileDescription", "DDpdf - DarkDragon PDF")
         .set("ProductName", "DDpdf")
-        .set("CompanyName", "EveristeNoir")
+        .set("CompanyName", "DDpdf contributors")
         .set("OriginalFilename", "ddpdf.exe")
         .set("ProductVersion", env!("CARGO_PKG_VERSION"))
         .set("FileVersion", env!("CARGO_PKG_VERSION"));

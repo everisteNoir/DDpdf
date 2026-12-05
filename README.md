@@ -276,7 +276,8 @@ The following table lists the default shortcuts. Supported actions can be reassi
 - [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) — project acknowledgements and independence statement.
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — third-party notices.
 - [THIRD_PARTY_LICENSES.html](THIRD_PARTY_LICENSES.html) — generated Rust dependency license inventory.
+- [COPYRIGHT_AUDIT.md](COPYRIGHT_AUDIT.md) — copyright and licence audit; [ASSET_SOURCES.md](ASSET_SOURCES.md) — origin of logo, fonts and embedded data; [CONTRIBUTING.md](CONTRIBUTING.md) — how to contribute.
 
 ## License
 
-DDpdf is distributed under the [MIT License](LICENSE). Third-party dependencies and retain their respective licenses; see the notices and license files included in the repository and release packages.
+DDpdf is distributed under the [MIT License](LICENSE). Third-party dependencies retain their respective licenses; see the notices and license files included in the repository and release packages.
