@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 — Web reader and better detection
 
 - **Web reader (separate from the app).** A page that opens a PDF in the browser, with the colour modes of the app, zoom, text search with the matches highlighted and next/previous, the links the PDF already has (internal references and web addresses, with a Back button), and Save PDF. Nothing is uploaded; the engine (Hayro, as WebAssembly) runs in the browser. It lives in `web/`, builds and publishes itself to GitHub Pages through `.github/workflows/pages.yml`, and does not change the desktop app.
 - **Fix:** a mention of a statement at the start of a wrapped line ("... follows from Theorem 2.17 and" / "Proposition 1.2. ..." on the next line) is no longer taken for the statement itself, so the reference to it links to the real one instead of being left ambiguous.
