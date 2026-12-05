@@ -312,6 +312,19 @@ A static page that opens a PDF in the browser, with only recolouring (the colour
 - [x] Single thread or a Web Worker instead of the PDF thread and the analysis threads; no use of the file system. (A Web Worker; rendering is one page at a time, nearest to the viewport first.)
 - [~] Release: static files on GitHub Pages, built by CI (`.github/workflows/pages.yml`: built on every pull request that touches `web/`, published when it reaches `main`, not from a tag: Pages refuses deployments from tags unless the environment is configured, and the page has its own life apart from the desktop versions), with the licence notices (`NOTICES.txt`, `THIRD_PARTY_LICENSES.html`). Waiting for the first deployment.
 
+## Wished for (needs help or a decision before it starts)
+
+Things the project wants but will not start now: the project has one maintainer, and the reading algorithms already in the app come first.
+
+- **OCR for scanned books.** So that Outline, references and search work on scans. Notes are in `IDEA-OCR.md`. What was learnt so far:
+  - Engines of pure Rust (no C/C++ runtime) are preferred: PP-OCRv6 Tiny with `rten` (Apache-2.0, 3-6 MB) is the first candidate, `ocrs` and PP-OCRv6 Small the ones to compare with.
+  - Keep it behind a narrow `OcrEngine` interface whose result is the `RawGlyph` the detector already reads, so an engine can be replaced and the Structure code does not change.
+  - Measure on the project's own pages without hand labels: draw born-digital PDFs to images, run OCR, and compare the text and the detector's result with those from the real text.
+  - Security: model hashes pinned in the app's source (no manifest to download), limits on image and tensor size, time and memory, and a worker process for anything heavy and rare.
+  - Needs: someone to test on real scans, a decision on licences of the models (Indra's weights are restricted and share-alike; Texo is AGPL, so neither is in the default build).
+- **Math OCR** (a formula selected by the reader becomes LaTeX). A small feature after text OCR. Candidates: PP-FormulaNet-S (Apache-2.0, 221 MiB, needs checking that `rten` has the operators), Indra Math (about 19 MB, licence problem).
+- Contributions and testers are welcome for both.
+
 ## Architecture principles
 
 - Rust owns application state, UI, navigation, settings, input and color policies.

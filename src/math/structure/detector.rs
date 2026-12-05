@@ -70,6 +70,21 @@ pub fn detect_page(page: &ExtractedPage) -> Vec<MathItem> {
             .enumerate()
             .filter_map(|(index, text)| Some((index, parse_statement(text)?)))
             .filter(|(index, statement)| *index == 0 || statement.confidence == Confidence::High)
+            // A line that begins "Proposition 1.2." right under a line that
+            // stops in the middle of a sentence ("... follows from Theorem 2.17
+            // and"), with the same left edge and the next line's place, is the sentence going
+            // on: a mention, not a statement. A statement is indented or set
+            // apart.
+            .filter(|(index, _)| {
+                *index == 0 || {
+                    let (line, before) = (&block.lines[*index], &block.lines[*index - 1]);
+                    let flush = (line.bounds[0] - before.bounds[0]).abs() < 0.5 * body.max(1.0);
+                    // Running text goes on a line about 1.2 body sizes down; a
+                    // statement set apart is further.
+                    let close = line.bounds[1] - before.bounds[1] < 1.35 * body.max(1.0);
+                    !(stops_mid_sentence(&texts[*index - 1]) && flush && close)
+                }
+            })
             .collect();
         // A paragraph that continues from the previous column can start with
         // "Theorem 4." as a sentence; a real statement starts a paragraph,
@@ -695,6 +710,18 @@ fn ends_sentence(text: &str) -> bool {
         .is_some_and(|c| matches!(c, '.' | ':' | '?' | '!' | ')' | ']' | '}' | '□' | '∎'))
 }
 
+/// Whether `text` stops on a lower-case word, as a line does that the next
+/// line goes on from ("... follows from Theorem 2.17 and").
+fn stops_mid_sentence(text: &str) -> bool {
+    let word: Vec<char> = text
+        .trim_end()
+        .chars()
+        .rev()
+        .take_while(|c| c.is_alphabetic())
+        .collect();
+    word.len() >= 2 && word.iter().all(|c| c.is_lowercase())
+}
+
 fn is_terminator(c: char) -> bool {
     matches!(c, '.' | ':' | '—' | '–')
 }
@@ -1092,6 +1119,14 @@ mod tests {
         assert!(one("Theorem 2.1, see also Lemma 3.").is_none());
         assert!(one("Theorems follow from definitions.").is_none());
         assert!(one("Definition 2.1 (5) is used here").is_none());
+    }
+
+    #[test]
+    fn a_line_that_goes_on_from_a_sentence_is_not_a_statement() {
+        assert!(stops_mid_sentence("follows from Theorem 2.17 and"));
+        assert!(!stops_mid_sentence("is finite."));
+        assert!(!stops_mid_sentence("the map f : A → B"));
+        assert!(!stops_mid_sentence("Preliminaries"));
     }
 
     #[test]
