@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Security:** the address of an external link is checked more strictly (http, https and mailto in any letter case; no control, space or direction-changing characters; at most 2048 bytes; no user name before the host, as in `https://trusted.example@other.example`), attachment names are cut to 120 characters, and the web reader checks a link again before using it, ignores a `?url=` that is not on its own site, and sets a Content-Security-Policy.
+
 ## 1.3.0 — Web reader and better detection
 
 - **Web reader (separate from the app).** A page that opens a PDF in the browser, with the colour modes of the app, zoom, text search with the matches highlighted and next/previous, the links the PDF already has (internal references and web addresses, with a Back button), and Save PDF. Nothing is uploaded; the engine (Hayro, as WebAssembly) runs in the browser. It lives in `web/`, builds and publishes itself to GitHub Pages through `.github/workflows/pages.yml`, and does not change the desktop app.
