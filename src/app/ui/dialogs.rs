@@ -61,6 +61,8 @@ impl DdPdfApp {
         let current_label = self.view_label(self.current_slot());
         let page_size = self.page_sizes.get(page_index).copied();
         let effective_rotation = self.effective_rotation_for_page(page_index);
+        let trust = self.document_trust;
+        let mut trust_action = 0_u8; // 1 = ask to trust, 2 = stop trusting
         let display_page_size = page_size.map(|[width, height]| {
             if effective_rotation.is_multiple_of(2) {
                 [width, height]
@@ -87,6 +89,16 @@ impl DdPdfApp {
                         width, height
                     ));
                 }
+                ui.horizontal(|ui| {
+                    ui.label(format!("Trust: {}", trust.label()));
+                    if trust == trust_store::TrustState::Trusted {
+                        if ui.small_button("Stop trusting").clicked() {
+                            trust_action = 2;
+                        }
+                    } else if ui.small_button("Trust this document…").clicked() {
+                        trust_action = 1;
+                    }
+                });
                 if let Some(path) = path {
                     ui.label(format!("Path: {}", path.display()));
                     if let Ok(metadata) = std::fs::metadata(&path) {
@@ -125,5 +137,10 @@ impl DdPdfApp {
                     }
                 }
             });
+        match trust_action {
+            1 => self.open_trust_dialog(None),
+            2 => self.revoke_trust(),
+            _ => {}
+        }
     }
 }

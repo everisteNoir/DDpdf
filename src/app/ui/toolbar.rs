@@ -148,6 +148,22 @@ impl DdPdfApp {
                 ui.close_menu();
                 self.show_properties = true;
             }
+            ui.separator();
+            if self.document_trust == trust_store::TrustState::Trusted {
+                if ui.button("Stop trusting this document").clicked() {
+                    ui.close_menu();
+                    self.revoke_trust();
+                }
+            } else if ui
+                .add_enabled(
+                    self.document_path.is_some(),
+                    egui::Button::new("Trust this document…"),
+                )
+                .clicked()
+            {
+                ui.close_menu();
+                self.open_trust_dialog(None);
+            }
             if ui.button("Settings…").clicked() {
                 ui.close_menu();
                 self.show_settings_window = true;

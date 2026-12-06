@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Security: Trusted / Untrusted documents.** Every PDF starts Untrusted, shown in the status line. In an Untrusted document, opening a link outside the reader (http, https, mailto) and saving an embedded file are blocked, with a message and the Trust dialog; reading, search, copying, notes, internal links, printing and exports are not touched. To trust a document you type "Trust me bro" in the dialog (from the status line, File menu, Document properties, the command palette, or the message of a blocked action); "Stop trusting" takes it back. Trust is kept in a small file per document, outside the PDF, tied to the document's fingerprint and modification time, so a document that has changed is Untrusted again and a renamed or moved one keeps its trust. It is a preference, not a promise that the file is safe.
+
 ## 1.3.0 — Web reader and better detection
 
 - **Web reader (separate from the app).** A page that opens a PDF in the browser, with the colour modes of the app, zoom, text search with the matches highlighted and next/previous, the links the PDF already has (internal references and web addresses, with a Back button), and Save PDF. Nothing is uploaded; the engine (Hayro, as WebAssembly) runs in the browser. It lives in `web/`, builds and publishes itself to GitHub Pages through `.github/workflows/pages.yml`, and does not change the desktop app.

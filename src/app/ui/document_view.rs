@@ -901,7 +901,11 @@ impl DdPdfApp {
                     match link.target {
                         PdfLinkTarget::InternalPage(target) => self.go_to_page(target),
                         PdfLinkTarget::ExternalUri(uri) => {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(uri));
+                            // Untrusted documents do not open links outside the reader.
+                            let shown: String = uri.chars().take(100).collect();
+                            if self.allow_or_block(&format!("opening the link {shown}")) {
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(uri));
+                            }
                         }
                     }
                 }

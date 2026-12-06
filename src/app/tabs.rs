@@ -160,6 +160,10 @@ impl DdPdfApp {
         self.last_error = None;
         self.back_history.clear();
         self.forward_history.clear();
+        // The new document is Untrusted until its trust has been read.
+        self.document_identity = None;
+        self.document_trust = trust_store::TrustState::Untrusted;
+        self.trust_prompt = None;
         self.status = format!("Opening {}…", self.document_name);
 
         if self.worker.is_none() {
