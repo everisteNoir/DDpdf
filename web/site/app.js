@@ -188,9 +188,11 @@ addEventListener('drop', (e) => {
   const file = e.dataTransfer.files[0];
   if (file) openFile(file);
 });
-// Development aid: ?url=/path/to.pdf opens a PDF from the same server.
+// Development aid: ?url=/path/to.pdf opens a PDF from this same site. Any
+// other address is ignored, so a crafted link cannot make the page fetch it.
 const url = new URLSearchParams(location.search).get('url');
-if (url) fetch(url).then((r) => r.arrayBuffer()).then((b) => openBytes(new Uint8Array(b), url.split('/').pop()));
+const sameSite = (u) => { try { return new URL(u, location.href).origin === location.origin && u.startsWith('/') && !u.startsWith('//'); } catch { return false; } };
+if (url && sameSite(url)) fetch(url).then((r) => r.arrayBuffer()).then((b) => openBytes(new Uint8Array(b), url.split('/').pop()));
 
 // ---- controls -----------------------------------------------------------
 // Small drop-down menus: [label, value] items that call back with the value.
@@ -256,6 +258,10 @@ $('scroll').addEventListener('scroll', () => { if (pageEls.length) $('goto').val
 // ---- the links the PDF already has -----------------------------------------
 const linkPages = new Set();
 const trail = []; // scroll positions to go back to after following a link
+// Only web and mail addresses are ever put on a link, whatever the file says.
+function safeLink(u) {
+  try { return ['http:', 'https:', 'mailto:'].includes(new URL(u).protocol); } catch { return false; }
+}
 async function ensureLinks(page) {
   if (linkPages.has(page)) return;
   linkPages.add(page);
@@ -266,6 +272,7 @@ async function ensureLinks(page) {
     const [x0, y0, x1, y1] = link.b;
     const a = document.createElement('a');
     a.style.cssText = `left:${x0 * 100}%;top:${y0 * 100}%;width:${(x1 - x0) * 100}%;height:${(y1 - y0) * 100}%`;
+    if (link.u && !safeLink(link.u)) continue; // the engine filters too; this is the second check
     if (link.u) {
       a.href = link.u;
       a.target = '_blank';
