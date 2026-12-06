@@ -5,11 +5,12 @@ use crate::app::*;
 pub(in crate::app) const STATUS_LINE_HEIGHT: f32 = 26.0;
 
 impl DdPdfApp {
-    pub(in crate::app) fn status_bar(&self, ctx: &egui::Context) {
+    pub(in crate::app) fn status_bar(&mut self, ctx: &egui::Context) {
         if self.presentation_mode {
             return;
         }
         let p = self.palette();
+        let mut ask_trust = false;
         egui::TopBottomPanel::bottom("status_bar")
             .exact_height(STATUS_LINE_HEIGHT)
             .show_separator_line(false)
@@ -83,6 +84,26 @@ impl DdPdfApp {
                                 .truncate(),
                             );
                         });
+                        if self.document_path.is_some() {
+                            ui.label(dot());
+                            let trusted = self.document_trust == trust_store::TrustState::Trusted;
+                            let label = egui::RichText::new(self.document_trust.label())
+                                .font(compact_font(&p, 11.5))
+                                .color(if trusted { p.accent } else { p.danger });
+                            let hint = if trusted {
+                                "You trust this document. Click to stop trusting it."
+                            } else {
+                                "Not trusted: links outside the reader and saving embedded \
+                                 files are blocked. Click to trust it."
+                            };
+                            if ui
+                                .add(egui::Label::new(label).sense(egui::Sense::click()))
+                                .on_hover_text(hint)
+                                .clicked()
+                            {
+                                ask_trust = true;
+                            }
+                        }
                         if self.page_count > 0 {
                             ui.label(dot());
                             ui.label(number(format!(
@@ -130,5 +151,12 @@ impl DdPdfApp {
                     },
                 );
             });
+        if ask_trust {
+            if self.document_trust == trust_store::TrustState::Trusted {
+                self.revoke_trust();
+            } else {
+                self.open_trust_dialog(None);
+            }
+        }
     }
 }

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Security: Trusted / Untrusted documents.** Every PDF starts Untrusted, shown in the status line. In an Untrusted document, opening a link outside the reader (http, https, mailto) and saving an embedded file are blocked, with a message and the Trust dialog; reading, search, copying, notes, internal links, printing and exports are not touched. To trust a document you type "Trust me bro" in the dialog (from the status line, File menu, Document properties, the command palette, or the message of a blocked action); "Stop trusting" takes it back. Trust is kept in a small file per document, outside the PDF, tied to the document's fingerprint and modification time, so a document that has changed is Untrusted again and a renamed or moved one keeps its trust. It is a preference, not a promise that the file is safe.
 - **Security:** the address of an external link is checked more strictly (http, https and mailto in any letter case; no control, space or direction-changing characters; at most 2048 bytes; no user name before the host, as in `https://trusted.example@other.example`), attachment names are cut to 120 characters, and the web reader checks a link again before using it, ignores a `?url=` that is not on its own site, and sets a Content-Security-Policy.
 
 ## 1.3.0 — Web reader and better detection

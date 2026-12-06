@@ -24,6 +24,8 @@ mod structure_store;
 mod tabs;
 #[cfg(test)]
 mod tests;
+mod trust;
+mod trust_store;
 mod ui;
 mod ui_bench;
 mod views;
@@ -219,6 +221,11 @@ pub struct DdPdfApp {
     search_id: u64,
     search_pending: bool,
     show_goto_dialog: bool,
+    /// The active document as the trust store knows it, and what it says.
+    document_identity: Option<trust_store::Identity>,
+    document_trust: trust_store::TrustState,
+    /// The "Trust this document?" dialog, while it is open.
+    trust_prompt: Option<trust::TrustDialog>,
     goto_page_input: String,
     pending_copy: bool,
     pending_attachment_saves: usize,
@@ -403,6 +410,9 @@ impl DdPdfApp {
             search_id: 0,
             search_pending: false,
             show_goto_dialog: false,
+            document_identity: None,
+            document_trust: trust_store::TrustState::Untrusted,
+            trust_prompt: None,
             goto_page_input: String::new(),
             pending_copy: false,
             pending_attachment_saves: 0,
@@ -588,6 +598,7 @@ impl eframe::App for DdPdfApp {
         self.relations_map(ctx);
         self.pinned_statements(ctx);
         self.properties_window(ctx);
+        self.trust_dialog(ctx);
 
         // A short checkpoint interval protects the current tab/page position
         // against crashes or forced process termination without writing every
