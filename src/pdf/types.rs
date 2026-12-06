@@ -272,4 +272,7 @@ pub enum PdfEvent {
         directory: PathBuf,
     },
     WorkerFailed(String),
+    /// One request could not be served because the engine hit something it could
+    /// not handle (a panic, caught). The worker goes on with the next request.
+    RequestFailed(String),
 }

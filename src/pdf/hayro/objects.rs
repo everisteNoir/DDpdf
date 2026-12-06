@@ -18,6 +18,18 @@ use std::path::Path;
 const MAX_OUTLINE_ENTRIES: usize = 20_000;
 const MAX_TREE_DEPTH: usize = 64;
 const MAX_NAME_TREE_ENTRIES: usize = 100_000;
+/// Nodes of a name or number tree visited in all. A file whose /Kids point back
+/// at themselves would otherwise be walked until the depth runs out on every
+/// branch; no real tree comes near this.
+const MAX_TREE_NODES: usize = 200_000;
+/// The longest page-label prefix kept (real ones are a few characters).
+const MAX_LABEL_PREFIX_CHARS: usize = 64;
+/// A letter label repeats its letter once per 26 pages (A..Z, AA..ZZ); past this
+/// many repeats the number is written in digits instead of a huge string.
+const MAX_LABEL_LETTER_REPEAT: i64 = 64;
+/// Embedded files up to this encoded size are decoded to tell their size when
+/// the file does not say it; larger ones show their encoded size.
+const MAX_SIZE_PROBE_BYTES: usize = 4 << 20;
 const MAX_FORM_FIELDS: usize = 20_000;
 const MAX_CACHED_LINK_PAGES: usize = 2_000;
 
@@ -354,7 +366,17 @@ impl<'p> HayroDocument<'p> {
                     .and_then(|params| params.get::<i64>(b"Size"))
                     .and_then(|size| usize::try_from(size).ok());
                 let size_bytes = declared
-                    .or_else(|| stream.and_then(|stream| stream.decoded().ok().map(|d| d.len())))
+                    .or_else(|| {
+                        stream.and_then(|stream| {
+                            let encoded = stream.raw_data().len();
+                            if encoded > MAX_SIZE_PROBE_BYTES {
+                                // Not decoded just to be listed: a compressed
+                                // stream can be far larger than its data.
+                                return Some(encoded);
+                            }
+                            stream.decoded().ok().map(|data| data.len())
+                        })
+                    })
                     .unwrap_or(0);
                 AttachmentInfo {
                     index: index as u16,
@@ -456,9 +478,20 @@ fn collect_signature_fields<'a>(
 
 /// Appends every (key, value) pair of a name tree in key order.
 fn collect_name_tree<'a>(node: &Dict<'a>, depth: usize, output: &mut Vec<(Vec<u8>, Object<'a>)>) {
-    if depth > MAX_TREE_DEPTH || output.len() >= MAX_NAME_TREE_ENTRIES {
+    let mut budget = MAX_TREE_NODES;
+    walk_name_tree(node, depth, &mut budget, output);
+}
+
+fn walk_name_tree<'a>(
+    node: &Dict<'a>,
+    depth: usize,
+    budget: &mut usize,
+    output: &mut Vec<(Vec<u8>, Object<'a>)>,
+) {
+    if depth > MAX_TREE_DEPTH || output.len() >= MAX_NAME_TREE_ENTRIES || *budget == 0 {
         return;
     }
+    *budget -= 1;
     if let Some(names) = node.get::<Array<'a>>(b"Names") {
         let mut items = names.flex_iter();
         while let (Some(key), Some(value)) =
@@ -472,7 +505,7 @@ fn collect_name_tree<'a>(node: &Dict<'a>, depth: usize, output: &mut Vec<(Vec<u8
     }
     if let Some(kids) = node.get::<Array<'a>>(b"Kids") {
         for kid in kids.iter::<Dict<'a>>() {
-            collect_name_tree(&kid, depth + 1, output);
+            walk_name_tree(&kid, depth + 1, budget, output);
         }
     }
 }
@@ -487,9 +520,20 @@ pub(super) struct LabelRange {
 }
 
 fn collect_number_tree(node: &Dict<'_>, depth: usize, output: &mut Vec<(usize, LabelRange)>) {
-    if depth > MAX_TREE_DEPTH || output.len() >= MAX_NAME_TREE_ENTRIES {
+    let mut budget = MAX_TREE_NODES;
+    walk_number_tree(node, depth, &mut budget, output);
+}
+
+fn walk_number_tree(
+    node: &Dict<'_>,
+    depth: usize,
+    budget: &mut usize,
+    output: &mut Vec<(usize, LabelRange)>,
+) {
+    if depth > MAX_TREE_DEPTH || output.len() >= MAX_NAME_TREE_ENTRIES || *budget == 0 {
         return;
     }
+    *budget -= 1;
     if let Some(numbers) = node.get::<Array<'_>>(b"Nums") {
         let mut items = numbers.flex_iter();
         while let (Some(key), Some(value)) = (items.next::<i64>(), items.next::<Dict<'_>>()) {
@@ -498,7 +542,12 @@ fn collect_number_tree(node: &Dict<'_>, depth: usize, output: &mut Vec<(usize, L
                 .and_then(|name| name.as_ref().first().copied());
             let prefix = value
                 .get::<PdfString<'_>>(b"P")
-                .map(|text| decode_text_string(text.as_bytes()))
+                .map(|text| {
+                    decode_text_string(text.as_bytes())
+                        .chars()
+                        .take(MAX_LABEL_PREFIX_CHARS)
+                        .collect::<String>()
+                })
                 .unwrap_or_default();
             let first_number = value.get::<i64>(b"St").unwrap_or(1);
             if let Ok(start) = usize::try_from(key) {
@@ -518,7 +567,7 @@ fn collect_number_tree(node: &Dict<'_>, depth: usize, output: &mut Vec<(usize, L
     }
     if let Some(kids) = node.get::<Array<'_>>(b"Kids") {
         for kid in kids.iter::<Dict<'_>>() {
-            collect_number_tree(&kid, depth + 1, output);
+            walk_number_tree(&kid, depth + 1, budget, output);
         }
     }
 }
@@ -533,14 +582,23 @@ pub(super) fn page_labels_from_ranges(
         prefix: String::new(),
         first_number: 1,
     };
+    // Ranges come sorted by first page, so the one a page falls in is found by
+    // bisection (a file can hold a hundred thousand of them).
+    let sorted = ranges.windows(2).all(|pair| pair[0].0 <= pair[1].0);
     (0..page_count)
         .map(|page| {
-            let (start, range) = ranges
-                .iter()
-                .rev()
-                .find(|(start, _)| *start <= page)
-                .map_or((0, &default), |(start, range)| (*start, range));
-            let number = range.first_number + (page - start) as i64;
+            let found = if sorted {
+                ranges
+                    .partition_point(|(start, _)| *start <= page)
+                    .checked_sub(1)
+                    .map(|index| &ranges[index])
+            } else {
+                ranges.iter().rev().find(|(start, _)| *start <= page)
+            };
+            let (start, range) = found.map_or((0, &default), |(start, range)| (*start, range));
+            let number = range
+                .first_number
+                .saturating_add(i64::try_from(page - start).unwrap_or(i64::MAX));
             let digits = match range.style {
                 Some(b'D') => number.to_string(),
                 Some(b'R') => roman(number, true),
@@ -596,6 +654,9 @@ fn letters(number: i64, upper: bool) -> String {
     }
     let index = (number - 1) % 26;
     let repeat = (number - 1) / 26 + 1;
+    if repeat > MAX_LABEL_LETTER_REPEAT {
+        return number.to_string();
+    }
     let base = if upper { b'A' } else { b'a' };
     let letter = char::from(base + index as u8);
     std::iter::repeat_n(letter, repeat as usize).collect()
@@ -747,6 +808,32 @@ mod label_tests {
         assert_eq!(roman(4, false), "iv");
         assert_eq!(roman(1994, true), "MCMXCIV");
         assert_eq!(roman(0, true), "0");
+    }
+
+    #[test]
+    fn a_huge_start_number_or_letter_run_makes_no_huge_label() {
+        let ranges = [
+            (0, range(Some(b'A'), "", i64::MAX)),
+            (1, range(Some(b'a'), "", 27 * 1000)),
+            (2, range(Some(b'D'), "", i64::MAX)),
+        ];
+        let labels = page_labels_from_ranges(&ranges, 4);
+        assert!(labels.iter().all(|label| label.len() < 40), "{labels:?}");
+        // The number counts up from the start without overflowing.
+        assert_eq!(labels[3], i64::MAX.to_string());
+    }
+
+    #[test]
+    fn unsorted_ranges_are_still_read_and_many_ranges_are_quick() {
+        let unsorted = [(4, range(Some(b'D'), "", 1)), (0, range(Some(b'r'), "", 1))];
+        assert_eq!(page_labels_from_ranges(&unsorted, 6)[5], "vi"); // as before: the last one listed that fits
+        let many: Vec<_> = (0..100_000)
+            .map(|n| (n, range(Some(b'D'), "", n as i64)))
+            .collect();
+        let started = std::time::Instant::now();
+        let labels = page_labels_from_ranges(&many, 100_000);
+        assert_eq!(labels[99_999], "99999");
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 }
 

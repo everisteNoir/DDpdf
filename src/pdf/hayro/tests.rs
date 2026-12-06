@@ -672,3 +672,26 @@ fn a_colour_photograph_keeps_its_colours_in_a_dark_mode() {
         assert_ne!(pixel(&recoloured, 30, 25), pixel(&original, 30, 25));
     });
 }
+
+#[test]
+fn trees_that_point_back_at_themselves_and_huge_labels_do_not_hang_or_balloon() {
+    let long_prefix = "x".repeat(5000);
+    let labels = format!(
+        "<< /Nums [0 << /S /A /St 9000000000000000000 /P ({long_prefix}) >>] /Kids [4 0 R 4 0 R] >>"
+    );
+    let objects: Vec<&[u8]> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R /PageLabels 4 0 R /Names << /EmbeddedFiles 5 0 R >> >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>",
+        labels.as_bytes(),
+        b"<< /Kids [5 0 R 5 0 R] >>",
+    ];
+    let pdf = Pdf::new(Arc::new(build_pdf(&objects, ""))).expect("parses");
+    let document = HayroDocument::new(&pdf);
+    let started = std::time::Instant::now();
+    let page_labels = document.page_labels();
+    assert!(document.attachments().is_empty());
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert_eq!(page_labels.len(), 1);
+    assert!(page_labels[0].len() < 100, "{}", page_labels[0].len());
+}

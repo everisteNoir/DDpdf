@@ -111,6 +111,8 @@ const SEARCH_CACHE_CHAR_BUDGET: usize = 2_000_000;
 const SEARCH_PREFILL_ROUND: usize = 256;
 /// Fewer uncached pages than this are not worth starting threads for.
 const SEARCH_PARALLEL_MIN_PAGES: usize = 24;
+/// Stack of the helper threads that read pages for search (see `WORKER_STACK_BYTES`).
+const SEARCH_THREAD_STACK_BYTES: usize = 32 << 20;
 
 pub(super) struct HayroDocument<'p> {
     pdf: &'p Pdf,
@@ -233,27 +235,32 @@ impl<'p> HayroDocument<'p> {
                 .map(|worker| {
                     let data = data.clone();
                     let missing = &missing;
-                    scope.spawn(move || {
-                        let Ok(pdf) = Pdf::new(data) else {
-                            return Vec::new();
-                        };
-                        let document = HayroDocument::new(&pdf);
-                        let mut done = Vec::new();
-                        for &index in missing.iter().skip(worker).step_by(workers) {
-                            let Some(page) = document.page(index) else {
-                                continue;
+                    // A bigger stack than the default, for deeply nested pages.
+                    std::thread::Builder::new()
+                        .stack_size(SEARCH_THREAD_STACK_BYTES)
+                        .spawn_scoped(scope, move || {
+                            let Ok(pdf) = Pdf::new(data) else {
+                                return Vec::new();
                             };
-                            let [width, height] = Self::page_size(page);
-                            if let Some(glyphs) = document.page_glyphs(page) {
-                                done.push((index, text::search_text(&glyphs, width, height)));
+                            let document = HayroDocument::new(&pdf);
+                            let mut done = Vec::new();
+                            for &index in missing.iter().skip(worker).step_by(workers) {
+                                let Some(page) = document.page(index) else {
+                                    continue;
+                                };
+                                let [width, height] = Self::page_size(page);
+                                if let Some(glyphs) = document.page_glyphs(page) {
+                                    done.push((index, text::search_text(&glyphs, width, height)));
+                                }
                             }
-                        }
-                        done
-                    })
+                            done
+                        })
+                        .ok()
                 })
                 .collect();
             handles
                 .into_iter()
+                .flatten()
                 .flat_map(|handle| handle.join().unwrap_or_default())
                 .collect()
         });

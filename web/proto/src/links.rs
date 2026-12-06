@@ -13,6 +13,9 @@ use std::collections::HashMap;
 
 const MAX_TREE_DEPTH: usize = 64;
 const MAX_NAME_TREE_ENTRIES: usize = 100_000;
+/// Nodes of a name tree visited in all, so that /Kids pointing back at
+/// themselves cannot be walked on every branch.
+const MAX_TREE_NODES: usize = 200_000;
 
 /// The longest external address that is kept; real links are far shorter.
 const MAX_URI_LEN: usize = 2048;
@@ -236,9 +239,20 @@ enum Target {
 }
 
 fn collect_name_tree<'a>(node: &Dict<'a>, depth: usize, output: &mut Vec<(Vec<u8>, Object<'a>)>) {
-    if depth > MAX_TREE_DEPTH || output.len() >= MAX_NAME_TREE_ENTRIES {
+    let mut budget = MAX_TREE_NODES;
+    walk_name_tree(node, depth, &mut budget, output);
+}
+
+fn walk_name_tree<'a>(
+    node: &Dict<'a>,
+    depth: usize,
+    budget: &mut usize,
+    output: &mut Vec<(Vec<u8>, Object<'a>)>,
+) {
+    if depth > MAX_TREE_DEPTH || output.len() >= MAX_NAME_TREE_ENTRIES || *budget == 0 {
         return;
     }
+    *budget -= 1;
     if let Some(names) = node.get::<Array<'a>>(b"Names") {
         let mut items = names.flex_iter();
         while let (Some(key), Some(value)) =
@@ -252,7 +266,7 @@ fn collect_name_tree<'a>(node: &Dict<'a>, depth: usize, output: &mut Vec<(Vec<u8
     }
     if let Some(kids) = node.get::<Array<'a>>(b"Kids") {
         for kid in kids.iter::<Dict<'a>>() {
-            collect_name_tree(&kid, depth + 1, output);
+            walk_name_tree(&kid, depth + 1, budget, output);
         }
     }
 }
