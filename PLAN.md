@@ -348,7 +348,7 @@ Before creating a release tag:
 1. Confirm the intended version in `Cargo.toml` and ensure `Cargo.lock` is updated.
 2. Run `cargo fmt --all -- --check`.
 3. Run `cargo clippy --locked --all-targets -- -D warnings`.
-4. Run `cargo test --locked --all-targets`.
+4. Run `cargo test --locked --all-targets`, and read the log of the `cargo audit` CI job (known vulnerabilities in dependencies; it informs, it does not block).
 5. Run `cargo build --release --locked --target x86_64-pc-windows-msvc`.
 6. Generate `THIRD_PARTY_LICENSES.html` and verify notices.
 7. Run the portable and installer packaging scripts.

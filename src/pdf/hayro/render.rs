@@ -21,6 +21,9 @@ use std::time::{Duration, Instant};
 
 /// Largest tile edge the UI requests.
 const MAX_TILE_EDGE: i32 = 1024;
+/// Most pixels of one raster. A4 at 1600 px wide is about 3.6 million; a page of
+/// extreme shape could ask for gigabytes, so anything past this is refused.
+const MAX_RASTER_PIXELS: i64 = 150_000_000;
 
 /// The output-raster rectangle to render, in full-page raster pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -147,7 +150,10 @@ pub(super) fn raster_window(
             }
         }
     };
-    if window.width > i32::from(u16::MAX) || window.height > i32::from(u16::MAX) {
+    if window.width > i32::from(u16::MAX)
+        || window.height > i32::from(u16::MAX)
+        || i64::from(window.width) * i64::from(window.height) > MAX_RASTER_PIXELS
+    {
         return Err("Requested page raster is too large".to_owned());
     }
     Ok(window)
@@ -530,6 +536,30 @@ mod tests {
             height: 100,
         });
         assert!(raster_window(&request, [600.0, 800.0]).is_err());
+    }
+
+    #[test]
+    fn a_raster_of_too_many_pixels_is_refused_whatever_its_sides() {
+        let mut request = PdfRenderRequest {
+            generation: 1,
+            page_index: 0,
+            target_width: 1600,
+            color_mode: crate::color::ColorMode::Original,
+            color_options: crate::pdf::ColorOptionsKey {
+                preserve_color_pixels: true,
+                text_rgb: [0, 0, 0],
+                background_rgb: [255, 255, 255],
+            },
+            rotation_quarters: 0,
+            mirror_pages: false,
+            tile: None,
+            crop: None,
+        };
+        // A4 at 1600 px wide is a normal request.
+        assert!(raster_window(&request, [595.0, 842.0]).is_ok());
+        // Each side is under 65 535, but 60 000 x 60 000 is 14 GB of pixels.
+        request.target_width = 60_000;
+        assert!(raster_window(&request, [100.0, 100.0]).is_err());
     }
 
     #[test]

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Security: limits for odd files.** Page labels with a huge start number, letter run or prefix no longer build giant strings (which could end the whole program), name and number trees whose /Kids point back at themselves no longer hang the reader, an embedded file is not decoded in full just to be listed, a page raster of more than 150 million pixels is refused, and a panic on one page no longer ends the PDF worker for every tab (the request is skipped with a message). The PDF and analysis threads have a larger stack. CI now also runs `cargo audit`, and the corpus smoke test walks page labels and embedded files and includes a hostile-trees file.
+
 ## 1.3.0 — Web reader and better detection
 
 - **Web reader (separate from the app).** A page that opens a PDF in the browser, with the colour modes of the app, zoom, text search with the matches highlighted and next/previous, the links the PDF already has (internal references and web addresses, with a Back button), and Save PDF. Nothing is uploaded; the engine (Hayro, as WebAssembly) runs in the browser. It lives in `web/`, builds and publishes itself to GitHub Pages through `.github/workflows/pages.yml`, and does not change the desktop app.

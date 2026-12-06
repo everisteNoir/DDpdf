@@ -100,6 +100,12 @@ pub struct PdfWorker {
     event_rx: Receiver<PdfEvent>,
 }
 
+/// Stack of the PDF and analysis threads. The default (2 MiB on most systems,
+/// 1 MiB for a Windows main thread) is small for the deeply nested content a
+/// hostile or odd file can have; a stack that is never used costs only address
+/// space, not memory.
+const WORKER_STACK_BYTES: usize = 32 << 20;
+
 impl PdfWorker {
     /// `wake` is called after each event is queued, so the UI can repaint and
     /// collect it without polling.
@@ -117,6 +123,7 @@ impl PdfWorker {
         let startup_error_tx = event_tx.clone();
         let spawn_result = thread::Builder::new()
             .name("ddpdf-pdf-worker".to_owned())
+            .stack_size(WORKER_STACK_BYTES)
             .spawn(move || worker_main(control_rx, request_rx, background_rx, wake_rx, event_tx));
 
         if let Err(error) = spawn_result {
@@ -455,6 +462,7 @@ impl AnalysisPool {
             let (queue, event_tx) = (Arc::clone(&queue), event_tx.clone());
             let _ = thread::Builder::new()
                 .name(format!("ddpdf-analysis-{number}"))
+                .stack_size(WORKER_STACK_BYTES)
                 .spawn(move || loop {
                     let job = match queue.lock() {
                         Ok(queue) => queue.recv(),
@@ -463,7 +471,13 @@ impl AnalysisPool {
                     let Ok(job) = job else {
                         return;
                     };
-                    let (items, references) = analyse_page(&job.page);
+                    // A page the detector cannot handle is reported as read
+                    // without result, and the thread goes on to the next page.
+                    let (items, references) =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            analyse_page(&job.page)
+                        }))
+                        .unwrap_or_default();
                     if !event_tx.send(PdfEvent::StructureExtracted {
                         generation: job.generation,
                         page_index: job.page_index,
@@ -530,7 +544,16 @@ impl WorkerQueues {
             let Some(document) = document else {
                 continue;
             };
-            self.handle(document, request, engine);
+            // A panic inside the engine on one odd request must not end the
+            // worker for good (every tab would be left without rendering).
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.handle(document, request, engine)
+            }));
+            if outcome.is_err() {
+                let _ = self.event_tx.send(PdfEvent::RequestFailed(
+                    "Part of this PDF could not be processed and was skipped".to_owned(),
+                ));
+            }
         }
     }
 

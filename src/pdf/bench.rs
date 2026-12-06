@@ -167,6 +167,15 @@ fn bench_document(
             );
         }
     }
+    // The details of a document that are read once it is open (page labels and
+    // embedded files) are walked too, so the corpus smoke test covers them.
+    if std::env::var_os("DDPDF_BENCH_OUTLINE").is_some() {
+        println!(
+            "details labels={} attachments={}",
+            document.page_labels().len(),
+            document.attachments().len()
+        );
+    }
     let page_count = document.page_count();
     let pages = options.max_pages.unwrap_or(page_count).min(page_count);
     println!(

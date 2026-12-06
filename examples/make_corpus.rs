@@ -1352,6 +1352,31 @@ fn damaged_files(base: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
         b"BT /Nope 12 Tf 10 10 Td (undefined font) Tj ET".to_vec(),
     );
     files.push(("hostile-huge-values.pdf", doc.finish("", None)));
+
+    // Name and number trees whose /Kids point back at themselves, and page
+    // labels with a start number and a prefix made to be huge.
+    let mut doc = Doc::new();
+    let _ = doc.page(LETTER, b"0 g".to_vec());
+    let labels = doc.reserve();
+    let long_prefix = "x".repeat(100_000);
+    doc.set(
+        labels,
+        format!(
+            "<< /Nums [0 << /S /A /St 9000000000000000000 /P ({long_prefix}) >>] /Kids [{labels} 0 R {labels} 0 R] >>"
+        ),
+    );
+    let files_tree = doc.reserve();
+    doc.set(
+        files_tree,
+        format!("<< /Kids [{files_tree} 0 R {files_tree} 0 R] >>"),
+    );
+    files.push((
+        "hostile-trees.pdf",
+        doc.finish(
+            &format!("/PageLabels {labels} 0 R /Names << /EmbeddedFiles {files_tree} 0 R >>"),
+            None,
+        ),
+    ));
     files
 }
 

@@ -377,6 +377,9 @@ impl DdPdfApp {
                         self.last_error = Some(failures.join("\n"));
                     }
                 }
+                PdfEvent::RequestFailed(message) => {
+                    self.last_error = Some(message);
+                }
                 PdfEvent::WorkerFailed(message) => {
                     self.last_error = Some(message);
                     self.status = "PDF rendering worker failed".to_owned();

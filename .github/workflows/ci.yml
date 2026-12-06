@@ -64,7 +64,7 @@ jobs:
         run: |
           for file in target/corpus/*.pdf; do
             code=0
-            target/x86_64-pc-windows-msvc/release/ddpdf.exe --bench "$file" --pages 5 --width 600 > /dev/null || code=$?
+            DDPDF_BENCH_OUTLINE=1 target/x86_64-pc-windows-msvc/release/ddpdf.exe --bench "$file" --pages 5 --width 600 > /dev/null || code=$?
             # 0 = rendered, 1 = refused to open (expected for damaged files).
             # Anything else is a crash or a usage error.
             if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
@@ -131,7 +131,7 @@ jobs:
           cargo run --release --locked --example make_corpus -- target/corpus
           for file in target/corpus/*.pdf; do
             code=0
-            target/release/ddpdf --bench "$file" --pages 5 --width 600 > /dev/null || code=$?
+            DDPDF_BENCH_OUTLINE=1 target/release/ddpdf --bench "$file" --pages 5 --width 600 > /dev/null || code=$?
             # 0 = rendered, 1 = refused to open (expected for damaged files).
             # Anything else is a crash or a usage error.
             if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
@@ -149,3 +149,22 @@ jobs:
             target/release/ddpdf.exe
           if-no-files-found: error
           retention-days: 7
+
+  dependency-audit:
+    name: Known vulnerabilities in dependencies (cargo audit)
+    runs-on: ubuntu-latest
+    # Informs, does not block: a new advisory in a crate this change did not touch
+    # should not stop an unrelated pull request. Read the log before a release.
+    continue-on-error: true
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: Audit Cargo.lock against the RustSec advisory database
+        run: cargo audit
