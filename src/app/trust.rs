@@ -103,7 +103,7 @@ impl DdPdfApp {
                 );
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Trust this document").clicked() {
+                    if ui.button("Trust me bro").clicked() {
                         confirmed = true;
                     }
                     if ui.button("Cancel").clicked() {
