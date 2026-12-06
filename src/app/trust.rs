@@ -5,26 +5,17 @@
 //! Untrusted blocks only the actions that carry a document's own content out
 //! of the reader: opening an external link and saving an embedded file.
 //! Reading, searching, copying, notes, internal links, printing and the
-//! reader's own exports are never blocked. Trusting needs the reader to type a
-//! phrase, so it is never a stray click; it is a preference, not a promise
-//! that the file is safe.
+//! reader's own exports are never blocked. Trusting is one button in a dialog
+//! that carries the warning; it is a preference, not a promise that the file
+//! is safe.
 
 use super::trust_store::{self, TrustState};
 use crate::app::*;
-
-/// What the reader types to trust a document.
-pub(in crate::app) const TRUST_PHRASE: &str = "Trust me bro";
-
-/// Whether what was typed is the phrase (any letter case, spaces at the ends ignored).
-fn confirms(typed: &str) -> bool {
-    typed.trim().eq_ignore_ascii_case(TRUST_PHRASE)
-}
 
 /// The state the app shows for a document before it is known to be anything else.
 pub(in crate::app) struct TrustDialog {
     /// What the reader tried that was blocked, if the dialog came from that.
     pub blocked: Option<String>,
-    pub typed: String,
 }
 
 impl DdPdfApp {
@@ -64,10 +55,7 @@ impl DdPdfApp {
 
     pub(in crate::app) fn open_trust_dialog(&mut self, blocked: Option<String>) {
         if self.document_path.is_some() {
-            self.trust_prompt = Some(TrustDialog {
-                blocked,
-                typed: String::new(),
-            });
+            self.trust_prompt = Some(TrustDialog { blocked });
         }
     }
 
@@ -82,7 +70,7 @@ impl DdPdfApp {
     pub(in crate::app) fn trust_dialog(&mut self, ctx: &egui::Context) {
         let p = self.palette();
         let name = self.document_name.clone();
-        let Some(dialog) = self.trust_prompt.as_mut() else {
+        let Some(dialog) = self.trust_prompt.as_ref() else {
             return;
         };
         let mut open = true;
@@ -114,23 +102,8 @@ impl DdPdfApp {
                      never runs a document's scripts or opens its files by itself.",
                 );
                 ui.add_space(6.0);
-                ui.label(format!("To trust it anyway, type: {TRUST_PHRASE}"));
-                let response = ui.add(
-                    egui::TextEdit::singleline(&mut dialog.typed)
-                        .desired_width(220.0)
-                        .hint_text(TRUST_PHRASE),
-                );
-                response.request_focus();
-                let enter =
-                    response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    let ready = confirms(&dialog.typed);
-                    if ui
-                        .add_enabled(ready, egui::Button::new("Trust this document"))
-                        .clicked()
-                        || (enter && ready)
-                    {
+                    if ui.button("Trust me bro").clicked() {
                         confirmed = true;
                     }
                     if ui.button("Cancel").clicked() {
@@ -154,28 +127,6 @@ impl DdPdfApp {
             self.trust_prompt = None;
         } else if cancel || !open {
             self.trust_prompt = None;
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_the_phrase_confirms() {
-        assert!(confirms("Trust me bro"));
-        assert!(confirms("  trust me bro "));
-        assert!(confirms("TRUST ME BRO"));
-        for wrong in [
-            "",
-            "trust",
-            "trust me",
-            "Trust me bro!",
-            "Trust  me bro",
-            "yes",
-        ] {
-            assert!(!confirms(wrong), "{wrong:?}");
         }
     }
 }
