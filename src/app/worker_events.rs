@@ -34,6 +34,7 @@ impl DdPdfApp {
                         self.margins.forget_outstanding(&path);
                         self.structure.forget_outstanding(&path);
                     }
+                    self.refresh_trust();
                     self.restore_margin_analysis();
                     self.restore_notes();
                     if let Some(index) = self.active_tab {

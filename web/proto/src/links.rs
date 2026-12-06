@@ -17,6 +17,39 @@ const MAX_NAME_TREE_ENTRIES: usize = 100_000;
 /// themselves cannot be walked on every branch.
 const MAX_TREE_NODES: usize = 200_000;
 
+/// The longest external address that is kept; real links are far shorter.
+const MAX_URI_LEN: usize = 2048;
+
+/// An address from a PDF that may be handed to the system, or `None`.
+///
+/// Only `http`, `https` and `mailto` are accepted, in any letter case. An
+/// address with a control, white-space or direction-changing character, longer
+/// than 2048 bytes, or with a user name before the host
+/// ("https://trusted.example@other.example", which goes to the host after the
+/// `@`) is refused. The desktop app has the same rules in `src/pdf/document.rs`.
+pub fn safe_external_uri(raw: &str) -> Option<String> {
+    let uri = raw.trim();
+    if uri.len() > MAX_URI_LEN
+        || uri.chars().any(|character| {
+            character.is_control()
+                || character.is_whitespace()
+                || matches!(character, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+        })
+    {
+        return None;
+    }
+    let (scheme, rest) = uri.split_once(':')?;
+    match scheme.to_ascii_lowercase().as_str() {
+        "http" | "https" => {
+            let authority = rest.strip_prefix("//")?;
+            let authority = authority.split(['/', '?', '#']).next().unwrap_or_default();
+            (!authority.is_empty() && !authority.contains('@')).then(|| uri.to_owned())
+        }
+        "mailto" => (!rest.is_empty()).then(|| uri.to_owned()),
+        _ => None,
+    }
+}
+
 /// What the links of a document need to find their targets.
 pub struct Targets {
     pdf: &'static Pdf,
@@ -192,12 +225,8 @@ impl Targets {
                 .map(|(page, top)| Target::Page(page, top)),
             b"URI" => {
                 let uri = String::from_utf8_lossy(action.get::<PdfString<'_>>(b"URI")?.as_bytes())
-                    .trim()
-                    .to_owned();
-                let safe = uri.starts_with("https://")
-                    || uri.starts_with("http://")
-                    || uri.starts_with("mailto:");
-                safe.then_some(Target::Uri(uri))
+                    .into_owned();
+                safe_external_uri(&uri).map(Target::Uri)
             }
             _ => None,
         }

@@ -582,7 +582,8 @@ impl DdPdfApp {
 
         ui.horizontal(|ui| {
             ui.label(format!("{} embedded file(s)", self.attachments.len()));
-            if ui.button("Save All…").clicked() {
+            if ui.button("Save All…").clicked() && self.allow_or_block("saving the embedded files")
+            {
                 if let Some(directory) = rfd::FileDialog::new().pick_folder() {
                     if let Some(worker) = self.worker.as_ref() {
                         match worker.save_all_attachments(self.generation, directory) {
@@ -603,7 +604,9 @@ impl DdPdfApp {
             ui.group(|ui| {
                 ui.label(egui::RichText::new(&attachment.name).strong());
                 ui.small(format_attachment_size(attachment.size_bytes));
-                if ui.button("Save attachment…").clicked() {
+                if ui.button("Save attachment…").clicked()
+                    && self.allow_or_block("saving an embedded file")
+                {
                     let safe_name = safe_attachment_filename(&attachment.name);
                     if let Some(destination) =
                         rfd::FileDialog::new().set_file_name(&safe_name).save_file()

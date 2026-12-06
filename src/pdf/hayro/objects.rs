@@ -148,11 +148,7 @@ impl<'p> HayroDocument<'p> {
                 .map(PdfLinkTarget::InternalPage),
             b"URI" => {
                 let uri = decode_text_string(action.get::<PdfString<'_>>(b"URI")?.as_bytes());
-                let uri = uri.trim().to_owned();
-                let safe = uri.starts_with("https://")
-                    || uri.starts_with("http://")
-                    || uri.starts_with("mailto:");
-                safe.then_some(PdfLinkTarget::ExternalUri(uri))
+                crate::pdf::document::safe_external_uri(&uri).map(PdfLinkTarget::ExternalUri)
             }
             _ => None,
         }
