@@ -73,8 +73,7 @@ function invalidate() {
 function applyMode() {
   document.documentElement.style.setProperty('--canvas', PAGE_BG[settings.mode]);
   markMenu('modemenu', settings.mode);
-  document.body.classList.toggle('original', !settings.mode);
-  pageEls.forEach((el) => (el.style.background = settings.mode ? PAGE_BG[settings.mode] : '#EBEBEC'));
+  pageEls.forEach((el) => (el.style.background = settings.mode ? PAGE_BG[settings.mode] : '#fff'));
 }
 
 // ---- rendering (one request at a time, nearest to the viewport first) ----
