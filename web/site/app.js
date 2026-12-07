@@ -258,11 +258,66 @@ addEventListener('drop', (e) => {
   const file = e.dataTransfer.files[0];
   if (file) openFile(file);
 });
-// Development aid: ?url=/path/to.pdf opens a PDF from this same site. Any
-// other address is ignored, so a crafted link cannot make the page fetch it.
+// ---- opening from a link ---------------------------------------------------
+// Only https addresses (or this same site), only when the reader presses Open,
+// without cookies or a referrer. The site must allow other pages to read the
+// file (CORS); many do not, and then the file has to be downloaded and opened.
+const MAX_LINK_BYTES = 300 << 20;
+// Sites whose `?url=` links open at once, without pressing Open (the owner's own
+// site, which sends its PDFs here). Anything else only fills the box.
+const TRUSTED_ORIGINS = ['https://akmathsnotes.netlify.app'];
+const isTrustedLink = (text) => { try { return TRUSTED_ORIGINS.includes(new URL(text).origin); } catch { return false; } };
+const say = (text) => { $('linkmsg').textContent = text; };
+function showLinkBox(value) {
+  $('linkbox').hidden = false;
+  if (value !== undefined) $('linkurl').value = value;
+  $('linkurl').focus();
+}
+const hideLinkBox = () => { $('linkbox').hidden = true; say(''); };
+$('linkbtn').onclick = (e) => { e.stopPropagation(); $('linkbox').hidden ? showLinkBox() : hideLinkBox(); };
+$('welcomelink').onclick = () => showLinkBox();
+$('linkcancel').onclick = hideLinkBox;
+$('linkbox').onsubmit = (e) => { e.preventDefault(); openUrl($('linkurl').value); };
+async function openUrl(raw) {
+  let u;
+  try { u = new URL(raw.trim()); } catch { return say('That is not a web address.'); }
+  if (u.origin !== location.origin && u.protocol !== 'https:') return say('Only https:// addresses can be opened.');
+  if (u.username || u.password) return say('Addresses with a user name or password are not opened.');
+  say('Downloading…');
+  try {
+    const response = await fetch(u, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+    if (!response.ok) return say(`The server answered ${response.status}.`);
+    if (+response.headers.get('content-length') > MAX_LINK_BYTES) return say('That file is too large to open here.');
+    const chunks = [];
+    let total = 0;
+    const reader = response.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > MAX_LINK_BYTES) { reader.cancel(); return say('That file is too large to open here.'); }
+      chunks.push(value);
+      say(`Downloading… ${(total / 1048576).toFixed(1)} MB`);
+    }
+    const bytes = new Uint8Array(total);
+    let at = 0;
+    for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.length; }
+    if (!new TextDecoder('latin1').decode(bytes.subarray(0, 1024)).includes('%PDF-')) return say('That address is not a PDF.');
+    hideLinkBox();
+    let name = 'document.pdf';
+    try { name = decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() || name); } catch { /* keep the default */ }
+    openBytes(bytes, name);
+  } catch {
+    say('Could not download it. The address may be wrong, or the site does not let other pages read its files: download the PDF and use Open PDF.');
+  }
+}
+// ?url=/path.pdf opens a PDF from this same site (a development aid). Any other
+// address is only put in the box: a link cannot make the page fetch by itself.
 const url = new URLSearchParams(location.search).get('url');
 const sameSite = (u) => { try { return new URL(u, location.href).origin === location.origin && u.startsWith('/') && !u.startsWith('//'); } catch { return false; } };
 if (url && sameSite(url)) fetch(url).then((r) => r.arrayBuffer()).then((b) => openBytes(new Uint8Array(b), url.split('/').pop()));
+else if (url && isTrustedLink(url)) { $('linkurl').value = url; openUrl(url); }
+else if (url) { showLinkBox(url); say('A link asked to open this file. Press Open to download it.'); }
 
 // ---- controls -----------------------------------------------------------
 // Small drop-down menus: [label, value] items that call back with the value.
