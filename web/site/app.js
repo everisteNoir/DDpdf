@@ -72,6 +72,8 @@ function invalidate() {
 }
 function applyMode() {
   document.documentElement.style.setProperty('--canvas', PAGE_BG[settings.mode]);
+  // Dark text on the light grounds (Original, Warm paper), the soft grey on the dark ones.
+  document.documentElement.style.setProperty('--ink', settings.mode === 0 || settings.mode === 2 ? '#27272A' : '#A1A1AA');
   markMenu('modemenu', settings.mode);
   pageEls.forEach((el) => (el.style.background = settings.mode ? PAGE_BG[settings.mode] : '#fff'));
 }
