@@ -1,7 +1,7 @@
 # DDpdf — Project Plan
 
-> **Status snapshot:** 2026-11-28  
-> **Current code baseline discussed in this plan:** `1.3.0` (this plan predates the Hayro engine; see `docs/hayro-migration.md`).
+> **Status snapshot:** 2026-12-07  
+> **Current code baseline discussed in this plan:** `1.3.0` (the PDF engine is Hayro, pure Rust; this plan began with PDFium, so older items below that say PDFium are history: see `docs/hayro-migration.md`).
 > **Release:** `1.3.0` — the web reader, contents from the printed table of contents and a better statement detector; `1.2.0` was references, bibliography and contents (link boxes, printed page numbers, notes, formula search); `1.1.0` was reading mathematics (Smart Margin, two-column reading, maths colour profiles); `1.0.0` was the pure-Rust PDF engine.
 
 ## Product definition
@@ -21,13 +21,13 @@ Out of scope for this reader project: the former infinite canvas, snipping-to-ca
 
 ## Current project status
 
-- The application is implemented in Rust with `eframe`/`egui`, `pdfium-render`, a dedicated PDFium worker, Rayon-based background work where applicable, and Serde settings persistence.
+- The application is implemented in Rust with `eframe`/`egui`, the Hayro PDF engine (no native PDF library to bundle), a dedicated PDF worker thread, Rayon-based background work where applicable, and Serde settings persistence. A separate web reader (`web/`) shares the colour code and the engine.
 - The Windows x64 MSVC Release build has been produced locally.
 - The portable ZIP has been created and manually tested by the maintainer.
 - The Inno Setup installer has been built and installed/tested locally.
-- GitHub Actions CI and tagged Windows release workflows have been configured; a GitHub Release workflow has completed successfully in the current release process.
+- GitHub Actions CI, tagged Windows release workflows and a Linux and macOS release workflow (`release-unix.yml`) have been configured; a GitHub Release workflow has completed successfully in the current release process.
 - The current application version is `1.3.0`. The next release must include only changes that have passed the release checklist.
-- The most recent reported local test run passed **35 tests**. Treat this as a snapshot, not a permanent test-count requirement; the suite may grow.
+- The most recent local test run passed **331 tests**. Treat this as a snapshot, not a permanent test-count requirement; the suite may grow.
 - The application has a customizable shortcut system, application-icon selection in Settings, and a system-font option for PDF filenames. The final dragon artwork/asset set is maintained separately from the Rust behavior and can be updated without redesigning the reader architecture.
 
 ## Release policy
@@ -40,9 +40,9 @@ Out of scope for this reader project: the former infinite canvas, snipping-to-ca
   - `DDpdf-<version>-windows-x64-portable.zip`
   - `DDpdf-Setup-<version>-x64.exe`
   - `SHA256SUMS.txt`
-- Pin the PDFium binary to the API/build expected by the `pdfium-render` feature in `Cargo.toml` (currently `pdfium_7543`). Do not silently download an arbitrary latest PDFium build.
+- Engine crates are pinned with `=` versions in `Cargo.toml` (Hayro `=0.9.0`); there is no PDF binary to download or pin. Move the pins only on purpose, with the corpus and benchmark run.
 - Include `THIRD_PARTY_LICENSES.html` and the applicable notices in distributable packages.
-- Never commit `target/`, `dist/`, local PDFium binaries, or other generated release artifacts to the source repository.
+- Never commit `target/`, `dist/`, other generated release artifacts to the source repository.
 
 ## M1 — Essential PDF Reader (in progress)
 
@@ -72,10 +72,10 @@ Out of scope for this reader project: the former infinite canvas, snipping-to-ca
 - [x] Previous/next, first/last, numeric page input and Go To dialog.
 - [x] Back/Forward page history.
 - [x] Fit Page, Fit Width, Fit Height, manual zoom and fixed zoom presets.
-- [ ] True Fit Content based on trimmed content bounds (currently aliases Fit Page).
+- [x] True Fit Content based on trimmed content bounds (Smart Margin).
 - [x] Rotate left/right and mirror pages.
 - [x] Auto-rotate wide pages using per-page orientation; keep links/search highlights/text-selection bounds aligned. Page dimensions are learned as pages render; unvisited pages use the first-page estimate until requested.
-- [ ] Trim empty margins and uniform page-size policy controls.
+- [x] Trim empty margins (Smart Margin: Auto, Manual, per document). [ ] Uniform page-size policy controls.
 - [x] Fullscreen and presentation mode.
 - [ ] Presentation controls/dual-screen behavior parity.
 
@@ -112,7 +112,7 @@ Out of scope for this reader project: the former infinite canvas, snipping-to-ca
 - [x] Document properties with common embedded metadata, file size, current-page dimensions and displayed dimensions.
 - [ ] Text selection using glyph/word/line handles (current selection is a rectangle).
 - [ ] PDF layers / optional content group visibility UI.
-- [ ] Page labels and page-level information panel.
+- [x] Page labels (printed page numbers) in the page box, status bar, thumbnails, search results and references. [ ] A page-level information panel.
 - [x] Document-level attachment panel with name/size listing, individual export and Save All extraction on the PDFium worker (duplicate names are kept distinct).
 - [x] Export all document text to UTF-8 `.txt` on the worker thread.
 - [ ] Add page-range selection to text export.
@@ -134,7 +134,7 @@ Out of scope for this reader project: the former infinite canvas, snipping-to-ca
 - [x] Persist application settings with backward-compatible Serde defaults/migrations.
 - [x] Customize keyboard shortcuts and preserve custom mappings across restarts.
 - [x] Select a custom application/window icon from an image file and persist the selected asset for subsequent launches.
-- [x] Use the system UI font for PDF filenames to reduce missing-glyph/font issues in document tabs and title areas; PDF page content remains rendered by PDFium.
+- [x] Use the system UI font for PDF filenames to reduce missing-glyph/font issues in document tabs and title areas; PDF page content remains rendered by the engine.
 - [x] Remove redundant static `DDpdf` branding from the file/tab strip where it does not provide useful information.
 - [ ] Add an explicit icon gallery for bundled logo variants (light/dark/monochrome/seasonal) after the final asset set is committed; retain custom image selection as an option.
 - [ ] Add an Appearance section for theme and UI scale only if these controls are not already present in the current Settings implementation; avoid duplicate controls.
@@ -164,7 +164,7 @@ M1 is not complete until the common reader functions are implemented or explicit
 - [x] Original, Smart Dark, Warm Paper, Full Invert and Custom bitmap modes.
 - [x] Preserve saturated-color pixels toggle.
 - [x] Persistent custom foreground/background RGB values.
-- [ ] Color presets with per-document settings.
+- [x] Colour profile, Smart Margin and zoom kept per document. [ ] Named colour presets.
 - [ ] Render benchmark by page complexity and resolution.
 - [ ] Inspect PDF page objects and classify text, vector paths, images, shadings, annotations and form appearances.
 - [ ] Recolor text and vector fills/strokes while preserving raster images.
@@ -183,7 +183,7 @@ Evaluate and add common formats supported by SumatraPDF only after PDF is reliab
 ### Completed release engineering
 
 - [x] Windows x64 MSVC Release build.
-- [x] Windows portable package (ZIP), including the application executable, compatible PDFium runtime and required notices; manually tested by the maintainer.
+- [x] Windows portable package (ZIP), including the application executable, required notices; manually tested by the maintainer.
 - [x] Windows installer using Inno Setup; locally installed and tested by the maintainer.
 - [x] CI workflow for formatting, Clippy, tests and Windows release build.
 - [x] Tag-triggered Windows release workflow that packages Portable ZIP and installer and publishes GitHub Release assets.
@@ -200,7 +200,7 @@ Evaluate and add common formats supported by SumatraPDF only after PDF is reliab
 - [ ] Cancellation/coalescing of stale render requests during fast scrolling and tab switching.
 - [ ] Automated tests for color transforms, settings migration, page layouts, search and worker generations; expand coverage for tab lifecycle regressions.
 - [ ] Test portable and installer packages on a clean Windows 10/11 x64 VM without Rust or Visual Studio installed.
-- [ ] Verify runtime dependencies (including PDFium and any required Microsoft runtime) on a clean machine.
+- [ ] Verify runtime dependencies (any required Microsoft runtime) on a clean machine.
 - [ ] Verify upgrade and uninstall behavior, including preservation of user settings and recent-document data.
 
 ## M5 — Stabilization & Quality Assurance (next development phase)
@@ -218,9 +218,9 @@ The immediate development phase after the current release-preparation work. Stab
 
 - [ ] Test large PDFs (hundreds/thousands of pages), mixed page sizes, rotated pages, scanned pages and image-heavy documents.
 - [ ] Test corrupt, truncated, encrypted/password-protected and permission-denied PDFs; show recoverable errors rather than panic or silent termination.
-- [ ] Test rapid tab switching while PDFium is opening documents and rendering visible pages.
+- [ ] Test rapid tab switching while the worker is opening documents and rendering visible pages.
 - [ ] Test cancellation, stale document generations and worker shutdown while requests are queued.
-- [ ] Verify no PDFium handle crosses the worker-thread boundary.
+- [x] No PDF object crosses the worker-thread boundary (the engine is owned by the worker; the UI gets owned data).
 
 ### Settings and session reliability
 
@@ -238,14 +238,14 @@ The immediate development phase after the current release-preparation work. Stab
 
 ## M6 — Advanced Reading Experience (planned)
 
-Implement only after the M5 stability baseline is satisfied. Reuse PDFium capabilities and existing UI patterns; avoid adding large dependencies without measured need.
+Implement only after the M5 stability baseline is satisfied. Reuse the engine's capabilities and existing UI patterns; avoid adding large dependencies without measured need.
 
 - [ ] Improve document outline navigation, including keyboard navigation and a clear empty-state for PDFs without outlines.
 - [ ] Add bookmark management beyond page favorites if a distinct user need is established (named bookmarks, edit/delete, navigation list).
 - [ ] Improve search results navigation, result context/snippets and clear visual indication of the active match.
 - [ ] Add presentation-mode controls and reliable dual-screen behavior.
 - [ ] Add a page labels and page information panel where metadata is available.
-- [ ] Add annotation creation/editing only with a defined PDFium support and persistence design; include undo/redo and Save As behavior.
+- [ ] Add annotation creation/editing only with a defined engine support and persistence design; include undo/redo and Save As behavior.
 - [ ] Evaluate form filling and interactive widget support.
 - [ ] Evaluate read-aloud/TTS with platform-native APIs before adding a bundled speech engine.
 
@@ -311,6 +311,27 @@ A static page that opens a PDF in the browser, with only recolouring (the colour
 - [~] Web page (`web/site`): open by picker or drop, scroll and zoom, colour mode, search (accent-insensitive) with jump to the page, remembered settings in `localStorage`. Matches are highlighted on the page, with next/previous (Enter, Shift+Enter) and a counter; tried in the in-app browser, desktop and phone size. Still to do: text selection. No Structure view, notes or Windows features.
 - [x] Single thread or a Web Worker instead of the PDF thread and the analysis threads; no use of the file system. (A Web Worker; rendering is one page at a time, nearest to the viewport first.)
 - [~] Release: static files on GitHub Pages, built by CI (`.github/workflows/pages.yml`: built on every pull request that touches `web/`, published when it reaches `main`, not from a tag: Pages refuses deployments from tags unless the environment is configured, and the page has its own life apart from the desktop versions), with the licence notices (`NOTICES.txt`, `THIRD_PARTY_LICENSES.html`). Waiting for the first deployment.
+- [x] Fit text (the margins of the page are hidden, a page with something in them keeps it), a slim bar on a phone, a link to the GitHub repository, the logo, and opening a PDF from an https link (the site must allow it with CORS; `?url=` only fills the box, except for the owner's own site). Smart Margin of the app (the shared analysis) is not in the web page yet.
+
+## M10 — Reliability, security and one window (in progress)
+
+`[~]` marks work whose pull request is open.
+
+### Done
+- [x] Trusted / Untrusted documents: every PDF starts Untrusted; external links and saving embedded files need the reader's own decision, kept per document (`src/app/trust_store.rs`).
+- [x] Link addresses checked (http, https, mailto only; length, no control characters, no user name), attachment names shortened, the web page has a content security policy and no longer fetches an address from `?url=` unless it is on the same site.
+- [x] Limits for odd files (tree walks, page labels, huge rasters, large attachments), a panic in one request no longer ends the PDF worker, `cargo audit` in CI, hostile files in the test corpus.
+- [x] Copyright and licence audit (`COPYRIGHT_AUDIT.md`, `CONTRIBUTING.md`, notices for embedded data).
+- [~] One window: opening a PDF while DDpdf runs adds it as a tab of that window; saved windows come back as the tabs of one (pull request open).
+- [~] The magnifier stays while the button is held and follows the pointer from page to page; it is never drawn off the page (pull request open).
+
+### Next
+- [ ] A crash log: a panic hook that writes the message and a backtrace to a file in the settings folder (the release build has no console, so a panic is only a window that disappears).
+- [ ] UI tests with simulated pointer and keys (for example `egui_kittest`), starting with the magnifier, tabs and the trust dialog: bugs of the mouse got past tests that only call functions.
+- [ ] Password-protected PDFs: ask for the password instead of the message that the file cannot be opened.
+- [ ] Say plainly in the README what the engine does not do (JavaScript, forms, some encryption), and how a document that needs it is shown.
+- [ ] Hardening that was left: restart the PDF worker if it dies; check the request generation inside the search and text-export loops; cap the links of a page and the length of titles and names; guard the page size in the web build.
+- [ ] Windows file association ("Open with DDpdf", from M7) first among the Windows items: it is how most files reach the app, and it is what the one-window behaviour serves.
 
 ## Wished for (needs help or a decision before it starts)
 
@@ -328,12 +349,12 @@ Things the project wants but will not start now: the project has one maintainer,
 ## Architecture principles
 
 - Rust owns application state, UI, navigation, settings, input and color policies.
-- PDFium is accessed from a dedicated worker thread; PDFium handles never cross the thread boundary.
+- The PDF engine (Hayro) is used from a dedicated worker thread; its objects never cross the thread boundary, and each request is guarded against a panic so one broken page does not end the worker.
 - UI receives owned data such as RGBA buffers, outline entries, metadata, text and link rectangles.
 - Cache keys include document generation, page, target width, rotation/mirror and color options.
 - Use visible-page virtualization and bounded caches; do not render every page eagerly.
 - Keep tab mutation safe: do not remove/reorder tab vector elements while iterating over that same collection for UI rendering; collect actions and apply them after the iteration.
-- Prefer system UI fonts for filenames and application chrome; PDF page text remains rendered by PDFium according to the PDF's own font resources/fallback behavior.
+- Prefer system UI fonts for filenames and application chrome; PDF page text remains rendered by the engine according to the PDF's own font resources/fallback behavior.
 - Keep runtime dependencies and bundled assets minimal. Do not embed large font families or additional rendering engines without a measured reason.
 - Do not claim performance leadership without benchmark results.
 
