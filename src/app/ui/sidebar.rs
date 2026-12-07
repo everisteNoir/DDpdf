@@ -525,22 +525,46 @@ impl DdPdfApp {
 
     pub(in crate::app) fn favorites_sidebar(&mut self, ui: &mut egui::Ui) {
         if self.settings.favorites.is_empty() {
-            ui.label("No favorites yet. Press Ctrl+B to save this page.");
+            ui.label(
+                "No favorites yet. Press Ctrl+B to save this page; right-click one to rename it.",
+            );
             return;
         }
         egui::ScrollArea::vertical().show(ui, |ui| {
             for (index, favorite) in self.settings.favorites.clone().into_iter().enumerate() {
                 ui.horizontal(|ui| {
-                    if ui
-                        .selectable_label(
-                            self.document_path
-                                .as_ref()
-                                .is_some_and(|path| path.to_string_lossy() == favorite.path)
-                                && self.page_index == favorite.page_index,
-                            &favorite.label,
-                        )
-                        .clicked()
+                    if self
+                        .renaming_favorite
+                        .as_ref()
+                        .is_some_and(|(renaming, _)| *renaming == index)
                     {
+                        let mut finished = false;
+                        if let Some((_, text)) = self.renaming_favorite.as_mut() {
+                            let response =
+                                ui.add(egui::TextEdit::singleline(text).desired_width(150.0));
+                            response.request_focus();
+                            finished = response.lost_focus();
+                        }
+                        if finished {
+                            if let Some((_, text)) = self.renaming_favorite.take() {
+                                let name = text.trim();
+                                if !name.is_empty() {
+                                    if let Some(item) = self.settings.favorites.get_mut(index) {
+                                        item.label = name.to_owned();
+                                    }
+                                }
+                            }
+                        }
+                        return;
+                    }
+                    let response = ui.selectable_label(
+                        self.document_path
+                            .as_ref()
+                            .is_some_and(|path| path.to_string_lossy() == favorite.path)
+                            && self.page_index == favorite.page_index,
+                        &favorite.label,
+                    );
+                    if response.clicked() {
                         if self
                             .document_path
                             .as_ref()
@@ -552,6 +576,12 @@ impl DdPdfApp {
                             self.pending_favorite_page = Some(favorite.page_index);
                         }
                     }
+                    response.context_menu(|ui| {
+                        if ui.button("Rename").clicked() {
+                            self.renaming_favorite = Some((index, favorite.label.clone()));
+                            ui.close_menu();
+                        }
+                    });
                     if ui.small_button("×").clicked() {
                         self.settings.favorites.remove(index);
                     }

@@ -222,6 +222,12 @@ pub struct DdPdfApp {
     search_id: u64,
     search_pending: bool,
     show_goto_dialog: bool,
+    show_export_dialog: bool,
+    /// The view a word or line selection was asked for, until the worker answers.
+    pending_unit_slot: Option<usize>,
+    renaming_favorite: Option<(usize, String)>,
+    export_from_input: String,
+    export_to_input: String,
     /// The active document as the trust store knows it, and what it says.
     document_identity: Option<trust_store::Identity>,
     document_trust: trust_store::TrustState,
@@ -415,6 +421,11 @@ impl DdPdfApp {
             search_id: 0,
             search_pending: false,
             show_goto_dialog: false,
+            show_export_dialog: false,
+            pending_unit_slot: None,
+            renaming_favorite: None,
+            export_from_input: String::new(),
+            export_to_input: String::new(),
             document_identity: None,
             document_trust: trust_store::TrustState::Untrusted,
             trust_prompt: None,
@@ -606,6 +617,7 @@ impl eframe::App for DdPdfApp {
         self.request_document_details_if_needed();
         self.command_palette(ctx);
         self.goto_dialog(ctx);
+        self.export_dialog(ctx);
         self.relations_map(ctx);
         self.pinned_statements(ctx);
         self.properties_window(ctx);

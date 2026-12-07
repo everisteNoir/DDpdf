@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Select a word or a line.** A double click on the text of a page selects the word under the pointer, a triple click the line; copy (Ctrl+C) then copies just that. Dragging a rectangle works as before.
+- **Extract text for a range of pages.** "Extract text from document" asks for the first and last page (all pages by default) before it asks where to save.
+- **Rename a favorite.** Right-click a favorite in the Favorites panel and choose Rename to give the page a name of your own.
+
 ## 1.3.1 — Trusted documents, one window, a better web reader
 
 - **Web reader: fits the text, slim on a phone, link to GitHub.** "Fit text" (the default zoom) shows the text block across the screen and hides the margins of the page, which are only cut off by the frame (the page is drawn whole, nothing extra is rendered); "Fit page" keeps the old fit. A page that has something in the cut margins (a wide figure or table, a cover) shows it: that page alone gets a wider frame, drawn smaller if it does not fit the screen, so nothing is lost. On a phone the bar is one slim row (search opens in its place) that slides away when you read down. A GitHub link to get the desktop app is in the bar and on the start page; the "Licences" link left the bar (it stays on the start page). The hidden file input no longer shows in the bar. The DDpdf logo is on the start page and is the tab icon. In Original colours the ground behind the pages is grey, not near-white (the page itself stays as it is). "Fit text" now makes the text block as wide as a page used to be, so the text is larger, and a scan (no text to go by) has its margins found from the first pages drawn.

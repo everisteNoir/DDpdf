@@ -247,6 +247,11 @@ pub enum PdfEvent {
         page_index: usize,
         text: String,
     },
+    TextUnitFound {
+        generation: u64,
+        page_index: usize,
+        bounds: Option<[f32; 4]>,
+    },
     DocumentTextExported {
         generation: u64,
         path: PathBuf,

@@ -45,6 +45,14 @@ pub(super) trait PdfDocumentBackend {
     /// Text of one page, or only of the part inside a normalized top-left rectangle.
     /// `None` when the page cannot be read.
     fn page_text(&self, page_index: usize, normalized_rect: Option<[f32; 4]>) -> Option<String>;
+    /// The normalized box of the word, or of the whole line, under a normalized
+    /// top-left point. `None` when no text is near it.
+    fn text_unit_bounds(
+        &self,
+        page_index: usize,
+        normalized_point: [f32; 2],
+        whole_line: bool,
+    ) -> Option<[f32; 4]>;
     /// The text of one page as spans, lines and blocks in reading order, for
     /// structure detection. `None` when the page cannot be read.
     fn extract_page(&self, page_index: usize) -> Option<crate::math::ExtractedPage>;

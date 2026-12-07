@@ -324,6 +324,21 @@ impl DdPdfApp {
                             format!("Copied text from page {}", self.page_label(page_index));
                     }
                 }
+                PdfEvent::TextUnitFound {
+                    generation,
+                    page_index,
+                    bounds,
+                } if generation == self.generation => {
+                    if let (Some(bounds), Some(slot)) = (bounds, self.pending_unit_slot.take()) {
+                        let bounds = self.transform_pdf_bounds(self.views.view(slot), bounds);
+                        self.text_selection = Some(TextSelection {
+                            page_index,
+                            slot,
+                            bounds,
+                        });
+                        self.text_selection_dragging = false;
+                    }
+                }
                 PdfEvent::DocumentTextExported {
                     generation,
                     path,

@@ -651,6 +651,39 @@ impl DdPdfApp {
                 ui.ctx().request_repaint();
             }
 
+            // Double click selects a word, triple click the line.
+            if !pan_mode
+                && !magnifier
+                && (page_response.double_clicked() || page_response.triple_clicked())
+            {
+                if let Some(position) = page_response.interact_pointer_pos() {
+                    let point = [
+                        ((position.x - image_rect.left()) / image_rect.width().max(1.0))
+                            .clamp(0.0, 1.0),
+                        ((position.y - image_rect.top()) / image_rect.height().max(1.0))
+                            .clamp(0.0, 1.0),
+                    ];
+                    let corner = self.display_rect_to_pdf_rect(
+                        self.views.view(slot),
+                        [point[0], point[1], point[0], point[1]],
+                    );
+                    let point = [corner[0], corner[1]];
+                    if let Some(worker) = self.worker.as_ref() {
+                        if worker
+                            .text_unit(
+                                self.generation,
+                                page_index,
+                                point,
+                                page_response.triple_clicked(),
+                            )
+                            .is_ok()
+                        {
+                            self.pending_unit_slot = Some(slot);
+                        }
+                    }
+                }
+            }
+
             // Left drag creates an area selection only in selection mode.
             if page_response.drag_started() && !right_dragging && !pan_mode {
                 if let Some(position) = page_response.interact_pointer_pos() {

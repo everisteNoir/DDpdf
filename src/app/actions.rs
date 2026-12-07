@@ -3,9 +3,20 @@
 use crate::app::*;
 
 impl DdPdfApp {
+    /// Opens the export dialog, which asks for the pages before the file.
     pub(in crate::app) fn export_document_text(&mut self) {
-        let Some(path) = self.document_path.as_ref() else {
+        if self.document_path.is_none() {
             self.status = "Open a PDF before exporting text".to_owned();
+            return;
+        }
+        self.export_from_input = "1".to_owned();
+        self.export_to_input = self.page_count.to_string();
+        self.show_export_dialog = true;
+    }
+
+    /// Asks where to save and starts the export of the chosen pages.
+    pub(in crate::app) fn export_document_text_pages(&mut self, pages: std::ops::Range<usize>) {
+        let Some(path) = self.document_path.as_ref() else {
             return;
         };
         let suggested = path
@@ -20,7 +31,7 @@ impl DdPdfApp {
             return;
         };
         if let Some(worker) = self.worker.as_ref() {
-            match worker.export_text(self.generation, destination) {
+            match worker.export_text(self.generation, destination, pages) {
                 Ok(()) => {
                     self.pending_text_export = true;
                     self.status = "Extracting text from document…".to_owned();
@@ -142,5 +153,38 @@ impl DdPdfApp {
                 Err(error) => self.last_error = Some(error),
             }
         }
+    }
+}
+
+/// Turns two 1-based page numbers typed by the user into a range of page indexes.
+/// A reversed pair is put in order; a number outside the document gives `None`.
+pub(in crate::app) fn parse_page_range(
+    from: &str,
+    to: &str,
+    page_count: usize,
+) -> Option<std::ops::Range<usize>> {
+    let from: usize = from.trim().parse().ok()?;
+    let to: usize = to.trim().parse().ok()?;
+    let (first, last) = (from.min(to), from.max(to));
+    (first >= 1 && last <= page_count).then(|| first - 1..last)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_page_range;
+
+    #[test]
+    fn page_range_is_one_based_and_ordered() {
+        assert_eq!(parse_page_range("2", "4", 10), Some(1..4));
+        assert_eq!(parse_page_range(" 4 ", "2", 10), Some(1..4));
+        assert_eq!(parse_page_range("1", "10", 10), Some(0..10));
+    }
+
+    #[test]
+    fn page_range_rejects_bad_input() {
+        assert_eq!(parse_page_range("0", "3", 10), None);
+        assert_eq!(parse_page_range("1", "11", 10), None);
+        assert_eq!(parse_page_range("a", "3", 10), None);
+        assert_eq!(parse_page_range("", "", 10), None);
     }
 }
