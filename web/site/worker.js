@@ -90,6 +90,37 @@ const handlers = {
     }, []);
     return { links };
   },
+  // Where the text block lies, as shares of the page width, so the reader can
+  // hide the margins: the median left and right edge over a sample of pages
+  // that have text. Null when there is nothing worth cutting (a scan has no text).
+  async content() {
+    const lefts = [];
+    const rights = [];
+    const step = Math.max(1, Math.floor(sizes.length / 12));
+    for (let page = 0; page < sizes.length && lefts.length < 12; page += step) {
+      const edges = await guarded(() => {
+        const { raw, boxes } = pageText(page, true);
+        if (raw.trim().length < 200) return null;
+        let l = Infinity;
+        let r = -Infinity;
+        for (let i = 0; i + 3 < boxes.length; i += 4) {
+          if (boxes[i + 2] <= boxes[i] || boxes[i + 3] <= boxes[i + 1]) continue;
+          l = Math.min(l, boxes[i]);
+          r = Math.max(r, boxes[i + 2]);
+        }
+        return r > l ? [l / sizes[page][0], r / sizes[page][0]] : null;
+      }, null);
+      if (edges) {
+        lefts.push(edges[0]);
+        rights.push(edges[1]);
+      }
+    }
+    if (lefts.length < 3) return { crop: null };
+    const median = (list) => list.sort((a, b) => a - b)[list.length >> 1];
+    const l = Math.max(0, median(lefts) - 0.015);
+    const r = Math.min(1, median(rights) + 0.015);
+    return { crop: r - l < 0.92 && r - l > 0.3 ? { l, r } : null };
+  },
   // The boxes of every match of `query` on a page, one list of line boxes
   // (`[x0, y0, x1, y1]`, page points) for each match.
   async highlights({ page, query }) {

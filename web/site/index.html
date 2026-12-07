@@ -13,6 +13,7 @@
   /* The bar floats over the pages, which scroll underneath it. */
   header { position: absolute; z-index: 5; top: 8px; left: 8px; right: 20px; background: var(--bar); color: var(--bar-text); border-radius: 12px; border: 1px solid var(--line); box-shadow: 0 2px 10px #0009; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 5px 8px; }
   header button, header input { font: inherit; color: inherit; background: none; border: 0; border-radius: 8px; padding: 0 9px; height: 32px; min-width: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+  header input[hidden] { display: none; }
   header button { cursor: pointer; }
   header button:hover:not(:disabled), header button.on { background: var(--bar-hover); }
   header button:disabled { opacity: .35; cursor: default; }
@@ -30,11 +31,30 @@
   .menu.open > div { display: block; }
   .menu > div button { display: flex; width: 100%; justify-content: flex-start; white-space: nowrap; }
   .menu > div button.cur { color: var(--accent-soft); }
-  #licences { color: var(--muted); font-size: 12px; padding: 0 6px; }
+  header a.icon { color: inherit; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px; }
+  header a.icon:hover { background: var(--bar-hover); }
+  header svg.fill { fill: currentColor; stroke: none; }
+  #searchbtn { display: none; }
+  #welcome a { color: var(--accent); }
+  #welcome .get { display: inline-block; margin-top: 4px; padding: 8px 16px; border-radius: 8px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; }
+  /* Phones: one slim row that slides away while reading down the page. */
+  @media (max-width: 640px) {
+    :root { --top: 50px; }
+    header { top: 4px; left: 4px; right: 4px; padding: 3px 4px; gap: 2px; flex-wrap: nowrap; transition: transform .2s; }
+    header.hide { transform: translateY(calc(-100% - 8px)); }
+    header .sep, #status, #save, #zoom-in, #zoom-out, #query, #matchinfo, #prev, #next, #open .lbl { display: none; }
+    #open.primary { padding: 0; width: 34px; }
+    #searchbtn { display: inline-flex; }
+    header input.pageno { width: 2.6em; }
+    body.searching header > :not(.srch) { display: none; }
+    body.searching #query { display: inline-flex; flex: 1; min-width: 0; width: auto; }
+    body.searching #matchinfo, body.searching #prev, body.searching #next { display: inline-flex; }
+  }
   main { flex: 1; display: flex; min-height: 0; position: relative; }
   #scroll { flex: 1; overflow: auto; padding: var(--top) 0 12px; }
-  #pages { display: flex; flex-direction: column; align-items: center; gap: 12px; }
-  .page { background: #fff; box-shadow: 0 1px 6px #0006; position: relative; }
+  #pages { display: flex; flex-direction: column; align-items: safe center; gap: 12px; }
+  .page { background: #fff; box-shadow: 0 1px 6px #0006; position: relative; overflow: hidden; }
+  .page .inner { position: absolute; top: 0; }
   .page canvas { display: block; width: 100%; height: 100%; }
   #results { position: absolute; right: 0; top: var(--top); bottom: 0; width: min(320px, 90vw); z-index: 2; background: #131316; color: #F4F4F5; border-left: 1px solid var(--line); box-shadow: -2px 0 8px #0008; overflow: auto; display: none; }
   #results.open { display: block; }
@@ -57,16 +77,17 @@
 </style>
 </head>
 <body>
-<header>
-  <button id="open" class="primary" title="Open a PDF">Open PDF</button>
+<header id="header">
+  <button id="open" class="primary" title="Open a PDF"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="lbl">Open PDF</span></button>
   <button id="save" title="Save a copy of this PDF" disabled><svg viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg></button>
   <input id="file" type="file" accept="application/pdf,.pdf" hidden>
   <button id="back" title="Back to where you followed a link (Alt+Left)" disabled><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
   <span class="grow"></span>
-  <input id="query" type="search" placeholder="Search text" disabled>
-  <span id="matchinfo"></span>
-  <button id="prev" title="Previous match (Shift+Enter)"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
-  <button id="next" title="Next match (Enter)"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+  <button id="searchbtn" class="srch" title="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></button>
+  <input id="query" class="srch" type="search" placeholder="Search text" disabled>
+  <span id="matchinfo" class="srch"></span>
+  <button id="prev" class="srch" title="Previous match (Shift+Enter)"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+  <button id="next" class="srch" title="Next match (Enter)"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
   <span class="sep"></span>
   <span class="menu" id="modemenu">
     <button id="modebtn" title="Colour mode"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18a9 9 0 0 0 0-18z" fill="currentColor"/></svg></button>
@@ -82,13 +103,14 @@
     <div></div>
   </span>
   <span id="status"></span>
-  <a id="licences" href="NOTICES.txt" title="Licences and notices">Licences</a>
+  <a class="icon" href="https://github.com/everisteNoir/DDpdf" target="_blank" rel="noopener noreferrer" title="DDpdf on GitHub: get the desktop app"><svg class="fill" viewBox="0 0 16 16"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
 </header>
 <main>
   <div id="scroll">
     <div id="welcome">
       <h2>DDpdf web reader</h2>
       <p>Open or drop a PDF to read it here.<br>The file stays in your browser; nothing is uploaded.</p>
+      <p><a class="get" href="https://github.com/everisteNoir/DDpdf" target="_blank" rel="noopener noreferrer">Get the full DDpdf app on GitHub</a></p>
       <p><small><a href="NOTICES.txt">Licences</a> · <a href="THIRD_PARTY_LICENSES.html">Third-party licences</a></small></p>
     </div>
     <div id="pages"></div>
