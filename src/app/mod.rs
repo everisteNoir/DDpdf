@@ -242,6 +242,9 @@ pub struct DdPdfApp {
     pan_dragging: bool,
     pan_last_pointer: Option<egui::Pos2>,
     space_pan_used: bool,
+    /// The lens was started by a press and the button is still down: it stays,
+    /// on whichever page the pointer is over (egui forgets a press that moved).
+    magnifier_holding: bool,
     // Keep the same document location anchored when continuous-page geometry changes on zoom.
     last_continuous_scroll_offset: Vec2,
     last_continuous_rows: RowMetrics,
@@ -427,6 +430,7 @@ impl DdPdfApp {
             pan_dragging: false,
             pan_last_pointer: None,
             space_pan_used: false,
+            magnifier_holding: false,
             last_continuous_scroll_offset: Vec2::ZERO,
             last_continuous_rows: RowMetrics::default(),
             last_continuous_slot_width: 0.0,
