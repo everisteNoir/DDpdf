@@ -16,7 +16,8 @@ const settings = Object.assign({ mode: 1, zoom: 0 }, JSON.parse(localStorage.get
 const save = () => localStorage.setItem('ddpdf-web', JSON.stringify(settings));
 
 const GAP = 12;
-const TOP = 64; // room under the floating bar
+let TOP = 64; // room under the floating bar (read from --top in layout)
+let crop = { l: 0, r: 1 }; // the text block as shares of the page width, margins left out
 let sizes = [];
 let pageEls = [];
 let tops = []; // where each page starts inside the scroll area
@@ -27,20 +28,33 @@ let generation = 0;
 let searchSeq = 0;
 
 // ---- layout -------------------------------------------------------------
+// zoom 0 fits the text block to the screen, -1 fits the whole page, above 0 is
+// a fixed width. The margins are only hidden (the page is cut by its frame);
+// the canvas is the whole page, so nothing extra is drawn.
+const shown = () => (settings.zoom === -1 ? { l: 0, r: 1 } : crop);
 function cssWidth() {
-  const room = $('scroll').clientWidth - 24;
+  const room = $('scroll').clientWidth - (innerWidth <= 640 ? 8 : 24);
   if (!sizes.length) return room;
   const widest = Math.max(...sizes.map((s) => s[0]));
-  const fit = Math.min(room, widest * 1.5);
-  return Math.max(120, settings.zoom ? settings.zoom : fit);
+  const { l, r } = shown();
+  const span = r - l;
+  const fit = Math.min(room, widest * 1.5 * span) / span;
+  return Math.max(120, settings.zoom > 0 ? settings.zoom : fit);
 }
 function layout() {
+  TOP = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--top'), 10) || 64;
   const width = cssWidth();
+  const { l, r } = shown();
   const widest = Math.max(...sizes.map((s) => s[0]));
   sizes.forEach(([w, h], i) => {
     const el = pageEls[i];
-    el.style.width = `${(width * w) / widest}px`;
+    const full = (width * w) / widest;
+    el.style.width = `${full * (r - l)}px`;
     el.style.height = `${(width * h) / widest}px`;
+    const inner = el.firstChild;
+    inner.style.width = `${full}px`;
+    inner.style.height = `${(width * h) / widest}px`;
+    inner.style.left = `${-full * l}px`;
   });
   let y = TOP;
   tops = sizes.map(([, h]) => {
@@ -76,7 +90,7 @@ function evict() {
   const reach = $('scroll').clientHeight * 4;
   for (const page of [...rendered.keys()]) {
     if (Math.abs(centre(page) - middle) > reach) {
-      pageEls[page].firstChild.width = 0;
+      pageEls[page].firstChild.firstChild.width = 0;
       rendered.delete(page);
     }
   }
@@ -92,7 +106,7 @@ async function pump() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   for (const page of wanted()) {
     const el = pageEls[page];
-    const width = Math.min(Math.round(el.clientWidth * dpr), 2400);
+    const width = Math.min(Math.round(el.firstChild.clientWidth * dpr), 2400);
     const key = `${width}:${settings.mode}`;
     if (rendered.get(page) === key) continue;
     busy = true;
@@ -101,7 +115,7 @@ async function pump() {
     const reply = await call('render', { page, width, mode: settings.mode });
     busy = false;
     if (reply.pixels && started === generation) {
-      const canvas = el.firstChild;
+      const canvas = el.firstChild.firstChild;
       canvas.width = reply.width;
       canvas.height = reply.pixels.byteLength / 4 / reply.width;
       canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(reply.pixels), reply.width), 0, 0);
@@ -147,13 +161,17 @@ async function openBytes(bytes, name) {
   pageEls = sizes.map((_, i) => {
     const el = document.createElement('div');
     el.className = 'page';
-    el.appendChild(document.createElement('canvas'));
+    // The frame cuts the margins off; `inner` is the whole page, moved left.
+    const inner = document.createElement('div');
+    inner.className = 'inner';
+    inner.appendChild(document.createElement('canvas'));
     const layer = document.createElement('div');
     layer.className = 'hl';
-    el.appendChild(layer);
+    inner.appendChild(layer);
     const links = document.createElement('div');
     links.className = 'links';
-    el.appendChild(links);
+    inner.appendChild(links);
+    el.appendChild(inner);
     $('pages').appendChild(el);
     observer.observe(el);
     return el;
@@ -165,8 +183,16 @@ async function openBytes(bytes, name) {
   $('status').textContent = '';
   closeResults();
   applyMode();
+  crop = { l: 0, r: 1 };
   layout();
+  const doc = ++opening;
+  call('content').then((reply) => {
+    if (doc !== opening || !reply.crop) return;
+    crop = reply.crop;
+    layout();
+  });
 }
+let opening = 0;
 async function openFile(file) {
   openBytes(new Uint8Array(await file.arrayBuffer()), file.name);
 }
@@ -223,14 +249,14 @@ makeMenu('modemenu', [['Original', 0], ['Smart dark', 1], ['Warm paper', 2], ['F
 });
 // 100% is the widest page at 96 dpi (1 pt = 4/3 px).
 const widestPx = () => (sizes.length ? Math.max(...sizes.map((s) => s[0])) * (4 / 3) : 1);
-makeMenu('zoommenu', [['Fit width', 0], ...[50, 75, 100, 125, 150, 200, 300].map((p) => [`${p}%`, p])], (v) => {
-  settings.zoom = +v ? Math.round((+v / 100) * widestPx()) : 0; save(); keepPage(layout);
+makeMenu('zoommenu', [['Fit text', 0], ['Fit page', -1], ...[50, 75, 100, 125, 150, 200, 300].map((p) => [`${p}%`, p])], (v) => {
+  settings.zoom = +v > 0 ? Math.round((+v / 100) * widestPx()) : +v; save(); keepPage(layout);
 });
 function showZoom() { $('zoombtn').textContent = `${Math.round((cssWidth() / widestPx()) * 100)}% ▾`; }
 const zoomBy = (factor) => { settings.zoom = Math.round(cssWidth() * factor); save(); keepPage(layout); };
 $('zoom-in').onclick = () => zoomBy(1.2);
 $('zoom-out').onclick = () => zoomBy(1 / 1.2);
-addEventListener('resize', () => sizes.length && !settings.zoom && keepPage(layout));
+addEventListener('resize', () => sizes.length && settings.zoom <= 0 && keepPage(layout));
 function currentPage() {
   const top = $('scroll').scrollTop + $('scroll').clientHeight / 3;
   let low = 0;
@@ -253,7 +279,22 @@ function goTo(page) {
   if (pageEls[i]) $('scroll').scrollTop = tops[i] - TOP + 8;
 }
 $('goto').onchange = () => goTo((parseInt($('goto').value, 10) || 1) - 1);
-$('scroll').addEventListener('scroll', () => { if (pageEls.length) $('goto').value = currentPage() + 1; pump(); }, { passive: true });
+let lastTop = 0;
+$('scroll').addEventListener('scroll', () => {
+  if (pageEls.length) $('goto').value = currentPage() + 1;
+  // On a phone the bar slides away going down and comes back going up.
+  const now = $('scroll').scrollTop;
+  if (now > lastTop + 6 && now > TOP && !document.body.classList.contains('searching')) $('header').classList.add('hide');
+  else if (now < lastTop - 6 || now < TOP) $('header').classList.remove('hide');
+  lastTop = now;
+  pump();
+}, { passive: true });
+// On a phone the search box opens in place of the other buttons.
+$('searchbtn').onclick = () => {
+  const on = document.body.classList.toggle('searching');
+  if (on) $('query').focus();
+  else closeResults();
+};
 
 // ---- the links the PDF already has -----------------------------------------
 const linkPages = new Set();
