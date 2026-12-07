@@ -55,10 +55,10 @@ use crate::pdf::{
 };
 use crate::settings::{
     any_session_window_in_use, claim_session_window, load_session_window, load_session_windows,
-    new_session_window_id, remove_session_window, save_session_window, AnalysisWorkload,
-    AppIconVariant, AppSettings, DocumentPageState, FavoritePage, PageLayout, SessionClaim,
-    SessionTabState, SessionWindowState, ShortcutAction, ShortcutBinding, ShortcutKey, SidebarMode,
-    SmartMarginMode, UiStyle, UiTheme, SESSION_WINDOW_ARGUMENT,
+    new_session_window_id, remove_session_window, save_session_window, take_open_requests,
+    AnalysisWorkload, AppIconVariant, AppSettings, DocumentPageState, FavoritePage, PageLayout,
+    SessionClaim, SessionTabState, SessionWindowState, ShortcutAction, ShortcutBinding,
+    ShortcutKey, SidebarMode, SmartMarginMode, UiStyle, UiTheme, SESSION_WINDOW_ARGUMENT,
 };
 use eframe::egui::{self, Color32, ColorImage, Rect, TextureHandle, TextureOptions, Vec2};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -158,6 +158,7 @@ pub struct DdPdfApp {
     // What was last written, so idle checkpoints skip unchanged snapshots.
     last_saved_session: Option<(Vec<SessionTabState>, Option<String>)>,
     last_session_checkpoint: Instant,
+    last_inbox_check: Instant,
     tabs: Vec<OpenTab>,
     active_tab: Option<usize>,
     document_path: Option<PathBuf>,
@@ -359,6 +360,7 @@ impl DdPdfApp {
             session_claim: None,
             last_saved_session: None,
             last_session_checkpoint: Instant::now(),
+            last_inbox_check: Instant::now(),
             tabs: Vec::new(),
             active_tab: None,
             document_path: None,
@@ -477,8 +479,8 @@ impl DdPdfApp {
             app.status = "Windows touchpad pinch detection could not be installed; standard wheel input remains available.".to_owned();
         }
         // A child launched with an internal session ID recreates exactly one
-        // previously saved window. It must not recursively spawn every window.
-        let mut windows_to_spawn = Vec::<String>::new();
+        // previously saved window ("New window" does this).
+        let mut merged_windows = Vec::<String>::new();
         if let Some(session_id) = requested_session_id {
             // If another window already owns this session, start a fresh one
             // below instead of sharing (and overwriting) its snapshot.
@@ -494,19 +496,21 @@ impl DdPdfApp {
             // Restore only when no DDpdf window is running. While one is, its
             // tabs are live, so this launch (e.g. a PDF opened from Explorer)
             // is a new window rather than a second copy of the old session.
-            let mut saved_windows = load_session_windows();
+            let saved_windows = load_session_windows();
             if !saved_windows.is_empty() {
-                // Reuse the newest saved window as the root process. Remaining
-                // windows are recreated as isolated child processes below.
-                let primary = saved_windows.remove(0);
-                if let Some(claim) = claim_session_window(&primary.id) {
+                // One window: the newest saved window is this one, and the
+                // tabs of the others (left by earlier runs) are added to it
+                // rather than each being started as a window of its own.
+                let primary_id = saved_windows[0].id.clone();
+                if let Some(claim) = claim_session_window(&primary_id) {
                     app.adopt_session_claim(claim);
-                    app.restore_window_session(primary);
+                    merged_windows = saved_windows
+                        .iter()
+                        .skip(1)
+                        .map(|snapshot| snapshot.id.clone())
+                        .collect();
+                    app.restore_window_sessions(saved_windows);
                 }
-                windows_to_spawn = saved_windows
-                    .into_iter()
-                    .map(|snapshot| snapshot.id)
-                    .collect();
             } else if !app.settings.session_files.is_empty() {
                 // One-time migration for settings.json created by older builds.
                 app.restore_legacy_session();
@@ -538,10 +542,13 @@ impl DdPdfApp {
             }
         }
 
-        for session_id in windows_to_spawn {
-            app.spawn_restored_session_window(&session_id);
-        }
         app.persist_session_snapshot();
+        // Their tabs are in this window's snapshot now.
+        if app.last_saved_session.is_some() {
+            for session_id in merged_windows {
+                remove_session_window(&session_id);
+            }
+        }
         app
     }
 }
@@ -599,6 +606,8 @@ impl eframe::App for DdPdfApp {
         self.pinned_statements(ctx);
         self.properties_window(ctx);
         self.trust_dialog(ctx);
+        self.open_requested_documents(ctx);
+        ctx.request_repaint_after(Duration::from_millis(500));
 
         // A short checkpoint interval protects the current tab/page position
         // against crashes or forced process termination without writing every

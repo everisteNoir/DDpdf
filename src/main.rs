@@ -35,6 +35,33 @@ where
     (startup_files, requested_session_id)
 }
 
+/// Another DDpdf window is open: leave it the documents to add as tabs and say
+/// so. `false` when there is no window to take them (or none took them in time),
+/// and this launch starts the app itself.
+fn hand_over_to_running_window(files: &[PathBuf]) -> bool {
+    if files.is_empty() || !settings::any_session_window_in_use() {
+        return false;
+    }
+    let absolute: Vec<PathBuf> = files
+        .iter()
+        .filter_map(|file| file.canonicalize().ok())
+        .collect();
+    if absolute.is_empty() {
+        return false;
+    }
+    let Some(request) = settings::post_open_request(&absolute) else {
+        return false;
+    };
+    for _ in 0..30 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if !request.exists() {
+            return true;
+        }
+    }
+    settings::withdraw_open_request(&request);
+    false
+}
+
 fn main() -> eframe::Result<()> {
     app::mark_process_start();
     // Headless engine benchmark; see `pdf::bench` and docs/hayro-migration.md.
@@ -45,6 +72,9 @@ fn main() -> eframe::Result<()> {
 
     let (startup_files, requested_session_id) =
         parse_startup_arguments(std::env::args_os().skip(1));
+    if requested_session_id.is_none() && hand_over_to_running_window(&startup_files) {
+        return Ok(());
+    }
     let icon = image::load_from_memory(include_bytes!("../assets/ddpdf-icon-256.png"))
         .expect("embedded DDpdf application icon must be a valid PNG")
         .into_rgba8();
