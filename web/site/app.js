@@ -11,7 +11,7 @@ function call(type, data = {}, transfer = []) {
   });
 }
 
-const PAGE_BG = ['#ECECEF', '#0A0A0C', '#d9d3c0', '#000'];
+const PAGE_BG = ['#B9B9BE', '#0A0A0C', '#d9d3c0', '#000'];
 const settings = Object.assign({ mode: 1, zoom: 0 }, JSON.parse(localStorage.getItem('ddpdf-web') || '{}'));
 const save = () => localStorage.setItem('ddpdf-web', JSON.stringify(settings));
 
@@ -38,7 +38,7 @@ function cssWidth() {
   const widest = Math.max(...sizes.map((s) => s[0]));
   const { l, r } = shown();
   const span = r - l;
-  const fit = Math.min(room, widest * 1.5 * span) / span;
+  const fit = Math.min(room, widest * 1.5) / span;
   return Math.max(120, settings.zoom > 0 ? settings.zoom : fit);
 }
 function layout() {
@@ -72,6 +72,8 @@ function invalidate() {
 }
 function applyMode() {
   document.documentElement.style.setProperty('--canvas', PAGE_BG[settings.mode]);
+  // Dark text on the light grounds (Original, Warm paper), the soft grey on the dark ones.
+  document.documentElement.style.setProperty('--ink', settings.mode === 0 || settings.mode === 2 ? '#27272A' : '#A1A1AA');
   markMenu('modemenu', settings.mode);
   pageEls.forEach((el) => (el.style.background = settings.mode ? PAGE_BG[settings.mode] : '#fff'));
 }
@@ -120,6 +122,7 @@ async function pump() {
       canvas.height = reply.pixels.byteLength / 4 / reply.width;
       canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(reply.pixels), reply.width), 0, 0);
       rendered.set(page, key);
+      sampleMargins(page, canvas);
       $('status').textContent = `page ${page + 1}: ${Math.round(performance.now() - t0)} ms`;
     }
     return pump();
@@ -184,15 +187,56 @@ async function openBytes(bytes, name) {
   closeResults();
   applyMode();
   crop = { l: 0, r: 1 };
+  edges.length = 0;
+  sampled.clear();
+  needPixels = false;
   layout();
   const doc = ++opening;
   call('content').then((reply) => {
-    if (doc !== opening || !reply.crop) return;
-    crop = reply.crop;
-    layout();
+    if (doc !== opening) return;
+    if (reply.crop) {
+      crop = reply.crop;
+      layout();
+    } else needPixels = true; // no text to go by (a scan): look at the pages as drawn
   });
 }
 let opening = 0;
+// Without text, the margins are found from the pixels of the first pages drawn.
+let needPixels = false;
+const edges = [];
+const sampled = new Set();
+function inkEdges(canvas) {
+  const w = canvas.width;
+  const h = canvas.height;
+  if (w < 100 || h < 100) return null;
+  const d = canvas.getContext('2d').getImageData(0, 0, w, h).data;
+  const lum = (i) => d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+  const bg = lum(0);
+  const need = Math.max(2, Math.floor(h * 0.002));
+  const cols = new Uint16Array(w);
+  for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x++) if (Math.abs(lum((y * w + x) * 4) - bg) > 60) cols[x]++;
+  let first = 0;
+  while (first < w && cols[first] < need) first++;
+  let last = w - 1;
+  while (last > first && cols[last] < need) last--;
+  return last > first ? [first / w, (last + 1) / w] : null;
+}
+function sampleMargins(page, canvas) {
+  if (!needPixels || sampled.has(page) || sampled.size >= 6) return;
+  sampled.add(page);
+  const e = inkEdges(canvas);
+  if (e) edges.push(e);
+  if (sampled.size < 6) return;
+  needPixels = false;
+  if (edges.length < 4) return;
+  const median = (i) => edges.map((x) => x[i]).sort((a, b) => a - b)[edges.length >> 1];
+  const l = Math.max(0, median(0) - 0.02);
+  const r = Math.min(1, median(1) + 0.02);
+  if (r - l < 0.92 && r - l > 0.3) {
+    crop = { l, r };
+    layout();
+  }
+}
 async function openFile(file) {
   openBytes(new Uint8Array(await file.arrayBuffer()), file.name);
 }
