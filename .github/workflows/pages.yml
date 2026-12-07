@@ -56,7 +56,7 @@ jobs:
           set -euo pipefail
           mkdir _site
           cp web/site/index.html web/site/app.js web/site/worker.js \
-             web/site/NOTICES.txt web/site/THIRD_PARTY_LICENSES.html _site/
+             web/site/NOTICES.txt web/site/THIRD_PARTY_LICENSES.html web/site/logo.png _site/
           cp web/proto/target/wasm32-unknown-unknown/release/ddpdf_web_proto.wasm _site/ddpdf.wasm
           # Make the browser fetch the files of this build, not an older copy.
           v="${GITHUB_SHA::10}"
