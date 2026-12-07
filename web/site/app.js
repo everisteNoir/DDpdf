@@ -41,29 +41,80 @@ function cssWidth() {
   const fit = Math.min(room, widest * 1.5) / span;
   return Math.max(120, settings.zoom > 0 ? settings.zoom : fit);
 }
-function layout() {
+// A page with something in the margins that were cut (a wide figure, a table, a
+// full-bleed cover) keeps it: it gets a frame of its own, and if that is wider
+// than the screen the whole page is drawn smaller to fit. Nothing is ever lost.
+const wide = new Map(); // page -> { l, r }
+function layout(reset = true) {
   TOP = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--top'), 10) || 64;
   const width = cssWidth();
-  const { l, r } = shown();
+  const room = $('scroll').clientWidth - (innerWidth <= 640 ? 8 : 24);
   const widest = Math.max(...sizes.map((s) => s[0]));
+  heights = [];
   sizes.forEach(([w, h], i) => {
     const el = pageEls[i];
-    const full = (width * w) / widest;
+    const { l, r } = settings.zoom === -1 ? { l: 0, r: 1 } : wide.get(i) || crop;
+    let full = (width * w) / widest;
+    let tall = (width * h) / widest;
+    if (wide.has(i) && settings.zoom <= 0 && full * (r - l) > room) {
+      const k = room / (full * (r - l));
+      full *= k;
+      tall *= k;
+    }
+    heights.push(tall);
     el.style.width = `${full * (r - l)}px`;
-    el.style.height = `${(width * h) / widest}px`;
+    el.style.height = `${tall}px`;
     const inner = el.firstChild;
     inner.style.width = `${full}px`;
-    inner.style.height = `${(width * h) / widest}px`;
+    inner.style.height = `${tall}px`;
     inner.style.left = `${-full * l}px`;
   });
   let y = TOP;
-  tops = sizes.map(([, h]) => {
+  tops = heights.map((tall) => {
     const top = y;
-    y += (width * h) / widest + GAP;
+    y += tall + GAP;
     return top;
   });
   showZoom();
-  invalidate();
+  if (reset) invalidate();
+  else pump();
+}
+let heights = [];
+// After a page is drawn: is there ink in the margins that are cut? Then that
+// page alone shows them.
+function keepMargins(page, canvas) {
+  if (settings.zoom === -1 || wide.has(page)) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const left = Math.floor(crop.l * w);
+  const right = Math.ceil(crop.r * w);
+  if (w < 100 || (left < 1 && right >= w)) return;
+  const context = canvas.getContext('2d');
+  const bg = (() => { const d = context.getImageData(0, 0, 1, 1).data; return d[0] * 0.3 + d[1] * 0.59 + d[2] * 0.11; })();
+  const need = Math.max(2, Math.floor(h * 0.002));
+  const inkIn = (x0, x1) => {
+    if (x1 <= x0) return [];
+    const band = x1 - x0;
+    const d = context.getImageData(x0, 0, band, h).data;
+    const cols = new Uint16Array(band);
+    for (let y = 0; y < h; y += 2) {
+      for (let x = 0; x < band; x++) {
+        const i = (y * band + x) * 4;
+        if (Math.abs(d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11 - bg) > 60) cols[x]++;
+      }
+    }
+    return cols.map((c) => c >= need);
+  };
+  const leftInk = inkIn(0, left);
+  const rightInk = inkIn(right, w);
+  const first = leftInk.indexOf(1);
+  const last = rightInk.lastIndexOf(1);
+  if (first < 0 && last < 0) return;
+  wide.set(page, {
+    l: first < 0 ? crop.l : Math.max(0, first / w - 0.01),
+    r: last < 0 ? crop.r : Math.min(1, (right + last + 1) / w + 0.01),
+  });
+  keepPage(() => layout(false));
 }
 function invalidate() {
   generation++;
@@ -123,6 +174,7 @@ async function pump() {
       canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(reply.pixels), reply.width), 0, 0);
       rendered.set(page, key);
       sampleMargins(page, canvas);
+      keepMargins(page, canvas);
       $('status').textContent = `page ${page + 1}: ${Math.round(performance.now() - t0)} ms`;
     }
     return pump();
@@ -188,6 +240,7 @@ async function openBytes(bytes, name) {
   applyMode();
   crop = { l: 0, r: 1 };
   edges.length = 0;
+  wide.clear();
   sampled.clear();
   needPixels = false;
   layout();
