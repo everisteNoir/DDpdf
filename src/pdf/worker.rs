@@ -66,6 +66,12 @@ pub(super) enum Request {
         index: u16,
         destination: PathBuf,
     },
+    SavePageAttachment {
+        generation: u64,
+        page_index: usize,
+        annotation: u16,
+        destination: PathBuf,
+    },
     SaveAllAttachments {
         generation: u64,
         directory: PathBuf,
@@ -348,6 +354,28 @@ impl PdfWorker {
         match self.request_tx.try_send(Request::SaveAttachment {
             generation,
             index,
+            destination,
+        }) {
+            Ok(()) => {
+                self.ring();
+                Ok(())
+            }
+            Err(TrySendError::Full(_)) => Err("PDF worker queue is full; retry shortly".to_owned()),
+            Err(TrySendError::Disconnected(_)) => Err("PDF worker has stopped".to_owned()),
+        }
+    }
+
+    pub fn save_page_attachment(
+        &self,
+        generation: u64,
+        page_index: usize,
+        annotation: u16,
+        destination: PathBuf,
+    ) -> Result<(), String> {
+        match self.request_tx.try_send(Request::SavePageAttachment {
+            generation,
+            page_index,
+            annotation,
             destination,
         }) {
             Ok(()) => {
@@ -797,6 +825,26 @@ impl WorkerQueues {
                     });
                 }
             },
+            Request::SavePageAttachment {
+                generation,
+                page_index,
+                annotation,
+                destination,
+            } => match document.save_page_attachment(page_index, annotation, &destination) {
+                Ok(name) => {
+                    let _ = event_tx.send(PdfEvent::AttachmentSaved {
+                        generation,
+                        name,
+                        path: destination,
+                    });
+                }
+                Err(error) => {
+                    let _ = event_tx.send(PdfEvent::AttachmentSaveFailed {
+                        generation,
+                        message: format!("Could not save embedded attachment: {error}"),
+                    });
+                }
+            },
             Request::SaveAllAttachments {
                 generation,
                 directory,
@@ -846,6 +894,7 @@ impl Request {
             | Request::TextUnit { generation, .. }
             | Request::ExportText { generation, .. }
             | Request::SaveAttachment { generation, .. }
+            | Request::SavePageAttachment { generation, .. }
             | Request::SaveAllAttachments { generation, .. } => *generation,
             Request::Render(request) => request.generation,
         }

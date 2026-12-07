@@ -58,6 +58,13 @@ pub(super) trait PdfDocumentBackend {
     fn extract_page(&self, page_index: usize) -> Option<crate::math::ExtractedPage>;
     /// Writes one embedded file and returns its name from the PDF.
     fn save_attachment(&self, index: u16, destination: &Path) -> Result<String, String>;
+    /// Writes the file of a file-attachment icon on a page.
+    fn save_page_attachment(
+        &self,
+        page_index: usize,
+        annotation: u16,
+        destination: &Path,
+    ) -> Result<String, String>;
 }
 
 /// The PDF engine. Created once on the worker thread.

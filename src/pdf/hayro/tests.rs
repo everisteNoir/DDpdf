@@ -502,6 +502,37 @@ fn remote_links_and_empty_outline_titles_are_not_listed() {
     assert_eq!(outline[0].depth, 1);
 }
 
+#[test]
+fn a_file_attachment_icon_is_a_link_that_can_be_saved() {
+    let objects: Vec<&[u8]> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [4 0 R] >>",
+        b"<< /Type /Annot /Subtype /FileAttachment /Rect [10 10 30 30] /FS << /Type /Filespec /F (note.txt) /EF << /F 5 0 R >> >> >>",
+        b"<< /Length 5 >>
+stream
+hello
+endstream",
+    ];
+    let pdf = Pdf::new(Arc::new(build_pdf(&objects, ""))).expect("parses");
+    let document = HayroDocument::new(&pdf);
+    let links = rendered(&document, request(0, 100)).links;
+    assert_eq!(links.len(), 1, "{links:?}");
+    match &links[0].target {
+        PdfLinkTarget::PageAttachment { annotation, name } => {
+            assert_eq!((*annotation, name.as_str()), (0, "note.txt"));
+        }
+        other => panic!("not an attachment: {other:?}"),
+    }
+    let destination = std::env::temp_dir().join("ddpdf-page-attachment-test.txt");
+    let name = document
+        .save_page_attachment(0, 0, &destination)
+        .expect("saves");
+    assert_eq!(name, "note.txt");
+    assert_eq!(std::fs::read(&destination).expect("reads"), b"hello");
+    let _ = std::fs::remove_file(destination);
+}
+
 /// A PDF of math-like pages, each exercising a way content can hide near an edge.
 fn math_pages_pdf() -> Vec<u8> {
     let font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>".to_vec();

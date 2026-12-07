@@ -604,7 +604,7 @@ impl DdPdfApp {
             } else {
                 ui.label("This PDF has no document-level embedded attachments.");
                 ui.small(
-                    "File-attachment icons placed directly on a page are not listed here yet.",
+                    "A file-attachment icon placed on a page opens or saves its file when clicked.",
                 );
             }
             return;
@@ -634,6 +634,11 @@ impl DdPdfApp {
             ui.group(|ui| {
                 ui.label(egui::RichText::new(&attachment.name).strong());
                 ui.small(format_attachment_size(attachment.size_bytes));
+                if attachment.name.to_ascii_lowercase().ends_with(".pdf")
+                    && ui.button("Open in a tab").clicked()
+                {
+                    self.open_attachment_in_tab(attachment.index, &attachment.name);
+                }
                 if ui.button("Save attachment…").clicked()
                     && self.allow_or_block("saving an embedded file")
                 {

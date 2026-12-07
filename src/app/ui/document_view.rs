@@ -942,11 +942,17 @@ impl DdPdfApp {
                         let (target, top) = (*target, link.top);
                         response.on_hover_ui_at_pointer(|ui| self.peek_destination(ui, target, top))
                     }
+                    PdfLinkTarget::PageAttachment { name, .. } => {
+                        response.on_hover_text(format!("Attached file: {name}"))
+                    }
                     _ => response,
                 };
                 if response.clicked() {
                     match link.target {
                         PdfLinkTarget::InternalPage(target) => self.go_to_page(target),
+                        PdfLinkTarget::PageAttachment { annotation, name } => {
+                            self.use_page_attachment(page_index, annotation, &name);
+                        }
                         PdfLinkTarget::ExternalUri(uri) => {
                             // Untrusted documents do not open links outside the reader.
                             let shown: String = uri.chars().take(100).collect();

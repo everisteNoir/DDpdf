@@ -223,6 +223,8 @@ pub struct DdPdfApp {
     search_pending: bool,
     show_goto_dialog: bool,
     show_export_dialog: bool,
+    /// An embedded PDF written to a temporary file, to open once it is there.
+    pending_open_attachment: Option<PathBuf>,
     /// The view a word or line selection was asked for, until the worker answers.
     pending_unit_slot: Option<usize>,
     renaming_favorite: Option<(usize, String)>,
@@ -422,6 +424,7 @@ impl DdPdfApp {
             search_pending: false,
             show_goto_dialog: false,
             show_export_dialog: false,
+            pending_open_attachment: None,
             pending_unit_slot: None,
             renaming_favorite: None,
             export_from_input: String::new(),

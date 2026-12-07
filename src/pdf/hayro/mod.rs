@@ -403,6 +403,15 @@ impl PdfDocumentBackend for HayroDocument<'_> {
     fn save_attachment(&self, index: u16, destination: &Path) -> Result<String, String> {
         self.write_attachment(usize::from(index), destination)
     }
+
+    fn save_page_attachment(
+        &self,
+        page_index: usize,
+        annotation: u16,
+        destination: &Path,
+    ) -> Result<String, String> {
+        self.write_page_attachment(page_index, usize::from(annotation), destination)
+    }
 }
 
 #[cfg(test)]

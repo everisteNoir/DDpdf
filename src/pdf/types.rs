@@ -160,6 +160,12 @@ pub struct SearchHit {
 pub enum PdfLinkTarget {
     InternalPage(usize),
     ExternalUri(String),
+    /// A file-attachment icon on the page: the position of its annotation in
+    /// the page's /Annots and the file name it carries.
+    PageAttachment {
+        annotation: u16,
+        name: String,
+    },
 }
 
 #[derive(Debug, Clone)]

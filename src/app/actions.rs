@@ -128,6 +128,80 @@ impl DdPdfApp {
         }
     }
 
+    /// A temporary file to hold an attachment that is opened as a tab.
+    fn attachment_temp_path(&self, name: &str) -> Option<PathBuf> {
+        let directory = std::env::temp_dir().join("ddpdf-attachments");
+        std::fs::create_dir_all(&directory).ok()?;
+        Some(directory.join(format!(
+            "{}-{}",
+            self.generation,
+            safe_attachment_filename(name)
+        )))
+    }
+
+    /// Opens an embedded PDF (one of the document's attachments) as a new tab.
+    pub(in crate::app) fn open_attachment_in_tab(&mut self, index: u16, name: &str) {
+        if !self.allow_or_block("opening an embedded file") {
+            return;
+        }
+        let Some(destination) = self.attachment_temp_path(name) else {
+            self.last_error = Some("Could not make a temporary file".to_owned());
+            return;
+        };
+        if let Some(worker) = self.worker.as_ref() {
+            match worker.save_attachment(self.generation, index, destination.clone()) {
+                Ok(()) => {
+                    self.pending_attachment_saves = self.pending_attachment_saves.saturating_add(1);
+                    self.pending_open_attachment = Some(destination);
+                    self.status = format!("Opening '{name}'…");
+                    self.last_error = None;
+                }
+                Err(message) => self.last_error = Some(message),
+            }
+        }
+    }
+
+    /// A click on a file-attachment icon: a PDF opens as a tab, any other file is saved.
+    pub(in crate::app) fn use_page_attachment(
+        &mut self,
+        page_index: usize,
+        annotation: u16,
+        name: &str,
+    ) {
+        if !self.allow_or_block("opening an embedded file") {
+            return;
+        }
+        let is_pdf = name.to_ascii_lowercase().ends_with(".pdf");
+        let destination = if is_pdf {
+            self.attachment_temp_path(name)
+        } else {
+            rfd::FileDialog::new()
+                .set_file_name(safe_attachment_filename(name))
+                .save_file()
+        };
+        let Some(destination) = destination else {
+            return;
+        };
+        if let Some(worker) = self.worker.as_ref() {
+            match worker.save_page_attachment(
+                self.generation,
+                page_index,
+                annotation,
+                destination.clone(),
+            ) {
+                Ok(()) => {
+                    self.pending_attachment_saves = self.pending_attachment_saves.saturating_add(1);
+                    if is_pdf {
+                        self.pending_open_attachment = Some(destination);
+                    }
+                    self.status = format!("Saving '{name}'…");
+                    self.last_error = None;
+                }
+                Err(message) => self.last_error = Some(message),
+            }
+        }
+    }
+
     pub(in crate::app) fn copy_page_text(&mut self) {
         if self.page_count == 0 {
             return;

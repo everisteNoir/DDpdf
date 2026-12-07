@@ -367,6 +367,10 @@ impl DdPdfApp {
                     self.pending_attachment_saves = self.pending_attachment_saves.saturating_sub(1);
                     self.status = format!("Saved attachment '{}' to {}", name, path.display());
                     self.last_error = None;
+                    if self.pending_open_attachment.as_ref() == Some(&path) {
+                        self.pending_open_attachment = None;
+                        self.open_path(path);
+                    }
                 }
                 PdfEvent::AttachmentSaveFailed {
                     generation,
