@@ -18,8 +18,9 @@ pub use self::options::{
 };
 pub use self::session::{
     any_session_window_in_use, claim_session_window, load_session_window, load_session_windows,
-    new_session_window_id, remove_session_window, save_session_window, SessionClaim,
-    SessionTabState, SessionWindowState, SESSION_WINDOW_ARGUMENT,
+    new_session_window_id, post_open_request, remove_session_window, save_session_window,
+    take_open_requests, withdraw_open_request, SessionClaim, SessionTabState, SessionWindowState,
+    SESSION_WINDOW_ARGUMENT,
 };
 pub use self::shortcuts::{ShortcutAction, ShortcutBinding, ShortcutKey};
 

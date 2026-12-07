@@ -1,6 +1,7 @@
 //! Per-window session snapshots and the locks that give each window ownership of one.
 
 use super::*;
+use std::path::Path;
 
 /// Internal command-line switch used when DDpdf recreates one of its saved windows.
 /// It is deliberately namespaced so ordinary PDF paths are not confused with it.
@@ -220,6 +221,93 @@ pub fn any_session_window_in_use() -> bool {
     })
 }
 
+/// Where a second launch leaves the documents it was asked to open, for the
+/// window that is already running to pick up. One small JSON file per request.
+fn inbox_directory() -> Option<PathBuf> {
+    super::config_directory().map(|directory| directory.join("inbox"))
+}
+
+/// A request is a few paths; anything bigger is not one of ours.
+const MAX_REQUEST_BYTES: u64 = 64 * 1024;
+const MAX_REQUEST_PATHS: usize = 64;
+/// A request nobody picked up for this long is stale (its launcher gave up).
+const REQUEST_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Leaves `paths` for a running window to open. Returns the request file, which
+/// disappears once a window has taken it.
+pub fn post_open_request(paths: &[PathBuf]) -> Option<PathBuf> {
+    post_open_request_in(&inbox_directory()?, paths)
+}
+
+pub(super) fn post_open_request_in(directory: &Path, paths: &[PathBuf]) -> Option<PathBuf> {
+    fs::create_dir_all(directory).ok()?;
+    let id = new_session_window_id();
+    let names: Vec<String> = paths
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    let temporary = directory.join(format!(".{id}.tmp"));
+    fs::write(&temporary, serde_json::to_vec(&names).ok()?).ok()?;
+    let request = directory.join(format!("{id}.json"));
+    if fs::rename(&temporary, &request).is_err() {
+        let _ = fs::remove_file(&temporary);
+        return None;
+    }
+    Some(request)
+}
+
+/// Takes back a request nobody picked up.
+pub fn withdraw_open_request(request: &Path) {
+    let _ = fs::remove_file(request);
+}
+
+/// The documents other launches asked this window to open. Each request is
+/// renamed before it is read, so when several windows run only one gets it.
+pub fn take_open_requests() -> Vec<PathBuf> {
+    inbox_directory()
+        .map(|directory| take_open_requests_in(&directory))
+        .unwrap_or_default()
+}
+
+pub(super) fn take_open_requests_in(directory: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut opened = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        let is_request = path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+            && !path
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with('.'));
+        if !is_request {
+            continue;
+        }
+        let taken = path.with_extension(format!("taken-{}", std::process::id()));
+        if fs::rename(&path, &taken).is_err() {
+            continue; // another window was first
+        }
+        let fresh = fs::metadata(&taken)
+            .ok()
+            .filter(|meta| meta.len() <= MAX_REQUEST_BYTES)
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age <= REQUEST_LIFETIME);
+        if fresh {
+            if let Some(names) = fs::read(&taken)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
+            {
+                opened.extend(names.into_iter().take(MAX_REQUEST_PATHS).map(PathBuf::from));
+            }
+        }
+        let _ = fs::remove_file(&taken);
+    }
+    opened
+}
+
 /// Removes one saved window snapshot.
 pub fn remove_session_window(id: &str) {
     if let Some(path) = session_file_path(id) {
@@ -255,6 +343,7 @@ pub(super) fn session_lock_path(id: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     #[test]
     fn session_window_snapshot_round_trips_tabs_and_active_document() {
@@ -306,6 +395,36 @@ mod tests {
             .expect("a released session can be claimed again");
         drop(again);
         let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn an_open_request_is_taken_once_and_in_order_of_paths() {
+        let directory = std::env::temp_dir().join(format!(
+            "ddpdf-inbox-test-{}",
+            super::new_session_window_id()
+        ));
+        let paths = vec![PathBuf::from("a.pdf"), PathBuf::from("b.pdf")];
+        let request = super::post_open_request_in(&directory, &paths).expect("posted");
+        assert!(request.exists());
+        assert_eq!(super::take_open_requests_in(&directory), paths);
+        assert!(!request.exists(), "taking removes the request");
+        assert!(super::take_open_requests_in(&directory).is_empty());
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn a_withdrawn_garbled_or_huge_request_opens_nothing() {
+        let directory = std::env::temp_dir().join(format!(
+            "ddpdf-inbox-test-{}",
+            super::new_session_window_id()
+        ));
+        let request = super::post_open_request_in(&directory, &[PathBuf::from("a.pdf")]).unwrap();
+        super::withdraw_open_request(&request);
+        assert!(super::take_open_requests_in(&directory).is_empty());
+        fs::write(directory.join("x.json"), b"not json").unwrap();
+        fs::write(directory.join("y.json"), vec![b' '; 70 * 1024]).unwrap();
+        assert!(super::take_open_requests_in(&directory).is_empty());
+        let _ = fs::remove_dir_all(directory);
     }
 
     #[test]

@@ -4,11 +4,32 @@ use crate::app::*;
 
 impl DdPdfApp {
     pub(in crate::app) fn restore_window_session(&mut self, snapshot: SessionWindowState) {
-        let active_path = snapshot.active_path.map(|path| {
-            let path = PathBuf::from(path);
-            path.canonicalize().unwrap_or(path)
-        });
+        self.restore_window_sessions(vec![snapshot]);
+    }
 
+    /// Restores several saved windows as the tabs of this one (a document open in
+    /// more than one is a single tab). The first snapshot says which tab is active.
+    pub(in crate::app) fn restore_window_sessions(&mut self, snapshots: Vec<SessionWindowState>) {
+        let mut active_path = None;
+        for (index, snapshot) in snapshots.into_iter().enumerate() {
+            if index == 0 {
+                active_path = snapshot.active_path.clone().map(|path| {
+                    let path = PathBuf::from(path);
+                    path.canonicalize().unwrap_or(path)
+                });
+            }
+            self.add_session_tabs(snapshot);
+        }
+        if self.tabs.is_empty() {
+            return;
+        }
+        let active = active_path
+            .and_then(|path| self.tabs.iter().position(|tab| tab.path == path))
+            .unwrap_or(0);
+        self.activate_tab(active);
+    }
+
+    fn add_session_tabs(&mut self, snapshot: SessionWindowState) {
         for saved_tab in snapshot.tabs {
             let path = PathBuf::from(saved_tab.path);
             if !path.is_file() {
@@ -46,14 +67,25 @@ impl DdPdfApp {
                 page_sizes_known: Vec::new(),
             });
         }
+    }
 
-        if self.tabs.is_empty() {
+    /// Opens the documents that another launch left for this window, as tabs.
+    pub(in crate::app) fn open_requested_documents(&mut self, ctx: &egui::Context) {
+        if self.last_inbox_check.elapsed() < Duration::from_millis(400) {
             return;
         }
-        let active = active_path
-            .and_then(|path| self.tabs.iter().position(|tab| tab.path == path))
-            .unwrap_or(0);
-        self.activate_tab(active);
+        self.last_inbox_check = Instant::now();
+        let mut opened = 0;
+        for path in take_open_requests() {
+            if path.is_file() {
+                self.open_path(path);
+                opened += 1;
+            }
+        }
+        if opened > 0 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
     }
 
     pub(in crate::app) fn adopt_session_claim(&mut self, claim: SessionClaim) {
@@ -107,28 +139,6 @@ impl DdPdfApp {
         match save_session_window(&mut snapshot) {
             Ok(()) => self.last_saved_session = Some(state),
             Err(error) => self.last_error = Some(error),
-        }
-    }
-
-    pub(in crate::app) fn spawn_restored_session_window(&mut self, session_id: &str) {
-        let executable = match std::env::current_exe() {
-            Ok(path) => path,
-            Err(error) => {
-                self.last_error = Some(format!("Could not locate DDpdf executable: {error}"));
-                return;
-            }
-        };
-        match Command::new(executable)
-            .arg(SESSION_WINDOW_ARGUMENT)
-            .arg(session_id)
-            .spawn()
-        {
-            Ok(_) => {}
-            Err(error) => {
-                self.last_error = Some(format!(
-                    "Could not restore another DDpdf window ({session_id}): {error}"
-                ));
-            }
         }
     }
 
