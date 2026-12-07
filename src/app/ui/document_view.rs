@@ -590,6 +590,9 @@ impl DdPdfApp {
             if self.space_pan_used && !space_down && !primary_down {
                 self.space_pan_used = false;
             }
+            if !primary_down {
+                self.magnifier_hold = None;
+            }
             let pan_mode = self.hand_tool || space_down || self.space_pan_used;
             // Page-level drag is reserved for rectangular selection. Hand panning is
             // handled by one viewport-wide response in document_area(), so it keeps
@@ -666,7 +669,13 @@ impl DdPdfApp {
                 }
             }
 
-            if magnifier && page_response.is_pointer_button_down_on() {
+            // egui stops calling a press "down on" the page once the pointer has
+            // moved (it is no longer a click), so the lens remembers its own press.
+            if magnifier && primary_down && page_response.is_pointer_button_down_on() {
+                self.magnifier_hold = Some(slot);
+            }
+            let lens_held = magnifier && primary_down && self.magnifier_hold == Some(slot);
+            if lens_held {
                 if let Some(position) = pointer_position {
                     self.draw_magnifier(ui, view, page_index, image_rect, position);
                 }
@@ -676,7 +685,7 @@ impl DdPdfApp {
                 if right_dragging {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                 } else if magnifier {
-                    if !page_response.is_pointer_button_down_on() {
+                    if !lens_held {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::ZoomIn);
                     }
                 } else if pan_mode {
