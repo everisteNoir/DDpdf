@@ -263,6 +263,10 @@ addEventListener('drop', (e) => {
 // without cookies or a referrer. The site must allow other pages to read the
 // file (CORS); many do not, and then the file has to be downloaded and opened.
 const MAX_LINK_BYTES = 300 << 20;
+// Sites whose `?url=` links open at once, without pressing Open (the owner's own
+// site, which sends its PDFs here). Anything else only fills the box.
+const TRUSTED_ORIGINS = ['https://akmathsnotes.netlify.app'];
+const isTrustedLink = (text) => { try { return TRUSTED_ORIGINS.includes(new URL(text).origin); } catch { return false; } };
 const say = (text) => { $('linkmsg').textContent = text; };
 function showLinkBox(value) {
   $('linkbox').hidden = false;
@@ -312,6 +316,7 @@ async function openUrl(raw) {
 const url = new URLSearchParams(location.search).get('url');
 const sameSite = (u) => { try { return new URL(u, location.href).origin === location.origin && u.startsWith('/') && !u.startsWith('//'); } catch { return false; } };
 if (url && sameSite(url)) fetch(url).then((r) => r.arrayBuffer()).then((b) => openBytes(new Uint8Array(b), url.split('/').pop()));
+else if (url && isTrustedLink(url)) { $('linkurl').value = url; openUrl(url); }
 else if (url) { showLinkBox(url); say('A link asked to open this file. Press Open to download it.'); }
 
 // ---- controls -----------------------------------------------------------
