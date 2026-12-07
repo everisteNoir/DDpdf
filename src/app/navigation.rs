@@ -174,6 +174,8 @@ impl DdPdfApp {
 
     pub(in crate::app) fn toggle_presentation(&mut self, _ctx: &egui::Context) {
         self.presentation_mode = !self.presentation_mode;
+        self.presentation_blank = None;
+        self.presentation_laser = false;
         self.fullscreen_mode = self.presentation_mode;
     }
 }

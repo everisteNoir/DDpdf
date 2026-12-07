@@ -296,6 +296,10 @@ pub struct DdPdfApp {
     command_query: String,
     show_properties: bool,
     presentation_mode: bool,
+    /// B or W in a presentation: a black or white screen over the page.
+    presentation_blank: Option<Color32>,
+    /// L in a presentation: a red dot follows the pointer.
+    presentation_laser: bool,
     fullscreen_mode: bool,
     // Last fullscreen state sent to the window. Viewport commands request a
     // repaint, so sending one every frame would keep the UI redrawing forever.
@@ -477,6 +481,8 @@ impl DdPdfApp {
             command_query: String::new(),
             show_properties: false,
             presentation_mode: false,
+            presentation_blank: None,
+            presentation_laser: false,
             fullscreen_mode: false,
             applied_fullscreen_mode: None,
             search_bar_was_open: false,
@@ -620,6 +626,7 @@ impl eframe::App for DdPdfApp {
         self.request_document_details_if_needed();
         self.command_palette(ctx);
         self.goto_dialog(ctx);
+        self.presentation_overlay(ctx);
         self.export_dialog(ctx);
         self.relations_map(ctx);
         self.pinned_statements(ctx);
