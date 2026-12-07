@@ -168,6 +168,10 @@ impl DdPdfApp {
             from_page([lens.region[0].max(0.0), lens.region[1].max(0.0)]),
             from_page([lens.region[2].min(1.0), lens.region[3].min(1.0)]),
         );
+        // Nothing of the page under the lens (the pointer is off the page).
+        if content.min.x >= content.max.x || content.min.y >= content.max.y {
+            return;
+        }
         let shown_size = [
             (shown[2] - shown[0]).max(1e-6),
             (shown[3] - shown[1]).max(1e-6),

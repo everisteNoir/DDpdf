@@ -591,7 +591,7 @@ impl DdPdfApp {
                 self.space_pan_used = false;
             }
             if !primary_down {
-                self.magnifier_hold = None;
+                self.magnifier_holding = false;
             }
             let pan_mode = self.hand_tool || space_down || self.space_pan_used;
             // Page-level drag is reserved for rectangular selection. Hand panning is
@@ -672,9 +672,14 @@ impl DdPdfApp {
             // egui stops calling a press "down on" the page once the pointer has
             // moved (it is no longer a click), so the lens remembers its own press.
             if magnifier && primary_down && page_response.is_pointer_button_down_on() {
-                self.magnifier_hold = Some(slot);
+                self.magnifier_holding = true;
             }
-            let lens_held = magnifier && primary_down && self.magnifier_hold == Some(slot);
+            // The lens is drawn on the page the pointer is over, so it follows
+            // the pointer from page to page and is not drawn in the gaps.
+            let lens_held = magnifier
+                && primary_down
+                && self.magnifier_holding
+                && pointer_position.is_some_and(|position| image_rect.contains(position));
             if lens_held {
                 if let Some(position) = pointer_position {
                     self.draw_magnifier(ui, view, page_index, image_rect, position);
