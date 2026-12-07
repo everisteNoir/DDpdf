@@ -77,7 +77,7 @@ Out of scope for this reader project: the former infinite canvas, snipping-to-ca
 - [x] Auto-rotate wide pages using per-page orientation; keep links/search highlights/text-selection bounds aligned. Page dimensions are learned as pages render; unvisited pages use the first-page estimate until requested.
 - [x] Trim empty margins (Smart Margin: Auto, Manual, per document). [ ] Uniform page-size policy controls.
 - [x] Fullscreen and presentation mode.
-- [ ] Presentation controls/dual-screen behavior parity.
+- [~] Presentation controls: B/W blank the screen, L is a laser dot, page counter. Dual-screen is not done.
 
 ### Mouse, touchpad and keyboard
 
@@ -90,7 +90,7 @@ Out of scope for this reader project: the former infinite canvas, snipping-to-ca
 - [x] Standard shortcuts for opening, closing, print dispatch, Save As, search, page navigation, tabs, layout, zoom, fullscreen and presentation.
 - [x] Command Palette for common commands.
 - [x] Configurable shortcut editor with modifier keys and conflict detection.
-- [ ] Keyboard caret browsing and link-hint mode.
+- [~] Link-hint mode (F). Keyboard caret browsing is not done.
 
 ### Tabs and document strip
 
@@ -110,13 +110,13 @@ Out of scope for this reader project: the former infinite canvas, snipping-to-ca
 - [x] Internal page links and safe external HTTP(S)/mailto links.
 - [x] Area-based text selection and copy through PDFium text extraction.
 - [x] Document properties with common embedded metadata, file size, current-page dimensions and displayed dimensions.
-- [ ] Text selection using glyph/word/line handles (current selection is a rectangle).
+- [~] Double click selects a word, triple click a line. Glyph handles are not done.
 - [ ] PDF layers / optional content group visibility UI.
 - [x] Page labels (printed page numbers) in the page box, status bar, thumbnails, search results and references. [ ] A page-level information panel.
 - [x] Document-level attachment panel with name/size listing, individual export and Save All extraction on the PDFium worker (duplicate names are kept distinct).
 - [x] Export all document text to UTF-8 `.txt` on the worker thread.
 - [ ] Add page-range selection to text export.
-- [ ] Page-level file-attachment annotation icons and opening embedded PDFs in a tab; the selected PDFium API does not expose embedded page-attachment payloads.
+- [x] Page-level file-attachment icons (click opens a PDF as a tab, or saves the file) and "Open in a tab" for embedded PDFs.
 - [ ] Citation hover preview.
 
 ### Forms, annotations, signatures and accessibility
@@ -241,9 +241,9 @@ The immediate development phase after the current release-preparation work. Stab
 Implement only after the M5 stability baseline is satisfied. Reuse the engine's capabilities and existing UI patterns; avoid adding large dependencies without measured need.
 
 - [ ] Improve document outline navigation, including keyboard navigation and a clear empty-state for PDFs without outlines.
-- [ ] Add bookmark management beyond page favorites if a distinct user need is established (named bookmarks, edit/delete, navigation list).
+- [x] Favorites can be renamed (right-click); delete and the list already existed.
 - [ ] Improve search results navigation, result context/snippets and clear visual indication of the active match.
-- [ ] Add presentation-mode controls and reliable dual-screen behavior.
+- [~] Presentation controls done; reliable dual-screen behavior is not.
 - [ ] Add a page labels and page information panel where metadata is available.
 - [ ] Add annotation creation/editing only with a defined engine support and persistence design; include undo/redo and Save As behavior.
 - [ ] Evaluate form filling and interactive widget support.
@@ -322,8 +322,8 @@ A static page that opens a PDF in the browser, with only recolouring (the colour
 - [x] Link addresses checked (http, https, mailto only; length, no control characters, no user name), attachment names shortened, the web page has a content security policy and no longer fetches an address from `?url=` unless it is on the same site.
 - [x] Limits for odd files (tree walks, page labels, huge rasters, large attachments), a panic in one request no longer ends the PDF worker, `cargo audit` in CI, hostile files in the test corpus.
 - [x] Copyright and licence audit (`COPYRIGHT_AUDIT.md`, `CONTRIBUTING.md`, notices for embedded data).
-- [~] One window: opening a PDF while DDpdf runs adds it as a tab of that window; saved windows come back as the tabs of one (pull request open).
-- [~] The magnifier stays while the button is held and follows the pointer from page to page; it is never drawn off the page (pull request open).
+- [x] One window: opening a PDF while DDpdf runs adds it as a tab of that window; saved windows come back as the tabs of one (1.3.1).
+- [x] The magnifier stays while the button is held and follows the pointer from page to page; it is never drawn off the page (1.3.1).
 
 ### Next
 - [ ] A crash log: a panic hook that writes the message and a backtrace to a file in the settings folder (the release build has no console, so a panic is only a window that disappears).

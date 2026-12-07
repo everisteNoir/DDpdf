@@ -947,7 +947,30 @@ impl DdPdfApp {
                     }
                     _ => response,
                 };
-                if response.clicked() {
+                let mut by_hint = false;
+                if self.link_hints {
+                    let label = hint_label(self.hint_counter);
+                    self.hint_counter += 1;
+                    if label.starts_with(self.hint_typed.as_str()) {
+                        let anchor = link_rect.left_top();
+                        let galley = ui.painter().layout_no_wrap(
+                            label.clone(),
+                            egui::FontId::monospace(13.0),
+                            Color32::BLACK,
+                        );
+                        let badge = Rect::from_min_size(anchor, galley.size() + Vec2::splat(4.0));
+                        ui.painter()
+                            .rect_filled(badge, 3.0, Color32::from_rgb(255, 214, 10));
+                        ui.painter()
+                            .galley(anchor + Vec2::splat(2.0), galley, Color32::BLACK);
+                    }
+                    by_hint = label == self.hint_typed;
+                    if by_hint {
+                        self.link_hints = false;
+                        self.hint_typed.clear();
+                    }
+                }
+                if response.clicked() || by_hint {
                     match link.target {
                         PdfLinkTarget::InternalPage(target) => self.go_to_page(target),
                         PdfLinkTarget::PageAttachment { annotation, name } => {
@@ -1004,5 +1027,24 @@ impl DdPdfApp {
                 Color32::WHITE,
             );
         }
+    }
+}
+
+/// The two-letter hint of the nth link on screen: aa, ab, … zz.
+fn hint_label(index: usize) -> String {
+    let letter = |n: usize| char::from(b'a' + (n % 26) as u8);
+    format!("{}{}", letter(index / 26), letter(index))
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::hint_label;
+
+    #[test]
+    fn hints_are_two_letters_and_distinct() {
+        assert_eq!(hint_label(0), "aa");
+        assert_eq!(hint_label(1), "ab");
+        assert_eq!(hint_label(26), "ba");
+        assert_eq!(hint_label(675), "zz");
     }
 }

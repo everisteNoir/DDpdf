@@ -5,6 +5,49 @@ use crate::app::*;
 pub(in crate::app) const STATUS_LINE_HEIGHT: f32 = 26.0;
 
 impl DdPdfApp {
+    /// Link hints (F): reads the keys for the hint being typed.
+    pub(in crate::app) fn link_hint_keys(&mut self, ctx: &egui::Context) {
+        self.hint_counter = 0;
+        if !self.link_hints {
+            if !ctx.wants_keyboard_input()
+                && ctx.input(|input| input.key_pressed(egui::Key::F) && !input.modifiers.any())
+            {
+                self.link_hints = true;
+                self.hint_typed.clear();
+                self.status = "Link hints: type the letters of a link, Esc to cancel".to_owned();
+            }
+            return;
+        }
+        let (escape, backspace, typed) = ctx.input(|input| {
+            let typed: String = input
+                .events
+                .iter()
+                .filter_map(|event| match event {
+                    egui::Event::Text(text) => Some(text.to_ascii_lowercase()),
+                    _ => None,
+                })
+                .collect();
+            (
+                input.key_pressed(egui::Key::Escape),
+                input.key_pressed(egui::Key::Backspace),
+                typed,
+            )
+        });
+        if escape {
+            self.link_hints = false;
+            return;
+        }
+        if backspace {
+            self.hint_typed.pop();
+        }
+        // The F that started the hints arrives as text in the same frame.
+        for character in typed.chars().filter(char::is_ascii_lowercase) {
+            if self.hint_typed.len() < 2 {
+                self.hint_typed.push(character);
+            }
+        }
+    }
+
     /// Controls drawn over a presentation: B / W blank the screen, L is a
     /// laser dot, and a small page counter sits in the corner.
     pub(in crate::app) fn presentation_overlay(&mut self, ctx: &egui::Context) {

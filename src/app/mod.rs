@@ -296,6 +296,10 @@ pub struct DdPdfApp {
     command_query: String,
     show_properties: bool,
     presentation_mode: bool,
+    /// F: every link on screen shows a two-letter hint; typing it follows the link.
+    link_hints: bool,
+    hint_typed: String,
+    hint_counter: usize,
     /// B or W in a presentation: a black or white screen over the page.
     presentation_blank: Option<Color32>,
     /// L in a presentation: a red dot follows the pointer.
@@ -481,6 +485,9 @@ impl DdPdfApp {
             command_query: String::new(),
             show_properties: false,
             presentation_mode: false,
+            link_hints: false,
+            hint_typed: String::new(),
+            hint_counter: 0,
             presentation_blank: None,
             presentation_laser: false,
             fullscreen_mode: false,
@@ -600,6 +607,7 @@ impl eframe::App for DdPdfApp {
         self.poll_worker(ctx);
         self.refresh_views();
         self.handle_input(ctx);
+        self.link_hint_keys(ctx);
         if self.applied_fullscreen_mode != Some(self.fullscreen_mode) {
             self.applied_fullscreen_mode = Some(self.fullscreen_mode);
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen_mode));

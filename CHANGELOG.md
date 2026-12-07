@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **File attachments on the page.** A file-attachment icon on a page can be clicked: a PDF opens as a new tab, any other file is saved where you choose (an Untrusted document asks for trust first, as for the panel). The Attachments panel has "Open in a tab" for embedded PDFs.
+- **Presentation controls.** In a presentation, B or W blanks the screen to black or white (a click or an arrow brings the page back), L shows a red dot that follows the pointer, and the page number is shown in the corner.
+- **Link hints.** F shows a two-letter hint over every link on screen; typing it follows the link (Esc cancels).
 - **Select a word or a line.** A double click on the text of a page selects the word under the pointer, a triple click the line; copy (Ctrl+C) then copies just that. Dragging a rectangle works as before.
 - **Extract text for a range of pages.** "Extract text from document" asks for the first and last page (all pages by default) before it asks where to save.
 - **Rename a favorite.** Right-click a favorite in the Favorites panel and choose Rename to give the page a name of your own.
