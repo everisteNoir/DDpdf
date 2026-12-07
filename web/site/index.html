@@ -36,7 +36,6 @@
   header a.icon:hover { background: var(--bar-hover); }
   header svg.fill { fill: currentColor; stroke: none; }
   #searchbtn { display: none; }
-  header img.logo { width: 28px; height: 28px; margin: 0 2px; }
   #welcome img { width: 96px; height: 96px; }
   #welcome a { color: var(--accent); }
   #welcome .get { display: inline-block; margin-top: 4px; padding: 8px 16px; border-radius: 8px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; }
@@ -59,6 +58,8 @@
   #pages { display: flex; flex-direction: column; align-items: safe center; gap: 12px; }
   .page { background: #fff; box-shadow: 0 1px 6px #0006; position: relative; overflow: hidden; }
   .page .inner { position: absolute; top: 0; }
+  /* Original colours: the white of the page is a soft grey, easier on the eyes. */
+  body.original .page canvas { mix-blend-mode: multiply; }
   .page canvas { display: block; width: 100%; height: 100%; }
   #results { position: absolute; right: 0; top: var(--top); bottom: 0; width: min(320px, 90vw); z-index: 2; background: #131316; color: #F4F4F5; border-left: 1px solid var(--line); box-shadow: -2px 0 8px #0008; overflow: auto; display: none; }
   #results.open { display: block; }
@@ -82,7 +83,6 @@
 </head>
 <body>
 <header id="header">
-  <img class="logo" src="logo.png" alt="DDpdf" width="28" height="28">
   <button id="open" class="primary" title="Open a PDF"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="lbl">Open PDF</span></button>
   <button id="save" title="Save a copy of this PDF" disabled><svg viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg></button>
   <input id="file" type="file" accept="application/pdf,.pdf" hidden>

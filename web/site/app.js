@@ -11,7 +11,7 @@ function call(type, data = {}, transfer = []) {
   });
 }
 
-const PAGE_BG = ['#ECECEF', '#0A0A0C', '#d9d3c0', '#000'];
+const PAGE_BG = ['#B9B9BE', '#0A0A0C', '#d9d3c0', '#000'];
 const settings = Object.assign({ mode: 1, zoom: 0 }, JSON.parse(localStorage.getItem('ddpdf-web') || '{}'));
 const save = () => localStorage.setItem('ddpdf-web', JSON.stringify(settings));
 
@@ -73,7 +73,8 @@ function invalidate() {
 function applyMode() {
   document.documentElement.style.setProperty('--canvas', PAGE_BG[settings.mode]);
   markMenu('modemenu', settings.mode);
-  pageEls.forEach((el) => (el.style.background = settings.mode ? PAGE_BG[settings.mode] : '#fff'));
+  document.body.classList.toggle('original', !settings.mode);
+  pageEls.forEach((el) => (el.style.background = settings.mode ? PAGE_BG[settings.mode] : '#EBEBEC'));
 }
 
 // ---- rendering (one request at a time, nearest to the viewport first) ----
