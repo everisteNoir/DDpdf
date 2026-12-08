@@ -180,11 +180,6 @@ impl DdPdfApp {
                         // short crimson line under the name.
                         let pill = tab_pill(rect, bar);
                         painter.add(squircle(pill, p.card, egui::Stroke::new(1.0_f32, p.stroke)));
-                        painter.hline(
-                            (pill.left() + 18.0)..=(pill.right() - 18.0),
-                            pill.bottom() - 3.0,
-                            egui::Stroke::new(2.0_f32, p.accent),
-                        );
                     } else if active {
                         let shape = egui::Rounding {
                             nw: if p.classic { 0.0 } else { 10.0 },
