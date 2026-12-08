@@ -186,6 +186,12 @@ impl DdPdfApp {
                         );
                     }
                 });
+                let scrolled = scroll_output.state.offset.y - self.last_continuous_scroll_offset.y;
+                if scrolled > 8.0 && scroll_output.state.offset.y > 48.0 {
+                    self.bars_hidden = true;
+                } else if scrolled < -8.0 || scroll_output.state.offset.y <= 48.0 {
+                    self.bars_hidden = false;
+                }
                 self.last_continuous_scroll_offset = scroll_output.state.offset;
                 self.last_continuous_rows = rows_now;
                 self.last_continuous_slot_width = slot_width;

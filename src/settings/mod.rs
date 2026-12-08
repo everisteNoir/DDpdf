@@ -94,6 +94,9 @@ pub struct AppSettings {
     /// Mentions such as "Theorem 2.3" are links to what they name, with a
     /// preview; the pages are read in the background to find them.
     pub reference_links: bool,
+    /// On a narrow window the toolbar slides away while reading down and comes
+    /// back when scrolling up.
+    pub auto_hide_bars: bool,
     /// The colour of the box around a link to the list of references, and of
     /// the box around any other link; and whether a link that has a colour of
     /// its own in the PDF keeps it.
@@ -300,6 +303,7 @@ impl Default for AppSettings {
             gutter_spacing: None,
             split_columns: false,
             reference_links: true,
+            auto_hide_bars: false,
             link_color_citation: [235, 185, 30],
             link_color_other: [225, 60, 50],
             link_use_pdf_colors: false,

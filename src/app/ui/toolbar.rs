@@ -6,10 +6,20 @@ use crate::app::*;
 pub(in crate::app) const TOOLBAR_HEIGHT: f32 = 48.0;
 /// Below this window width, Open and Settings show icons only.
 const COMPACT_WIDTH: f32 = 1100.0;
+/// Below this width the menus fold into one "Menu" button and Find is an icon.
+const NARROW_WIDTH: f32 = 720.0;
 
 impl DdPdfApp {
     pub(in crate::app) fn toolbar(&mut self, ctx: &egui::Context) {
         if self.presentation_mode {
+            return;
+        }
+        // On a narrow window, with the option on, the bar slides away while reading down.
+        if self.settings.auto_hide_bars
+            && self.bars_hidden
+            && !self.show_search
+            && ctx.screen_rect().width() < NARROW_WIDTH
+        {
             return;
         }
         let p = self.palette();
@@ -19,6 +29,10 @@ impl DdPdfApp {
             .frame(egui::Frame::none().fill(p.canvas))
             .show(ctx, |ui| {
                 let bar = ui.max_rect();
+                if bar.width() < NARROW_WIDTH {
+                    self.narrow_toolbar(ui, bar, ctx, &p);
+                    return;
+                }
                 let compact = bar.width() < COMPACT_WIDTH;
                 let pill_width = if self.show_search {
                     (bar.width() * 0.36).clamp(320.0, 480.0)
@@ -68,6 +82,57 @@ impl DdPdfApp {
                     });
                 });
             });
+    }
+
+    /// The toolbar of a narrow window: one Menu button, a Find icon and Settings.
+    /// Find, once open, takes the whole row.
+    fn narrow_toolbar(&mut self, ui: &mut egui::Ui, bar: Rect, ctx: &egui::Context, p: &Palette) {
+        let opened_now = self.show_search && !self.search_bar_was_open;
+        self.search_bar_was_open = self.show_search;
+        if self.show_search {
+            let field = Rect::from_center_size(bar.center(), Vec2::new(bar.width() - 16.0, 34.0));
+            self.search_field(ui, field, p, opened_now);
+            return;
+        }
+        let left = Rect::from_min_max(
+            egui::pos2(bar.left() + 8.0, bar.top()),
+            egui::pos2(bar.center().x, bar.bottom()),
+        );
+        let right = Rect::from_min_max(
+            egui::pos2(bar.center().x, bar.top()),
+            egui::pos2(bar.right() - 10.0, bar.bottom()),
+        );
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(left), |ui| {
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                egui::menu::bar(ui, |ui| {
+                    ui.menu_button("Menu", |ui| self.main_menus(ui, ctx));
+                });
+            });
+        });
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(right), |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let size = Vec2::new(34.0, 32.0);
+                if icon_button(
+                    ui,
+                    p,
+                    Icon::Settings,
+                    size,
+                    self.show_settings_window,
+                    "Settings",
+                )
+                .clicked()
+                {
+                    self.show_settings_window = !self.show_settings_window;
+                }
+                if icon_button(ui, p, Icon::Search, size, false, "Find (Ctrl+F)").clicked() {
+                    self.show_search = true;
+                }
+                if icon_button(ui, p, Icon::More, size, false, "Commands (Ctrl+K)").clicked() {
+                    self.show_command_palette = true;
+                }
+            });
+        });
     }
 
     fn main_menus(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {

@@ -223,6 +223,8 @@ pub struct DdPdfApp {
     search_pending: bool,
     show_goto_dialog: bool,
     show_export_dialog: bool,
+    /// The toolbar is out of the way: the last scroll went down (see `auto_hide_bars`).
+    bars_hidden: bool,
     /// An embedded PDF written to a temporary file, to open once it is there.
     pending_open_attachment: Option<PathBuf>,
     /// The view a word or line selection was asked for, until the worker answers.
@@ -432,6 +434,7 @@ impl DdPdfApp {
             search_pending: false,
             show_goto_dialog: false,
             show_export_dialog: false,
+            bars_hidden: false,
             pending_open_attachment: None,
             pending_unit_slot: None,
             renaming_favorite: None,

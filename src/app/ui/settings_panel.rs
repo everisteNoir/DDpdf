@@ -221,6 +221,12 @@ impl DdPdfApp {
                         changed |= ui.checkbox(&mut self.settings.facing_step_one, "Facing / Book view advances one page at a time").changed();
                         changed |= ui.checkbox(&mut self.settings.auto_rotate_wide_pages, "Automatically rotate landscape pages").changed();
                         changed |= ui.checkbox(&mut self.settings.mirror_pages, "Mirror pages").changed();
+                        changed |= ui
+                            .checkbox(
+                                &mut self.settings.auto_hide_bars,
+                                "On a narrow window, hide the toolbar while reading down",
+                            )
+                            .changed();
                         ui.horizontal(|ui| {
                             ui.label("Page layout");
                             egui::ComboBox::from_id_salt("ddpdf_default_layout")
