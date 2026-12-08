@@ -79,8 +79,17 @@ impl DdPdfApp {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         self.open_button(ui, &p);
-                        egui::menu::bar(ui, |ui| {
-                            ui.menu_button("Menu", |ui| self.main_menus(ui, ctx));
+                        // Enough room: File, View, Go To and Favorites sit on the bar.
+                        let inline_menus = ui.available_width() >= 62.0 + 250.0 + 220.0;
+                        let menus_width = if inline_menus { 250.0 } else { 60.0 };
+                        ui.allocate_ui(Vec2::new(menus_width, 32.0), |ui| {
+                            egui::menu::bar(ui, |ui| {
+                                if inline_menus {
+                                    self.main_menus(ui, ctx);
+                                } else {
+                                    ui.menu_button("Menu", |ui| self.main_menus(ui, ctx));
+                                }
+                            });
                         });
                         let room = (ui.available_width() - 4.0).max(0.0);
                         let wanted = if self.show_search { 420.0 } else { 300.0 };
