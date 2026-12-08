@@ -88,7 +88,7 @@ fn main() -> eframe::Result<()> {
     let viewport = eframe::egui::ViewportBuilder::default()
         .with_title("DDpdf — DarkDragon PDF")
         .with_inner_size([1240.0, 820.0])
-        .with_min_inner_size([760.0, 520.0])
+        .with_min_inner_size([420.0, 480.0])
         // DDpdf draws its own title row with tabs and window buttons.
         .with_decorations(false)
         .with_icon(Arc::new(icon_data));

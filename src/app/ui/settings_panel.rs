@@ -329,12 +329,17 @@ impl DdPdfApp {
         }
         self.show_settings_window = open;
 
+        let icon_changed = pending_icon.is_some() || restore_default_icon;
         if let Some(icon) = pending_icon {
             ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(Arc::new(icon))));
         } else if restore_default_icon {
             if let Some(icon) = load_embedded_icon(AppIconVariant::Crimson) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(Arc::new(icon))));
             }
+        }
+        if icon_changed {
+            // The title row and the start page show the chosen icon too.
+            self.refresh_logo(ctx);
         }
 
         if changed {

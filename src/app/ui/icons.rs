@@ -26,6 +26,8 @@ pub(in crate::app) enum Icon {
     ChevronDown,
     ChevronUp,
     More,
+    Sun,
+    Eclipse,
     Star,
     Paperclip,
     Signature,
@@ -198,6 +200,23 @@ pub(in crate::app) fn paint_icon(
         Icon::ChevronRight => poly(&[(9.5, 6.0), (15.5, 12.0), (9.5, 18.0)]),
         Icon::ChevronDown => poly(&[(6.0, 9.5), (12.0, 15.5), (18.0, 9.5)]),
         Icon::ChevronUp => poly(&[(6.0, 14.5), (12.0, 8.5), (18.0, 14.5)]),
+        Icon::Sun => {
+            // A plain sun: a ring and eight short rays.
+            painter.circle_stroke(c, 4.2 * s, stroke);
+            for k in 0..8 {
+                let angle = k as f32 * std::f32::consts::FRAC_PI_4;
+                let (dx, dy) = (angle.cos(), angle.sin());
+                line(
+                    (12.0 + 7.4 * dx, 12.0 + 7.4 * dy),
+                    (12.0 + 10.0 * dx, 12.0 + 10.0 * dy),
+                );
+            }
+        }
+        Icon::Eclipse => {
+            // A ring with a dark disc set inside it, like an eclipse.
+            painter.circle_stroke(c, 9.0 * s, stroke);
+            painter.circle_filled(c, 5.4 * s, color);
+        }
         Icon::More => {
             for x in [5.0, 12.0, 19.0] {
                 painter.circle_filled(p(x, 12.0), 1.7 * s, color);
@@ -411,6 +430,21 @@ fn paint_classic_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Co
         Icon::ChevronRight => poly(&[(10.0, 6.0), (16.0, 12.0), (10.0, 18.0)]),
         Icon::ChevronDown => poly(&[(6.0, 10.0), (12.0, 16.0), (18.0, 10.0)]),
         Icon::ChevronUp => poly(&[(6.0, 14.0), (12.0, 8.0), (18.0, 14.0)]),
+        Icon::Sun => {
+            painter.circle_stroke(center, 4.0 * scale, stroke);
+            for k in 0..8 {
+                let angle = k as f32 * std::f32::consts::FRAC_PI_4;
+                let (dx, dy) = (angle.cos(), angle.sin());
+                line(
+                    (12.0 + 7.0 * dx, 12.0 + 7.0 * dy),
+                    (12.0 + 10.0 * dx, 12.0 + 10.0 * dy),
+                );
+            }
+        }
+        Icon::Eclipse => {
+            painter.circle_stroke(center, 9.0 * scale, stroke);
+            painter.circle_filled(center, 5.0 * scale, color);
+        }
         Icon::More => {
             for x in [6.0, 12.0, 18.0] {
                 painter.rect_filled(

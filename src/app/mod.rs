@@ -576,6 +576,7 @@ impl DdPdfApp {
             }
         }
 
+        app.refresh_logo(&cc.egui_ctx);
         app.persist_session_snapshot();
         // Their tabs are in this window's snapshot now.
         if app.last_saved_session.is_some() {

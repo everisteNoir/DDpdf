@@ -23,14 +23,28 @@ impl DdPdfApp {
             return;
         }
         let p = self.palette();
+        let mut mode_button: Option<egui::Response> = None;
         egui::TopBottomPanel::top("main_toolbar")
             .exact_height(TOOLBAR_HEIGHT)
             .show_separator_line(false)
             .frame(egui::Frame::none().fill(p.canvas))
             .show(ctx, |ui| {
                 let bar = ui.max_rect();
+                // Modern: the controls sit on one rounded card, as on the web page.
+                let bar = if p.classic {
+                    bar
+                } else {
+                    let card = bar.shrink2(Vec2::new(8.0, 4.0));
+                    ui.painter().rect(
+                        card,
+                        p.control_rounding + 4.0,
+                        p.card,
+                        egui::Stroke::new(1.0_f32, p.stroke),
+                    );
+                    card
+                };
                 if bar.width() < NARROW_WIDTH {
-                    self.narrow_toolbar(ui, bar, ctx, &p);
+                    self.narrow_toolbar(ui, bar, ctx, &p, &mut mode_button);
                     return;
                 }
                 let compact = bar.width() < COMPACT_WIDTH;
@@ -66,7 +80,7 @@ impl DdPdfApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         // "+" in the tab row, File > Open and Ctrl+O open documents,
-                        // so the toolbar keeps only the settings button.
+                        // so the toolbar keeps the colour mode and settings buttons.
                         if icon_button(
                             ui,
                             &p,
@@ -79,14 +93,56 @@ impl DdPdfApp {
                         {
                             self.show_settings_window = !self.show_settings_window;
                         }
+                        mode_button = Some(self.colour_mode_button(ui, &p));
                     });
                 });
             });
+        if let Some(button) = mode_button {
+            self.appearance_panel(ctx, &p, button);
+        } else {
+            self.appearance_open = false;
+        }
+    }
+
+    /// The colour-mode button: a sun while the page is shown light, an eclipse
+    /// (a ring with a dark disc in it) while it is shown dark. Opens the
+    /// appearance panel.
+    fn colour_mode_button(&mut self, ui: &mut egui::Ui, p: &Palette) -> egui::Response {
+        let dark = match self.settings.color_mode {
+            ColorMode::SmartDark | ColorMode::FullInvert => true,
+            ColorMode::Original | ColorMode::WarmPaper => false,
+            ColorMode::Custom => {
+                let [r, g, b] = self.settings.custom_background_rgb;
+                0.3 * f32::from(r) + 0.59 * f32::from(g) + 0.11 * f32::from(b) < 128.0
+            }
+        };
+        let response = icon_button(
+            ui,
+            p,
+            if dark { Icon::Eclipse } else { Icon::Sun },
+            Vec2::new(34.0, 32.0),
+            self.appearance_open,
+            &format!(
+                "Page colours: {} (display only, the PDF is not changed)",
+                self.settings.color_mode.label()
+            ),
+        );
+        if response.clicked() {
+            self.appearance_open = !self.appearance_open;
+        }
+        response
     }
 
     /// The toolbar of a narrow window: one Menu button, a Find icon and Settings.
     /// Find, once open, takes the whole row.
-    fn narrow_toolbar(&mut self, ui: &mut egui::Ui, bar: Rect, ctx: &egui::Context, p: &Palette) {
+    fn narrow_toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        bar: Rect,
+        ctx: &egui::Context,
+        p: &Palette,
+        mode_button: &mut Option<egui::Response>,
+    ) {
         let opened_now = self.show_search && !self.search_bar_was_open;
         self.search_bar_was_open = self.show_search;
         if self.show_search {
@@ -125,6 +181,7 @@ impl DdPdfApp {
                 {
                     self.show_settings_window = !self.show_settings_window;
                 }
+                *mode_button = Some(self.colour_mode_button(ui, p));
                 if icon_button(ui, p, Icon::Search, size, false, "Find (Ctrl+F)").clicked() {
                     self.show_search = true;
                 }
