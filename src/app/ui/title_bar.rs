@@ -146,7 +146,13 @@ impl DdPdfApp {
                 );
 
                 let mut x = tabs_left;
-                let tab_top = bar.bottom() - TAB_HEIGHT;
+                // Classic tabs sit on the bar's bottom edge; Modern tabs are pills
+                // centred in the bar, so the name is centred in the pill.
+                let tab_top = if p.classic {
+                    bar.bottom() - TAB_HEIGHT
+                } else {
+                    bar.center().y - TAB_HEIGHT / 2.0
+                };
                 for index in shown.iter().copied() {
                     let rect = Rect::from_min_size(
                         egui::pos2(x, tab_top),
