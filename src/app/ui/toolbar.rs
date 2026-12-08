@@ -59,16 +59,19 @@ impl DdPdfApp {
                         egui::Stroke::new(1.0_f32, p.stroke),
                     );
                 }
-                // The right group: page controls (when the bar hosts the dock),
-                // then the colour-mode and Settings buttons.
-                let right_width = 96.0
+                // As on the web page: Open and the menus on the left; on the
+                // right Find, Commands, colour mode, page box, zoom and Settings.
+                let search_width = if self.show_search { 400.0 } else { 210.0 };
+                let right_width = search_width
+                    + 34.0 * 3.0
+                    + 40.0
                     + if hosts_dock {
-                        400.0 + if compact { 0.0 } else { 120.0 }
+                        150.0 + 230.0 + 30.0
                     } else {
                         0.0
                     };
                 let right = Rect::from_min_max(
-                    egui::pos2(bar.right() - right_width, bar.top()),
+                    egui::pos2(bar.right() - right_width - 12.0, bar.top()),
                     egui::pos2(bar.right() - 10.0, bar.bottom()),
                 );
                 let left = Rect::from_min_max(
@@ -77,10 +80,9 @@ impl DdPdfApp {
                 );
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(left), |ui| {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        self.open_button(ui, &p);
+                        ui.spacing_mut().item_spacing.x = 6.0;
                         // Enough room: File, View, Go To and Favorites sit on the bar.
-                        let inline_menus = ui.available_width() >= 62.0 + 250.0 + 220.0;
+                        let inline_menus = ui.available_width() >= 250.0 + 120.0;
                         let menus_width = if inline_menus { 250.0 } else { 60.0 };
                         ui.allocate_ui(Vec2::new(menus_width, 32.0), |ui| {
                             egui::menu::bar(ui, |ui| {
@@ -91,44 +93,45 @@ impl DdPdfApp {
                                 }
                             });
                         });
-                        let room = (ui.available_width() - 4.0).max(0.0);
-                        let wanted = if self.show_search { 420.0 } else { 300.0 };
-                        let width = room.min(wanted);
-                        if width >= 150.0 {
-                            let (pill, _) = ui
-                                .allocate_exact_size(Vec2::new(width, 34.0), egui::Sense::hover());
-                            self.search_pill(ui, pill, &p, compact);
+                        if hosts_dock && ui.available_width() >= 60.0 + 120.0 {
+                            self.dock_tools(ui, &p);
                         }
                     });
                 });
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(right), |ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let (pill, _) = ui.allocate_exact_size(
+                            Vec2::new(search_width, 34.0),
+                            egui::Sense::hover(),
+                        );
+                        self.search_pill(ui, pill, &p, true);
+                        let size = Vec2::new(34.0, 32.0);
+                        if icon_button(ui, &p, Icon::More, size, false, "Commands (Ctrl+K)")
+                            .clicked()
+                        {
+                            self.show_command_palette = true;
+                        }
+                        divider(ui, &p, 20.0);
+                        mode_button = Some(self.colour_mode_button(ui, &p));
+                        if hosts_dock {
+                            divider(ui, &p, 20.0);
+                            self.dock_pages(ui, &p, compact);
+                            divider(ui, &p, 20.0);
+                            self.dock_zoom(ui, &p, false);
+                        }
+                        divider(ui, &p, 20.0);
                         if icon_button(
                             ui,
                             &p,
                             Icon::Settings,
-                            Vec2::new(34.0, 32.0),
+                            size,
                             self.show_settings_window,
                             "Settings",
                         )
                         .clicked()
                         {
                             self.show_settings_window = !self.show_settings_window;
-                        }
-                        mode_button = Some(self.colour_mode_button(ui, &p));
-                        if hosts_dock {
-                            divider(ui, &p, 22.0);
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 4.0;
-                                if !compact {
-                                    self.dock_tools(ui, &p);
-                                    divider(ui, &p, 22.0);
-                                }
-                                self.dock_pages(ui, &p, compact);
-                                divider(ui, &p, 22.0);
-                                self.dock_zoom(ui, &p, false);
-                            });
                         }
                     });
                 });
@@ -147,32 +150,6 @@ impl DdPdfApp {
             && !self.presentation_mode
             && !self.dock_in_sidebar()
             && width >= DOCK_IN_TOOLBAR_WIDTH
-    }
-
-    /// The primary button, as on the web page: opens a document.
-    fn open_button(&mut self, ui: &mut egui::Ui, p: &Palette) {
-        let (rect, response) = ui.allocate_exact_size(Vec2::new(62.0, 32.0), egui::Sense::click());
-        let fill = if response.is_pointer_button_down_on() || response.hovered() {
-            p.accent.gamma_multiply(0.85)
-        } else {
-            p.accent
-        };
-        ui.painter()
-            .rect_filled(rect, if p.classic { 0.0 } else { p.control_rounding }, fill);
-        ui.painter().text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "Open",
-            text_font(p, 13.0),
-            Color32::WHITE,
-        );
-        let hint = shortcut_hint(&self.settings.shortcuts, ShortcutAction::Open);
-        if response
-            .on_hover_text(format!("Open a PDF · {hint}"))
-            .clicked()
-        {
-            self.open_dialog();
-        }
     }
 
     /// The colour-mode button: a sun while the page is shown light, an eclipse
@@ -232,7 +209,6 @@ impl DdPdfApp {
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(left), |ui| {
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                self.open_button(ui, p);
                 egui::menu::bar(ui, |ui| {
                     ui.menu_button("Menu", |ui| self.main_menus(ui, ctx));
                 });
@@ -615,7 +591,7 @@ impl DdPdfApp {
         let painter = ui.painter();
         painter.rect(
             rect,
-            if p.classic { 0.0 } else { 10.0 },
+            if p.classic { 0.0 } else { 8.0 },
             if p.classic {
                 if response.hovered() {
                     p.hover
@@ -658,7 +634,7 @@ impl DdPdfApp {
             };
         let commands_start;
         if compact || rect.width() < 330.0 {
-            push(&mut job, "Find  ", text_font.clone(), p.text_muted);
+            push(&mut job, "Search text  ", text_font.clone(), p.text_muted);
             push(&mut job, &find_hint, compact_font(p, 11.5), p.text_muted);
             commands_start = None;
         } else {
