@@ -149,8 +149,8 @@ impl DdPdfApp {
             && width >= DOCK_IN_TOOLBAR_WIDTH
     }
 
-    /// The colour-mode button: a sun while the page is shown dark, a ring with
-    /// a filled disc in it while it is shown light. Opens the
+    /// The colour-mode button: a sun while the page is shown dark, the same sun
+    /// with its disc filled in while it is shown light. Opens the
     /// appearance panel.
     fn colour_mode_button(&mut self, ui: &mut egui::Ui, p: &Palette) -> egui::Response {
         let dark = match self.settings.color_mode {
@@ -164,7 +164,7 @@ impl DdPdfApp {
         let response = icon_button(
             ui,
             p,
-            if dark { Icon::Sun } else { Icon::Eclipse },
+            if dark { Icon::Sun } else { Icon::SunFilled },
             Vec2::new(34.0, 32.0),
             self.appearance_open,
             &format!(

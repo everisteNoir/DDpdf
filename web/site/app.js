@@ -12,7 +12,7 @@ function call(type, data = {}, transfer = []) {
 }
 
 const SUN = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1"/></svg>';
-const ECLIPSE = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.5"/><circle cx="12" cy="12" r="6.4" fill="currentColor"/></svg>';
+const SUN_FILLED = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" fill="currentColor"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1"/></svg>';
 const PAGE_BG = ['#B9B9BE', '#0A0A0C', '#d9d3c0', '#000'];
 const settings = Object.assign({ mode: 1, zoom: 0 }, JSON.parse(localStorage.getItem('ddpdf-web') || '{}'));
 const save = () => localStorage.setItem('ddpdf-web', JSON.stringify(settings));
@@ -131,8 +131,8 @@ function applyMode() {
   // Dark text on the light grounds (Original, Warm paper), the soft grey on the dark ones.
   document.documentElement.style.setProperty('--ink', settings.mode === 0 || settings.mode === 2 ? '#27272A' : '#A1A1AA');
   markMenu('modemenu', settings.mode);
-  // A plain sun while the page is shown light, an eclipse (a ring with a dark disc) while dark.
-  $('modebtn').innerHTML = settings.mode === 1 || settings.mode === 3 ? SUN : ECLIPSE;
+  // A sun with rays: hollow centre while the page is shown dark, filled centre while light.
+  $('modebtn').innerHTML = settings.mode === 1 || settings.mode === 3 ? SUN : SUN_FILLED;
   pageEls.forEach((el) => (el.style.background = settings.mode ? PAGE_BG[settings.mode] : '#fff'));
 }
 

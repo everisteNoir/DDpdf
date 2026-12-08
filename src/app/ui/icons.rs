@@ -27,7 +27,7 @@ pub(in crate::app) enum Icon {
     ChevronUp,
     More,
     Sun,
-    Eclipse,
+    SunFilled,
     File,
     Eye,
     Menu,
@@ -217,10 +217,17 @@ pub(in crate::app) fn paint_icon(
                 );
             }
         }
-        Icon::Eclipse => {
-            // A ring with a dark disc set inside it, like an eclipse.
-            painter.circle_stroke(c, 10.5 * s, stroke);
-            painter.circle_filled(c, 6.4 * s, color);
+        Icon::SunFilled => {
+            // The same sun with its disc filled in.
+            painter.circle_filled(c, 5.0 * s, color);
+            for k in 0..8 {
+                let angle = k as f32 * std::f32::consts::FRAC_PI_4;
+                let (dx, dy) = (angle.cos(), angle.sin());
+                line(
+                    (12.0 + 8.0 * dx, 12.0 + 8.0 * dy),
+                    (12.0 + 11.2 * dx, 12.0 + 11.2 * dy),
+                );
+            }
         }
         Icon::File => {
             poly(&[
@@ -500,9 +507,16 @@ fn paint_classic_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Co
                 );
             }
         }
-        Icon::Eclipse => {
-            painter.circle_stroke(center, 10.5 * scale, stroke);
-            painter.circle_filled(center, 6.4 * scale, color);
+        Icon::SunFilled => {
+            painter.circle_filled(center, 5.0 * scale, color);
+            for k in 0..8 {
+                let angle = k as f32 * std::f32::consts::FRAC_PI_4;
+                let (dx, dy) = (angle.cos(), angle.sin());
+                line(
+                    (12.0 + 8.0 * dx, 12.0 + 8.0 * dy),
+                    (12.0 + 11.2 * dx, 12.0 + 11.2 * dy),
+                );
+            }
         }
         Icon::File => {
             poly(&[
