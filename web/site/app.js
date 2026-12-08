@@ -242,6 +242,12 @@ async function openBytes(bytes, name) {
   labels = reply.labels || [];
   attachments = reply.attachments || [];
   tocLoaded = false;
+  renamingFav = -1;
+  peekCache.clear();
+  hidePeek();
+  $('tfrom').value = '1';
+  $('tto').value = String(reply.pages);
+  renderFavs();
   closeDrawer();
   $('tocbtn').disabled = false;
   $('goto').value = pageLabel(0);
@@ -499,7 +505,9 @@ async function ensureLinks(page) {
     } else {
       a.href = '#';
       a.title = `Page ${link.p + 1}`;
-      a.onclick = (e) => { e.preventDefault(); followLink(link.p, link.t); };
+      a.onclick = (e) => { e.preventDefault(); hidePeek(); followLink(link.p, link.t); };
+      a.onmouseenter = () => showPeek(a, link.p, link.t);
+      a.onmouseleave = hidePeek;
     }
     layer.appendChild(a);
   }
@@ -726,7 +734,8 @@ let tocLoaded = false;
 function closeDrawer() { $('drawer').classList.remove('open'); }
 async function fillDrawer() {
   tocLoaded = true;
-  const { outline } = await call('outline');
+  const { outline: raw } = await call('outline');
+  const outline = tidyTitles(raw);
   const toc = $('toc');
   toc.replaceChildren();
   if (!outline.length) {
@@ -781,3 +790,192 @@ $('pages').addEventListener('mousedown', (e) => {
   selection.removeAllRanges();
   selection.addRange(range);
 });
+
+// ---- link hints (F), a peek at where an internal link goes ----------------------
+// F puts a two-letter hint on every link on screen; typing it follows the link.
+let hinting = false;
+let typedHint = '';
+const hintLabel = (n) => String.fromCharCode(97 + Math.floor(n / 26) % 26) + String.fromCharCode(97 + (n % 26));
+function endHints() {
+  document.querySelectorAll('.links a .hint').forEach((badge) => badge.remove());
+  hinting = false;
+  typedHint = '';
+}
+function startHints() {
+  const view = $('scroll').getBoundingClientRect();
+  const shown = [...document.querySelectorAll('.links a')].filter((a) => {
+    const r = a.getBoundingClientRect();
+    return r.width > 0 && r.bottom > view.top + TOP && r.top < view.bottom && r.right > view.left && r.left < view.right;
+  });
+  if (!shown.length) { $('status').textContent = 'No links on screen'; return; }
+  shown.forEach((a, i) => {
+    const badge = document.createElement('span');
+    badge.className = 'hint';
+    badge.textContent = hintLabel(i);
+    a.appendChild(badge);
+  });
+  hinting = true;
+  $('status').textContent = 'Type the letters of a link, Esc to cancel';
+}
+addEventListener('keydown', (e) => {
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+  if (hinting) {
+    e.preventDefault();
+    if (e.key === 'Escape') return endHints();
+    if (!/^[a-z]$/i.test(e.key)) return;
+    typedHint += e.key.toLowerCase();
+    document.querySelectorAll('.links a .hint').forEach((badge) => {
+      badge.style.display = badge.textContent.startsWith(typedHint) ? '' : 'none';
+    });
+    if (typedHint.length === 2) {
+      const badge = [...document.querySelectorAll('.links a .hint')].find((b) => b.textContent === typedHint);
+      const target = badge && badge.parentNode;
+      endHints();
+      if (target) target.click();
+    }
+  } else if (e.key === 'f' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey && pageEls.length) {
+    e.preventDefault();
+    startHints();
+  }
+});
+
+const peekCache = new Map(); // "page:mode" -> canvas of the whole page, kept for a few links
+let peekTimer = 0;
+let peekFor = 0;
+function hidePeek() {
+  clearTimeout(peekTimer);
+  peekFor++;
+  $('peek').hidden = true;
+}
+function showPeek(anchor, page, top) {
+  clearTimeout(peekTimer);
+  const token = ++peekFor;
+  peekTimer = setTimeout(async () => {
+    const key = `${page}:${settings.mode}`;
+    let whole = peekCache.get(key);
+    if (!whole) {
+      const reply = await call('render', { page, width: 520, mode: settings.mode });
+      if (!reply.pixels) return;
+      whole = document.createElement('canvas');
+      whole.width = reply.width;
+      whole.height = reply.pixels.byteLength / 4 / reply.width;
+      whole.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(reply.pixels), reply.width), 0, 0);
+      peekCache.set(key, whole);
+      if (peekCache.size > 12) peekCache.delete(peekCache.keys().next().value);
+    }
+    if (token !== peekFor) return;
+    // Where the link lands, with a little above it; the page top when it says nothing.
+    const from = Math.max(0, Math.min(whole.height - 220, (top === undefined ? 0 : top * whole.height) - 24));
+    const height = Math.min(220, whole.height - from);
+    const canvas = $('peek').firstChild;
+    canvas.width = whole.width;
+    canvas.height = height;
+    canvas.getContext('2d').drawImage(whole, 0, from, whole.width, height, 0, 0, whole.width, height);
+    const box = $('peek');
+    box.hidden = false;
+    const r = anchor.getBoundingClientRect();
+    const w = box.offsetWidth;
+    const h = box.offsetHeight;
+    box.style.left = `${Math.max(4, Math.min(innerWidth - w - 4, r.left))}px`;
+    box.style.top = `${r.bottom + h + 8 < innerHeight ? r.bottom + 6 : Math.max(4, r.top - h - 6)}px`;
+  }, 350);
+}
+
+// ---- favorites (kept in this browser, for this file) ----------------------------
+const FAV_KEY = 'ddpdf-web-fav';
+const fileKey = () => (saved ? `${saved.name}:${saved.blob.size}` : '');
+const readFavs = () => { try { return JSON.parse(localStorage.getItem(FAV_KEY) || '{}'); } catch { return {}; } };
+const favList = () => readFavs()[fileKey()] || [];
+function writeFavs(list) {
+  const all = readFavs();
+  if (list.length) all[fileKey()] = list; else delete all[fileKey()];
+  localStorage.setItem(FAV_KEY, JSON.stringify(all));
+  renderFavs();
+}
+let renamingFav = -1;
+function renderFavs() {
+  const box = $('favs');
+  box.replaceChildren();
+  const list = favList();
+  if (!list.length) {
+    const none = document.createElement('div');
+    none.className = 'none';
+    none.textContent = 'No favorites yet.';
+    box.appendChild(none);
+  }
+  list.forEach((fav, i) => {
+    const row = document.createElement('div');
+    row.className = 'fav';
+    if (renamingFav === i) {
+      const input = document.createElement('input');
+      input.value = fav.name;
+      input.maxLength = 120;
+      const done = (keep) => {
+        renamingFav = -1;
+        const name = input.value.trim();
+        if (keep && name) { list[i] = { ...fav, name }; writeFavs(list); } else renderFavs();
+      };
+      input.onkeydown = (e) => { if (e.key === 'Enter') done(true); else if (e.key === 'Escape') done(false); };
+      input.onblur = () => done(true);
+      row.appendChild(input);
+      box.appendChild(row);
+      input.focus();
+      input.select();
+      return;
+    }
+    const go = document.createElement('button');
+    go.textContent = fav.name;
+    go.onclick = () => { goTo(fav.page); if (innerWidth <= 640) closeDrawer(); };
+    const rename = document.createElement('button');
+    rename.textContent = 'Rename';
+    rename.onclick = () => { renamingFav = i; renderFavs(); };
+    const remove = document.createElement('button');
+    remove.textContent = '×';
+    remove.title = 'Remove';
+    remove.onclick = () => { list.splice(i, 1); writeFavs(list); };
+    row.append(go, rename, remove);
+    box.appendChild(row);
+  });
+}
+$('favadd').onclick = () => {
+  if (!saved) return;
+  const page = currentPage();
+  const list = favList();
+  if (!list.some((fav) => fav.page === page)) list.push({ page, name: `Page ${pageLabel(page)}` });
+  writeFavs(list);
+};
+
+// ---- the text of a range of pages, saved as a .txt -----------------------------
+$('textform').onsubmit = async (e) => {
+  e.preventDefault();
+  if (!saved) return;
+  const total = pageEls.length;
+  const a = parseInt($('tfrom').value, 10) || 1;
+  const b = parseInt($('tto').value, 10) || total;
+  const from = Math.min(a, b);
+  const to = Math.max(a, b);
+  if (from < 1 || to > total) { $('status').textContent = `Pages are 1 to ${total}`; return; }
+  $('status').textContent = 'Reading the text…';
+  const { text } = await call('text', { from: from - 1, to: to - 1 });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+  link.download = `${saved.name.replace(/\.pdf$/i, '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 100)}-pages-${from}-${to}.txt`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  $('status').textContent = '';
+};
+
+// Some files store damaged bookmark text: the dash of "Cayley–Hamilton" kept only
+// as replacement characters, or a section sign that became "to" ("to12. Rings").
+// A run of replacement characters between letters is shown as a dash, other
+// replacement characters are dropped, and a leading "to" before a section number
+// is dropped when several bookmarks of the file have it. The text is shown in the
+// page's own system font, so nothing depends on a font being present.
+function tidyTitles(entries) {
+  const damaged = entries.filter((entry) => /^to\d+\./.test(entry.t)).length >= 3;
+  return entries.map((entry) => {
+    let title = entry.t.replace(/(?<=[\p{L}\p{N}])�+(?=[\p{L}\p{N}])/gu, '–').replace(/�+/g, '');
+    if (damaged) title = title.replace(/^to(?=\d+\.)/, '');
+    return { ...entry, t: title.trim() || entry.t };
+  });
+}
