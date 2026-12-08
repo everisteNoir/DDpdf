@@ -2,6 +2,7 @@
 //! chosen view: thumbnails, outline, favorites, search results, attachments
 //! and signatures. The first rail button collapses the card to the rail.
 
+use super::settings_panel::width_grip;
 use crate::app::*;
 
 /// Width of the icon rail.
@@ -45,7 +46,9 @@ impl DdPdfApp {
         } else if self.settings.sidebar_mode == SidebarMode::Thumbnails {
             self.thumbnail_cell().x + THUMBNAIL_FRAME + 2.0 * THUMBNAIL_SIDE_MARGIN
         } else {
-            TEXT_PANEL_WIDTH
+            self.settings
+                .sidebar_panel_width
+                .clamp(TEXT_PANEL_WIDTH, 520.0)
         };
         // Rail, a 1 px divider and the panel, inside a 1 px card border.
         let content_width = RAIL_WIDTH + if expanded { 1.0 + panel_width } else { 0.0 };
@@ -108,6 +111,13 @@ impl DdPdfApp {
                             SidebarMode::Notes => self.notes_sidebar(ui),
                         }
                     });
+                }
+                if expanded && self.settings.sidebar_mode != SidebarMode::Thumbnails {
+                    let grow = width_grip(ui, "sidebar_width_grip", card, &p);
+                    if grow != 0.0 {
+                        self.settings.sidebar_panel_width =
+                            (panel_width + grow).clamp(TEXT_PANEL_WIDTH, 520.0);
+                    }
                 }
                 ui.allocate_rect(card, egui::Sense::hover());
             });

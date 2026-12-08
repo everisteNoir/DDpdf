@@ -144,12 +144,14 @@ impl DdPdfApp {
         let size = Vec2::new(32.0, 30.0);
         let (tray, _) =
             ui.allocate_exact_size(Vec2::new(size.x * 3.0 + 10.0, 36.0), egui::Sense::hover());
-        ui.painter().rect(
-            tray,
-            if p.classic { p.control_rounding } else { 12.0 },
-            p.field,
-            egui::Stroke::new(1.0_f32, p.stroke),
-        );
+        if p.classic {
+            ui.painter().rect(
+                tray,
+                p.control_rounding,
+                p.field,
+                egui::Stroke::new(1.0_f32, p.stroke),
+            );
+        }
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(tray.shrink(3.0)), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.horizontal_centered(|ui| {
@@ -240,13 +242,6 @@ impl DdPdfApp {
             self.set_manual_zoom(self.settings.zoom / 1.15);
         }
         let fitting = self.settings.fit_width || self.settings.fit_page || self.settings.fit_height;
-        if !fitting {
-            ui.label(
-                egui::RichText::new(format!("{:.0}%", self.settings.zoom * 100.0))
-                    .font(compact_font(p, 13.0))
-                    .color(p.text),
-            );
-        }
         if icon_button(ui, p, Icon::Plus, size, false, "Zoom in").clicked() {
             self.set_manual_zoom(self.settings.zoom * 1.15);
         }
@@ -257,8 +252,12 @@ impl DdPdfApp {
             hint(ShortcutAction::FitContent),
             hint(ShortcutAction::FitHeight),
         );
-        let button =
-            chevron_button(ui, p, self.zoom_mode_label()).on_hover_text("Fit and zoom presets");
+        let zoom_label = if fitting {
+            self.zoom_mode_label().to_owned()
+        } else {
+            format!("{:.0}%", self.settings.zoom * 100.0)
+        };
+        let button = chevron_button(ui, p, &zoom_label).on_hover_text("Fit and zoom presets");
         let popup_id = egui::Id::new("dock_zoom_menu");
         if button.clicked() {
             ui.memory_mut(|memory| memory.toggle_popup(popup_id));

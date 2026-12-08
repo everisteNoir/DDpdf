@@ -26,7 +26,11 @@ impl DdPdfApp {
 
         let gap = 12.0;
         let slack = 4.0;
-        let card_width = SETTINGS_NAV_WIDTH + 1.0 + SETTINGS_CONTENT_WIDTH + 2.0;
+        let content_width = self
+            .settings
+            .settings_panel_width
+            .clamp(SETTINGS_CONTENT_WIDTH, 900.0);
+        let card_width = SETTINGS_NAV_WIDTH + 1.0 + content_width + 2.0;
         egui::SidePanel::left("settings_panel")
             .exact_width(gap + card_width + slack)
             .resizable(false)
@@ -85,7 +89,7 @@ impl DdPdfApp {
                 let content = Rect::from_min_max(egui::pos2(nav.right() + 1.0, area.top()), area.max)
                     .shrink2(Vec2::new(16.0, 14.0));
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(content), |ui| {
-                egui::ScrollArea::vertical().id_salt("settings_panel_scroll").auto_shrink([false, false]).show(ui, |ui| match self.settings_section {
+                egui::ScrollArea::both().id_salt("settings_panel_scroll").auto_shrink([false, false]).show(ui, |ui| match self.settings_section {
                     SettingsSection::General => {
                         ui.heading("General");
                         ui.label("Application behaviour and accessibility.");
@@ -321,6 +325,11 @@ impl DdPdfApp {
                     }
                 });
                 });
+                let grow = width_grip(ui, "settings_width_grip", card, &p);
+                if grow != 0.0 {
+                    self.settings.settings_panel_width = (content_width + grow).clamp(SETTINGS_CONTENT_WIDTH, 900.0);
+                    changed = true;
+                }
                 ui.allocate_rect(card, egui::Sense::hover());
             });
 
@@ -407,4 +416,29 @@ fn settings_nav_item(
         if selected { p.text } else { p.text_soft },
     );
     response
+}
+
+/// A thin drag handle on the right edge of a left-hand card; returns how far
+/// it was dragged this frame (0 when idle).
+pub(in crate::app) fn width_grip(ui: &mut egui::Ui, id: &str, card: Rect, p: &Palette) -> f32 {
+    let grip = Rect::from_center_size(
+        egui::pos2(card.right(), card.center().y),
+        Vec2::new(8.0, card.height() - 24.0),
+    );
+    let response = ui
+        .interact(grip, egui::Id::new(id), egui::Sense::drag())
+        .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+        .on_hover_text("Drag to change the width");
+    if response.hovered() || response.dragged() {
+        ui.painter().rect_filled(
+            Rect::from_center_size(grip.center(), Vec2::new(3.0, 40.0)),
+            2.0,
+            p.accent,
+        );
+    }
+    if response.dragged() {
+        response.drag_delta().x
+    } else {
+        0.0
+    }
 }

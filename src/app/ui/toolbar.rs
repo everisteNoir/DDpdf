@@ -66,7 +66,7 @@ impl DdPdfApp {
                     + 34.0 * 3.0
                     + 40.0
                     + if hosts_dock {
-                        150.0 + 230.0 + 30.0
+                        150.0 + 170.0 + 30.0
                     } else {
                         0.0
                     };
@@ -601,16 +601,20 @@ impl DdPdfApp {
             } else if response.hovered() {
                 p.raised
             } else {
-                p.card
+                p.field
             },
-            egui::Stroke::new(
-                1.0_f32,
-                if response.hovered() {
-                    p.stroke_strong
-                } else {
-                    p.stroke
-                },
-            ),
+            if p.classic {
+                egui::Stroke::new(
+                    1.0_f32,
+                    if response.hovered() {
+                        p.stroke_strong
+                    } else {
+                        p.stroke
+                    },
+                )
+            } else {
+                egui::Stroke::NONE
+            },
         );
         let icon_rect = Rect::from_center_size(
             egui::pos2(rect.left() + 20.0, rect.center().y),
