@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The window's toolbar now follows the web reader: one rounded bar with a crimson Open button, a Menu button, Find, and on a wide window the tools, page box and zoom that used to float at the bottom, then the sun/eclipse colour-mode button and Settings. Below 940 px the controls float at the bottom as before.
 - **Interface in the style of the web reader.** The colour-mode control is now an icon in the toolbar (it was a text button in the dock, out of sight when the dock sits in the sidebar): a plain sun while the page is shown light (Original, Warm paper), and an eclipse, a ring with a dark disc in it, while it is shown dark (Smart dark, Full invert); it opens the same panel. The web reader uses the same two icons. In the Modern style the toolbar controls sit on one rounded card, as on the web page; Classic Respect keeps its flat bar and has the icons in its own drawing.
 - **Fix: the application icon chosen in Settings now shows.** It only changed the window icon, which a window with its own title row never shows, so nothing seemed to happen; the logo in the title row and on the start page now follows the chosen icon (a built-in one or an imported file).
 - **Fix: the narrow-window toolbar can be reached.** The window could not be made narrower than 760 px while the narrow layout starts below 720 px; the smallest window is now 420 × 480.

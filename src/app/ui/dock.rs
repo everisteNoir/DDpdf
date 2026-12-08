@@ -43,7 +43,10 @@ impl DdPdfApp {
     }
 
     pub(in crate::app) fn reading_dock(&mut self, ctx: &egui::Context, viewport: Rect) {
-        if self.page_count == 0 || self.dock_in_sidebar() {
+        if self.page_count == 0
+            || self.dock_in_sidebar()
+            || self.toolbar_hosts_dock(ctx.screen_rect().width())
+        {
             return;
         }
         let p = self.palette();
@@ -100,7 +103,7 @@ impl DdPdfApp {
                         self.dock_pages(ui, &p, compact);
                         if !compact {
                             divider(ui, &p, 22.0);
-                            self.dock_zoom(ui, &p);
+                            self.dock_zoom(ui, &p, true);
                         }
                         if !self.presentation_mode {
                             divider(ui, &p, 22.0);
@@ -135,7 +138,7 @@ impl DdPdfApp {
     }
 
     /// Pointer tools as a switch: select text, drag to pan, or hold to magnify.
-    fn dock_tools(&mut self, ui: &mut egui::Ui, p: &Palette) {
+    pub(in crate::app) fn dock_tools(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let hand_hint = shortcut_hint(&self.settings.shortcuts, ShortcutAction::ToggleHandTool);
         let lens_hint = shortcut_hint(&self.settings.shortcuts, ShortcutAction::ToggleMagnifier);
         let size = Vec2::new(32.0, 30.0);
@@ -172,7 +175,7 @@ impl DdPdfApp {
         });
     }
 
-    fn dock_pages(&mut self, ui: &mut egui::Ui, p: &Palette, compact: bool) {
+    pub(in crate::app) fn dock_pages(&mut self, ui: &mut egui::Ui, p: &Palette, compact: bool) {
         let size = Vec2::new(28.0, 32.0);
         let can_go_back = self.current_slot() > 0;
         let can_go_forward = self.current_slot() + 1 < self.slot_count();
@@ -231,7 +234,7 @@ impl DdPdfApp {
         }
     }
 
-    fn dock_zoom(&mut self, ui: &mut egui::Ui, p: &Palette) {
+    pub(in crate::app) fn dock_zoom(&mut self, ui: &mut egui::Ui, p: &Palette, above: bool) {
         let size = Vec2::new(28.0, 32.0);
         if icon_button(ui, p, Icon::Minus, size, false, "Zoom out").clicked() {
             self.set_manual_zoom(self.settings.zoom / 1.15);
@@ -264,7 +267,11 @@ impl DdPdfApp {
             ui,
             popup_id,
             &button,
-            egui::AboveOrBelow::Above,
+            if above {
+                egui::AboveOrBelow::Above
+            } else {
+                egui::AboveOrBelow::Below
+            },
             egui::PopupCloseBehavior::CloseOnClick,
             |ui| {
                 ui.set_min_width(190.0);
