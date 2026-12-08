@@ -65,9 +65,7 @@ impl DdPdfApp {
                 // The group's width as laid out last frame, so Settings sits
                 // against the bar's right edge.
                 let width_id = egui::Id::new("toolbar_right_width");
-                let measured: f32 = ctx
-                    .data(|data| data.get_temp(width_id))
-                    .unwrap_or(search_width + 600.0);
+                let measured: f32 = ctx.data(|data| data.get_temp(width_id)).unwrap_or(600.0);
                 let right = Rect::from_min_max(
                     egui::pos2(bar.right() - measured - 12.0, bar.top()),
                     egui::pos2(bar.right() - 10.0, bar.bottom()),
@@ -76,12 +74,14 @@ impl DdPdfApp {
                     egui::pos2(bar.left() + 10.0, bar.top()),
                     egui::pos2(right.left() - 8.0, bar.bottom()),
                 );
+                // Find sits in the middle of the bar. File, View, Go To and
+                // Favorites are shown in full only when the field clears them.
+                let centre_left = (bar.center().x - search_width / 2.0).max(bar.left());
+                let inline_menus = centre_left >= left.left() + 250.0 + 14.0;
+                let menus_width = if inline_menus { 250.0 } else { 60.0 };
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(left), |ui| {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        // Enough room: File, View, Go To and Favorites sit on the bar.
-                        let inline_menus = ui.available_width() >= 250.0 + 120.0;
-                        let menus_width = if inline_menus { 250.0 } else { 60.0 };
                         ui.allocate_ui(Vec2::new(menus_width, 32.0), |ui| {
                             egui::menu::bar(ui, |ui| {
                                 if inline_menus {
@@ -93,14 +93,21 @@ impl DdPdfApp {
                         });
                     });
                 });
+                let free_left = left.left() + menus_width + 12.0;
+                let free_right = right.left() - 12.0;
+                let pill_width = search_width.min((free_right - free_left).max(0.0));
+                if pill_width >= 150.0 {
+                    let x = (bar.center().x - pill_width / 2.0)
+                        .clamp(free_left, free_right - pill_width);
+                    let pill = Rect::from_min_size(
+                        egui::pos2(x, bar.center().y - 17.0),
+                        Vec2::new(pill_width, 34.0),
+                    );
+                    self.search_pill(ui, pill, &p, true);
+                }
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(right), |ui| {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
-                        let (pill, _) = ui.allocate_exact_size(
-                            Vec2::new(search_width, 34.0),
-                            egui::Sense::hover(),
-                        );
-                        self.search_pill(ui, pill, &p, true);
                         let size = Vec2::new(34.0, 32.0);
                         if icon_button(ui, &p, Icon::More, size, false, "Commands (Ctrl+K)")
                             .clicked()

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Tabs, Find and sidebar, third pass.** Modern document tabs are larger pills with Apple-style continuous corners. Find sits in the middle of the toolbar. The sidebar's text panels (contents, favorites, search results...) have a title and plain rows that light up under the pointer instead of a framed button for each entry.
+
 - **Toolbar and tabs, second pass.** The pointer modes (select, hand, magnifier) moved to the foot of the sidebar rail. The right-hand group sits against the bar's right edge, Settings last. Document tabs (Modern) are rounded pills, the active one with a short crimson line.
 
 - **Wider, adjustable left panels.** Drag the right edge of the Settings panel or of the sidebar's text panels (contents, search, favorites...) to change their width; it is remembered. Settings content that is still too wide scrolls sideways instead of being cut off (the Shortcuts table was).

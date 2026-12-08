@@ -101,6 +101,9 @@ impl DdPdfApp {
                         panel.shrink(10.0)
                     };
                     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
+                        if self.settings.sidebar_mode != SidebarMode::Thumbnails {
+                            sidebar_text_style(ui, &p, self.settings.sidebar_mode);
+                        }
                         match self.settings.sidebar_mode {
                             SidebarMode::Thumbnails => self.thumbnail_sidebar(ui, ctx),
                             SidebarMode::Outline => self.outline_sidebar(ui),
@@ -885,4 +888,33 @@ fn sidebar_menu_item(
         );
     }
     response
+}
+
+/// The look of the text panels: a title, then plain rows that light up under the
+/// pointer instead of a framed button for each entry.
+fn sidebar_text_style(ui: &mut egui::Ui, p: &Palette, mode: SidebarMode) {
+    let title = match mode {
+        SidebarMode::Thumbnails => "Pages",
+        SidebarMode::Outline => "Contents",
+        SidebarMode::Structure => "Structure",
+        SidebarMode::Favorites => "Favorites",
+        SidebarMode::Search => "Search results",
+        SidebarMode::Notes => "Notes",
+        SidebarMode::Attachments => "Attached files",
+        SidebarMode::Signatures => "Signatures",
+    };
+    let widgets = &mut ui.visuals_mut().widgets;
+    widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    widgets.inactive.bg_stroke = egui::Stroke::NONE;
+    widgets.hovered.weak_bg_fill = p.raised;
+    widgets.hovered.bg_stroke = egui::Stroke::NONE;
+    widgets.active.weak_bg_fill = p.hover;
+    widgets.active.bg_stroke = egui::Stroke::NONE;
+    ui.label(
+        egui::RichText::new(title)
+            .font(text_font(p, 14.0))
+            .strong()
+            .color(p.text),
+    );
+    ui.add_space(6.0);
 }

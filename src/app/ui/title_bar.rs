@@ -178,16 +178,11 @@ impl DdPdfApp {
                     if active && !p.classic {
                         // A rounded pill like the web bar's controls, with a
                         // short crimson line under the name.
-                        let pill = rect.shrink2(Vec2::new(0.0, 5.0));
-                        painter.rect(
-                            pill,
-                            p.control_rounding + 2.0,
-                            p.card,
-                            egui::Stroke::new(1.0_f32, p.stroke),
-                        );
+                        let pill = tab_pill(rect, bar);
+                        painter.add(squircle(pill, p.card, egui::Stroke::new(1.0_f32, p.stroke)));
                         painter.hline(
-                            (pill.left() + 14.0)..=(pill.right() - 14.0),
-                            pill.bottom() - 2.0,
+                            (pill.left() + 18.0)..=(pill.right() - 18.0),
+                            pill.bottom() - 3.0,
                             egui::Stroke::new(2.0_f32, p.accent),
                         );
                     } else if active {
@@ -232,11 +227,11 @@ impl DdPdfApp {
                         );
                     } else {
                         if response.hovered() {
-                            painter.rect_filled(
-                                rect.shrink2(Vec2::new(0.0, 5.0)),
-                                p.control_rounding + 2.0,
+                            painter.add(squircle(
+                                tab_pill(rect, bar),
                                 p.raised,
-                            );
+                                egui::Stroke::NONE,
+                            ));
                         }
                     }
                     let text_color = if active { p.text } else { p.text_muted };
@@ -524,6 +519,35 @@ impl DdPdfApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
         }
     }
+}
+
+/// The pill behind a Modern tab: the tab's width, nearly the whole bar high.
+fn tab_pill(rect: Rect, bar: Rect) -> Rect {
+    Rect::from_min_max(
+        egui::pos2(rect.left(), bar.top() + 3.0),
+        egui::pos2(rect.right(), bar.bottom() - 3.0),
+    )
+}
+
+/// A pill with Apple's continuous corners (a superellipse of exponent 5 at the
+/// ends), which looks rounder and calmer than circular arcs.
+fn squircle(rect: Rect, fill: Color32, stroke: egui::Stroke) -> egui::Shape {
+    const STEPS: usize = 96;
+    const EXPONENT: f32 = 5.0;
+    let (a, b) = (rect.width() / 2.0, rect.height() / 2.0);
+    let r = a.min(b);
+    let (ix, iy) = (a - r, b - r);
+    let c = rect.center();
+    let points = (0..STEPS)
+        .map(|k| {
+            let t = k as f32 / STEPS as f32 * std::f32::consts::TAU;
+            let (cos, sin) = (t.cos(), t.sin());
+            let x = cos.signum() * (cos.abs().powf(2.0 / EXPONENT) * r + ix);
+            let y = sin.signum() * (sin.abs().powf(2.0 / EXPONENT) * r + iy);
+            c + Vec2::new(x, y)
+        })
+        .collect();
+    egui::Shape::convex_polygon(points, fill, stroke)
 }
 
 #[cfg(test)]
