@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Toolbar menus as icons.** File (a sheet) and View (an eye) are icon buttons; the Go To and Favorites menus are gone (page box, shortcuts, the sidebar's star view and Ctrl+K do the same). Back and Forward in the page history are two arrow buttons beside the page box. A narrow window has one menu icon holding File and View.
+
 - **Tabs, Find and sidebar, third pass.** Modern document tabs are larger pills with Apple-style continuous corners. Find sits in the middle of the toolbar. The sidebar's text panels (contents, favorites, search results...) have a title and plain rows that light up under the pointer instead of a framed button for each entry.
 
 - **Toolbar and tabs, second pass.** The pointer modes (select, hand, magnifier) moved to the foot of the sidebar rail. The right-hand group sits against the bar's right edge, Settings last. Document tabs (Modern) are rounded pills, the active one with a short crimson line.

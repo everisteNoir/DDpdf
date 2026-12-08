@@ -181,6 +181,30 @@ impl DdPdfApp {
         let size = Vec2::new(28.0, 32.0);
         let can_go_back = self.current_slot() > 0;
         let can_go_forward = self.current_slot() + 1 < self.slot_count();
+        let back_tip = format!(
+            "Back to where you were · {}",
+            shortcut_hint(&self.settings.shortcuts, ShortcutAction::HistoryBack)
+        );
+        let forward_tip = format!(
+            "Forward · {}",
+            shortcut_hint(&self.settings.shortcuts, ShortcutAction::HistoryForward)
+        );
+        let history_back = ui
+            .add_enabled_ui(!self.back_history.is_empty(), |ui| {
+                icon_button(ui, p, Icon::Undo, size, false, &back_tip)
+            })
+            .inner;
+        if history_back.clicked() {
+            self.history_back();
+        }
+        let history_forward = ui
+            .add_enabled_ui(!self.forward_history.is_empty(), |ui| {
+                icon_button(ui, p, Icon::Redo, size, false, &forward_tip)
+            })
+            .inner;
+        if history_forward.clicked() {
+            self.history_forward();
+        }
         let back = ui
             .add_enabled_ui(can_go_back, |ui| {
                 icon_button(ui, p, Icon::ChevronLeft, size, false, "Previous page")
