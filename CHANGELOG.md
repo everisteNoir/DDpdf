@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Toolbar and tabs, second pass.** The pointer modes (select, hand, magnifier) moved to the foot of the sidebar rail. The right-hand group sits against the bar's right edge, Settings last. Document tabs (Modern) are rounded pills, the active one with a short crimson line.
+
 - **Wider, adjustable left panels.** Drag the right edge of the Settings panel or of the sidebar's text panels (contents, search, favorites...) to change their width; it is remembered. Settings content that is still too wide scrolls sideways instead of being cut off (the Shortcuts table was).
 - The toolbar controls are quieter, as on the web bar: no frame round the tools, a borderless Search field, and zoom as − + and one "100% ▾" menu.
 

@@ -147,7 +147,7 @@ impl DdPdfApp {
 
                 let mut x = tabs_left;
                 let tab_top = bar.bottom() - TAB_HEIGHT;
-                for (position, index) in shown.iter().copied().enumerate() {
+                for index in shown.iter().copied() {
                     let rect = Rect::from_min_size(
                         egui::pos2(x, tab_top),
                         Vec2::new(widths[index], TAB_HEIGHT),
@@ -175,7 +175,22 @@ impl DdPdfApp {
                         .on_hover_text("Close tab");
 
                     let painter = ui.painter();
-                    if active {
+                    if active && !p.classic {
+                        // A rounded pill like the web bar's controls, with a
+                        // short crimson line under the name.
+                        let pill = rect.shrink2(Vec2::new(0.0, 5.0));
+                        painter.rect(
+                            pill,
+                            p.control_rounding + 2.0,
+                            p.card,
+                            egui::Stroke::new(1.0_f32, p.stroke),
+                        );
+                        painter.hline(
+                            (pill.left() + 14.0)..=(pill.right() - 14.0),
+                            pill.bottom() - 2.0,
+                            egui::Stroke::new(2.0_f32, p.accent),
+                        );
+                    } else if active {
                         let shape = egui::Rounding {
                             nw: if p.classic { 0.0 } else { 10.0 },
                             ne: if p.classic { 0.0 } else { 10.0 },
@@ -218,18 +233,9 @@ impl DdPdfApp {
                     } else {
                         if response.hovered() {
                             painter.rect_filled(
-                                rect.shrink2(Vec2::new(0.0, 2.0)),
-                                p.control_rounding,
+                                rect.shrink2(Vec2::new(0.0, 5.0)),
+                                p.control_rounding + 2.0,
                                 p.raised,
-                            );
-                        }
-                        let previous_active =
-                            position > 0 && self.active_tab == Some(shown[position - 1]);
-                        if position > 0 && !previous_active && !response.hovered() {
-                            painter.vline(
-                                rect.left() - 1.0,
-                                rect.y_range().shrink(8.0),
-                                egui::Stroke::new(1.0_f32, p.stroke),
                             );
                         }
                     }

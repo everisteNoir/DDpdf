@@ -62,16 +62,14 @@ impl DdPdfApp {
                 // As on the web page: Open and the menus on the left; on the
                 // right Find, Commands, colour mode, page box, zoom and Settings.
                 let search_width = if self.show_search { 400.0 } else { 210.0 };
-                let right_width = search_width
-                    + 34.0 * 3.0
-                    + 40.0
-                    + if hosts_dock {
-                        150.0 + 170.0 + 30.0
-                    } else {
-                        0.0
-                    };
+                // The group's width as laid out last frame, so Settings sits
+                // against the bar's right edge.
+                let width_id = egui::Id::new("toolbar_right_width");
+                let measured: f32 = ctx
+                    .data(|data| data.get_temp(width_id))
+                    .unwrap_or(search_width + 600.0);
                 let right = Rect::from_min_max(
-                    egui::pos2(bar.right() - right_width - 12.0, bar.top()),
+                    egui::pos2(bar.right() - measured - 12.0, bar.top()),
                     egui::pos2(bar.right() - 10.0, bar.bottom()),
                 );
                 let left = Rect::from_min_max(
@@ -93,9 +91,6 @@ impl DdPdfApp {
                                 }
                             });
                         });
-                        if hosts_dock && ui.available_width() >= 60.0 + 120.0 {
-                            self.dock_tools(ui, &p);
-                        }
                     });
                 });
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(right), |ui| {
@@ -132,6 +127,11 @@ impl DdPdfApp {
                         .clicked()
                         {
                             self.show_settings_window = !self.show_settings_window;
+                        }
+                        let used = ui.min_rect().width() + 4.0;
+                        if (used - measured).abs() > 0.5 {
+                            ctx.data_mut(|data| data.insert_temp(width_id, used));
+                            ctx.request_repaint();
                         }
                     });
                 });
