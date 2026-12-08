@@ -2,6 +2,10 @@
 
 use super::*;
 
+pub use super::doc_types::{
+    AttachmentInfo, OutlineEntry, PdfLinkArea, PdfLinkTarget, SignatureInfo,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PdfRenderRequest {
     pub generation: u64,
@@ -127,57 +131,11 @@ impl From<ColorOptionsKey> for ColorOptions {
 }
 
 #[derive(Debug, Clone)]
-pub struct OutlineEntry {
-    pub title: String,
-    pub page_index: Option<usize>,
-    pub depth: usize,
-}
-
-#[derive(Debug, Clone)]
-pub struct AttachmentInfo {
-    pub index: u16,
-    pub name: String,
-    pub size_bytes: usize,
-}
-
-#[derive(Debug, Clone)]
-pub struct SignatureInfo {
-    pub index: u16,
-    pub reason: Option<String>,
-    pub signing_date: Option<String>,
-    pub contents_size: usize,
-}
-
-#[derive(Debug, Clone)]
 pub struct SearchHit {
     pub page_index: usize,
     pub preview: String,
     /// One or more normalized highlight rectangles in top-left page coordinates.
     pub bounds: Vec<[f32; 4]>,
-}
-
-#[derive(Debug, Clone)]
-pub enum PdfLinkTarget {
-    InternalPage(usize),
-    ExternalUri(String),
-    /// A file-attachment icon on the page: the position of its annotation in
-    /// the page's /Annots and the file name it carries.
-    PageAttachment {
-        annotation: u16,
-        name: String,
-    },
-}
-
-#[derive(Debug, Clone)]
-pub struct PdfLinkArea {
-    /// Normalized coordinates in top-left origin order: x0, y0, x1, y1.
-    pub bounds: [f32; 4],
-    pub target: PdfLinkTarget,
-    /// For an internal link: where the target starts on its page, as a share
-    /// of the page from the top, when the link says so.
-    pub top: Option<f32>,
-    /// The colour of the border the PDF gives the link, when it has one.
-    pub color: Option<[u8; 3]>,
 }
 
 #[derive(Debug)]

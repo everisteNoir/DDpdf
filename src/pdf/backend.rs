@@ -83,26 +83,3 @@ pub(super) trait PdfEngine {
 pub(super) fn create_engine() -> Box<dyn PdfEngine> {
     Box::new(super::hayro::HayroEngine::new())
 }
-
-/// Converts a normalized top-left rectangle to absolute coordinates, ordered
-/// as `[left, top, right, bottom]`.
-pub(super) fn normalized_rect_to_absolute(rect: [f32; 4], width: f32, height: f32) -> [f32; 4] {
-    let [x0, y0, x1, y1] = rect;
-    [
-        x0.min(x1).clamp(0.0, 1.0) * width,
-        y0.min(y1).clamp(0.0, 1.0) * height,
-        x0.max(x1).clamp(0.0, 1.0) * width,
-        y0.max(y1).clamp(0.0, 1.0) * height,
-    ]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn normalized_rect_is_ordered_and_clamped() {
-        let rect = normalized_rect_to_absolute([0.8, 0.9, 0.2, -0.5], 100.0, 200.0);
-        assert_eq!(rect, [20.0, 0.0, 80.0, 180.0]);
-    }
-}

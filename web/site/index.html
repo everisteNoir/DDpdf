@@ -75,6 +75,19 @@
   #results button:hover { background: #232328; }
   #results .where { font-weight: 600; font-size: 12px; color: var(--accent-soft); }
   #results .snip { color: #D4D4D8; font-size: 12px; margin-top: 2px; }
+  #drawer { position: absolute; left: 0; top: var(--top); bottom: 0; width: min(320px, 90vw); z-index: 2; background: #131316; color: #F4F4F5; border-right: 1px solid var(--line); overflow: auto; display: none; }
+  #drawer.open { display: block; }
+  #drawer h3 { margin: 0; padding: 8px 10px; font-size: 13px; background: #1B1B1F; position: sticky; top: 0; }
+  #drawer button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: none; color: inherit; padding: 7px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+  #drawer button:hover, #drawer button:focus-visible { background: #232328; outline: none; }
+  #drawer .none { color: var(--muted); padding: 10px; font-size: 13px; }
+  #drawer .file { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  #drawer .file span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  #drawer .file button { width: auto; border: 0; border-radius: 6px; padding: 4px 9px; background: var(--bar-hover); }
+  .text { position: absolute; inset: 0; color: transparent; }
+  .text .line { position: absolute; white-space: pre; line-height: 1; }
+  .text .line span { position: absolute; top: 0; transform-origin: 0 0; }
+  .text ::selection { background: rgba(225, 29, 72, .35); color: transparent; }
   .hl { position: absolute; inset: 0; pointer-events: none; }
   .links { position: absolute; inset: 0; pointer-events: none; }
   .links a { position: absolute; pointer-events: auto; border-radius: 2px; }
@@ -95,6 +108,7 @@
   <button id="save" title="Save a copy of this PDF" disabled><svg viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg></button>
   <input id="file" type="file" accept="application/pdf,.pdf" hidden>
   <button id="back" title="Back to where you followed a link (Alt+Left)" disabled><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+  <button id="tocbtn" title="Contents and attached files" disabled><svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></button>
   <span class="grow"></span>
   <button id="searchbtn" class="srch" title="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></button>
   <input id="query" class="srch" type="search" placeholder="Search text" disabled>
@@ -136,6 +150,7 @@
     </div>
     <div id="pages"></div>
   </div>
+  <aside id="drawer"><h3>Contents</h3><div id="toc"></div><h3 id="files-title" hidden>Attached files</h3><div id="files"></div></aside>
   <aside id="results"><h3 id="results-title"></h3><div id="results-list"></div></aside>
 </main>
 <script src="app.js"></script>

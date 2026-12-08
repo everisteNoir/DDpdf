@@ -399,13 +399,12 @@ impl<'p> HayroDocument<'p> {
             .collect()
     }
 
-    /// Writes the file of a file-attachment icon on a page.
-    pub(super) fn write_page_attachment(
+    /// The name and bytes of the file of a file-attachment icon on a page.
+    pub(super) fn page_attachment_data(
         &self,
         page_index: usize,
         annotation: usize,
-        destination: &Path,
-    ) -> Result<String, String> {
+    ) -> Result<(String, Vec<u8>), String> {
         let page = self
             .page(page_index)
             .ok_or_else(|| "The page no longer exists".to_owned())?;
@@ -415,7 +414,28 @@ impl<'p> HayroDocument<'p> {
             .and_then(|annotations| annotations.iter::<Dict<'p>>().nth(annotation))
             .and_then(|annotation| annotation_attachment(&annotation))
             .ok_or_else(|| "The attachment no longer exists".to_owned())?;
-        write_embedded_file(&spec, destination)?;
+        Ok((name, embedded_bytes(&spec)?))
+    }
+
+    /// The name and bytes of one of the document's embedded files.
+    pub(super) fn attachment_data(&self, index: usize) -> Result<(String, Vec<u8>), String> {
+        let (name, spec) = self
+            .embedded_files()
+            .into_iter()
+            .nth(index)
+            .ok_or_else(|| "The attachment no longer exists".to_owned())?;
+        Ok((name, embedded_bytes(&spec)?))
+    }
+
+    /// Writes the file of a file-attachment icon on a page.
+    pub(super) fn write_page_attachment(
+        &self,
+        page_index: usize,
+        annotation: usize,
+        destination: &Path,
+    ) -> Result<String, String> {
+        let (name, data) = self.page_attachment_data(page_index, annotation)?;
+        write_file(&data, destination)?;
         Ok(name)
     }
 
@@ -424,12 +444,8 @@ impl<'p> HayroDocument<'p> {
         index: usize,
         destination: &Path,
     ) -> Result<String, String> {
-        let (name, spec) = self
-            .embedded_files()
-            .into_iter()
-            .nth(index)
-            .ok_or_else(|| "The attachment no longer exists".to_owned())?;
-        write_embedded_file(&spec, destination)?;
+        let (name, data) = self.attachment_data(index)?;
+        write_file(&data, destination)?;
         Ok(name)
     }
 
@@ -465,13 +481,17 @@ fn annotation_attachment<'a>(annotation: &Dict<'a>) -> Option<(String, Dict<'a>)
     Some((name, spec))
 }
 
-fn write_embedded_file(spec: &Dict<'_>, destination: &Path) -> Result<(), String> {
+fn embedded_bytes(spec: &Dict<'_>) -> Result<Vec<u8>, String> {
     let stream = embedded_stream(spec)
         .ok_or_else(|| "The attachment has no embedded file data".to_owned())?;
     let data = stream
         .decoded()
         .map_err(|error| format!("Could not decode the attachment: {error:?}"))?;
-    std::fs::write(destination, data.as_ref())
+    Ok(data.as_ref().to_vec())
+}
+
+fn write_file(data: &[u8], destination: &Path) -> Result<(), String> {
+    std::fs::write(destination, data)
         .map_err(|error| format!("Could not write the attachment: {error}"))
 }
 

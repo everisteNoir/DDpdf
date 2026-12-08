@@ -8,7 +8,7 @@
 
 use super::HayroDocument;
 use crate::math::{FontInfo, GlyphText, RawGlyph};
-use crate::pdf::backend::normalized_rect_to_absolute;
+use crate::pdf::doc_types::normalized_rect_to_absolute;
 use hayro::hayro_interpret::font::{Glyph, GlyphRun, PositionedGlyph};
 use hayro::hayro_interpret::hayro_cmap::BfString;
 use hayro::hayro_interpret::hayro_syntax::page::Page;

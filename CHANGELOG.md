@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Web reader: the app's own code for text and PDF objects.** The page now builds the app's `text.rs` (glyph layout), `objects.rs` (outline, page labels, embedded files, links) and the one check for external addresses (`document.rs`), with the shared data types in `src/pdf/doc_types.rs`; the web copy of the link code is gone. So the web reader gets: a Contents drawer (outline, by keyboard with Tab and Enter; says so when there is none), page labels (the page box shows i, ii, 12L and takes them), selectable and copyable text (double click a word, triple click a line, drag), search over the app's text layout (real spaces and line breaks), file-attachment icons on pages and an Attached files list (Save, and Open for an embedded PDF), all taken out of the PDF only when clicked.
 - **File attachments on the page.** A file-attachment icon on a page can be clicked: a PDF opens as a new tab, any other file is saved where you choose (an Untrusted document asks for trust first, as for the panel). The Attachments panel has "Open in a tab" for embedded PDFs.
 - **Presentation controls.** In a presentation, B or W blanks the screen to black or white (a click or an arrow brings the page back), L shows a red dot that follows the pointer, and the page number is shown in the corner.
 - **Link hints.** F shows a two-letter hint over every link on screen; typing it follows the link (Esc cancels).
