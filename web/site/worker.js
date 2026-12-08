@@ -132,6 +132,15 @@ const handlers = {
     }, []);
     return { lines };
   },
+  // The text of pages `from..to` (0-based, inclusive) with a heading for each.
+  async text({ from, to }) {
+    const parts = [];
+    for (let page = from; page <= to && page < sizes.length; page++) {
+      const { raw } = await guarded(() => pageText(page, false), { raw: '' });
+      parts.push(`===== Page ${page + 1} =====\n${raw}\n`);
+    }
+    return { text: parts.join('\n') };
+  },
   async render({ page, width, mode }) {
     const pixels = await guarded(() => {
       const ptr = wasm.render(page, width, mode);

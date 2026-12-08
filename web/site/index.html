@@ -84,6 +84,17 @@
   #drawer .file { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 13px; }
   #drawer .file span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   #drawer .file button { width: auto; border: 0; border-radius: 6px; padding: 4px 9px; background: var(--bar-hover); }
+  #drawer h3 button { display: inline; width: auto; float: right; border: 0; border-radius: 6px; padding: 2px 8px; background: var(--bar-hover); font-size: 12px; }
+  #drawer .fav { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--line); }
+  #drawer .fav > button:first-child { flex: 1; border-bottom: 0; }
+  #drawer .fav > button + button, #drawer .fav input { width: auto; border-bottom: 0; padding: 4px 8px; flex: none; }
+  #drawer .fav input { flex: 1; font: inherit; font-size: 13px; color: inherit; background: #0E0E10; border: 1px solid var(--line); border-radius: 6px; margin: 4px 6px; }
+  #textform { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; font-size: 13px; }
+  #textform input { width: 4em; font: inherit; color: inherit; background: #0E0E10; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; text-align: center; }
+  #textform button { width: auto; border: 0; border-radius: 6px; padding: 5px 10px; background: var(--bar-hover); color: inherit; font: inherit; cursor: pointer; }
+  #peek { position: fixed; z-index: 7; pointer-events: none; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; box-shadow: 0 6px 24px #000a; background: #fff; }
+  #peek canvas { display: block; width: min(520px, 80vw); height: auto; }
+  .hint { position: absolute; left: 0; top: 0; z-index: 3; background: #FFD60A; color: #000; font: 600 12px ui-monospace, monospace; padding: 0 3px; border-radius: 3px; pointer-events: none; }
   .text { position: absolute; inset: 0; color: transparent; }
   .text .line { position: absolute; white-space: pre; line-height: 1; }
   .text .line span { position: absolute; top: 0; transform-origin: 0 0; }
@@ -150,7 +161,14 @@
     </div>
     <div id="pages"></div>
   </div>
-  <aside id="drawer"><h3>Contents</h3><div id="toc"></div><h3 id="files-title" hidden>Attached files</h3><div id="files"></div></aside>
+  <aside id="drawer">
+    <h3>Contents</h3><div id="toc"></div>
+    <h3>Favorites <button id="favadd" type="button" title="Add the page being read">Add this page</button></h3><div id="favs"></div>
+    <h3 id="files-title" hidden>Attached files</h3><div id="files"></div>
+    <h3>Save the text</h3>
+    <form id="textform"><label>Pages <input id="tfrom" inputmode="numeric" aria-label="First page"></label> to <input id="tto" inputmode="numeric" aria-label="Last page"> <button type="submit">Save .txt</button></form>
+  </aside>
+  <div id="peek" hidden><canvas></canvas></div>
   <aside id="results"><h3 id="results-title"></h3><div id="results-list"></div></aside>
 </main>
 <script src="app.js"></script>
