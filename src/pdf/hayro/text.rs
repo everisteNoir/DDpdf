@@ -8,7 +8,7 @@
 
 use super::HayroDocument;
 use crate::math::{FontInfo, GlyphText, RawGlyph};
-use crate::pdf::backend::normalized_rect_to_absolute;
+use crate::pdf::doc_types::normalized_rect_to_absolute;
 use hayro::hayro_interpret::font::{Glyph, GlyphRun, PositionedGlyph};
 use hayro::hayro_interpret::hayro_cmap::BfString;
 use hayro::hayro_interpret::hayro_syntax::page::Page;
@@ -435,6 +435,64 @@ pub(super) fn page_text(
     chars.into_iter().map(|(character, _)| character).collect()
 }
 
+/// The box of the word (or the whole line) under an absolute point, as a
+/// normalized top-left rectangle. A point near no text gives `None`.
+pub(super) fn unit_bounds(
+    glyphs: &[PageGlyph],
+    point: [f32; 2],
+    whole_line: bool,
+    width: f32,
+    height: f32,
+) -> Option<[f32; 4]> {
+    let chars = layout(glyphs);
+    let [px, py] = point;
+    // The character under the point, else the nearest one within a line's height.
+    let (hit, distance) = chars
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (character, bounds))| {
+            let [x0, y0, x1, y1] = (*bounds)?;
+            if character.is_whitespace() {
+                return None;
+            }
+            let dx = (x0 - px).max(px - x1).max(0.0);
+            let dy = (y0 - py).max(py - y1).max(0.0);
+            Some((index, dx.hypot(dy), y1 - y0))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(index, distance, glyph_height)| (index, (distance, glyph_height)))
+        .map(|(index, (distance, glyph_height))| (index, distance <= glyph_height))?;
+    if !distance {
+        return None;
+    }
+    let boundary = |character: char, bounds: Option<[f32; 4]>| {
+        if whole_line {
+            character == '\n'
+        } else {
+            character.is_whitespace() || bounds.is_none()
+        }
+    };
+    let mut start = hit;
+    while start > 0 && !boundary(chars[start - 1].0, chars[start - 1].1) {
+        start -= 1;
+    }
+    let mut end = hit;
+    while end + 1 < chars.len() && !boundary(chars[end + 1].0, chars[end + 1].1) {
+        end += 1;
+    }
+    let mut union: Option<[f32; 4]> = None;
+    for (_, bounds) in &chars[start..=end] {
+        if let Some([x0, y0, x1, y1]) = *bounds {
+            union = Some(match union {
+                None => [x0, y0, x1, y1],
+                Some([a, b, c, d]) => [a.min(x0), b.min(y0), c.max(x1), d.max(y1)],
+            });
+        }
+    }
+    let [x0, y0, x1, y1] = union?;
+    Some([x0 / width, y0 / height, x1 / width, y1 / height])
+}
+
 /// Flattens glyphs into characters. Each character from a glyph gets a share
 /// of that glyph's box; inferred spaces and line breaks have no box.
 pub(super) fn layout(glyphs: &[PageGlyph]) -> Vec<(char, Option<[f32; 4]>)> {
@@ -492,6 +550,21 @@ mod tests {
 
     fn text(glyphs: &[PageGlyph]) -> String {
         layout(glyphs).into_iter().map(|(c, _)| c).collect()
+    }
+
+    #[test]
+    fn a_word_or_a_line_is_found_under_a_point() {
+        let glyphs = [
+            glyph("a", 0.0, 0.0, 5.0),
+            glyph("b", 5.0, 0.0, 5.0),
+            glyph("c", 20.0, 0.0, 5.0),
+            glyph("d", 0.0, 30.0, 5.0),
+        ];
+        let word = unit_bounds(&glyphs, [6.0, 5.0], false, 100.0, 100.0).unwrap();
+        assert_eq!(word, [0.0, 0.0, 0.1, 0.1]);
+        let line = unit_bounds(&glyphs, [6.0, 5.0], true, 100.0, 100.0).unwrap();
+        assert_eq!(line, [0.0, 0.0, 0.25, 0.1]);
+        assert!(unit_bounds(&glyphs, [80.0, 80.0], false, 100.0, 100.0).is_none());
     }
 
     #[test]

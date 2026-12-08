@@ -324,6 +324,21 @@ impl DdPdfApp {
                             format!("Copied text from page {}", self.page_label(page_index));
                     }
                 }
+                PdfEvent::TextUnitFound {
+                    generation,
+                    page_index,
+                    bounds,
+                } if generation == self.generation => {
+                    if let (Some(bounds), Some(slot)) = (bounds, self.pending_unit_slot.take()) {
+                        let bounds = self.transform_pdf_bounds(self.views.view(slot), bounds);
+                        self.text_selection = Some(TextSelection {
+                            page_index,
+                            slot,
+                            bounds,
+                        });
+                        self.text_selection_dragging = false;
+                    }
+                }
                 PdfEvent::DocumentTextExported {
                     generation,
                     path,
@@ -352,6 +367,10 @@ impl DdPdfApp {
                     self.pending_attachment_saves = self.pending_attachment_saves.saturating_sub(1);
                     self.status = format!("Saved attachment '{}' to {}", name, path.display());
                     self.last_error = None;
+                    if self.pending_open_attachment.as_ref() == Some(&path) {
+                        self.pending_open_attachment = None;
+                        self.open_path(path);
+                    }
                 }
                 PdfEvent::AttachmentSaveFailed {
                     generation,

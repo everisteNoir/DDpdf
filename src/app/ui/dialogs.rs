@@ -1,8 +1,65 @@
-//! Go To and Properties dialogs.
+//! Go To, Export text and Properties dialogs.
 
 use crate::app::*;
 
 impl DdPdfApp {
+    pub(in crate::app) fn export_dialog(&mut self, ctx: &egui::Context) {
+        if !self.show_export_dialog {
+            return;
+        }
+        let mut open = self.show_export_dialog;
+        let mut close_dialog = false;
+        let mut pages = None;
+        egui::Window::new("Extract text")
+            .id(egui::Id::new("ddpdf_export_text"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.label(format!("Pages to extract (1–{}):", self.page_count));
+                ui.horizontal(|ui| {
+                    ui.label("From");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.export_from_input).desired_width(60.0),
+                    );
+                    ui.label("to");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.export_to_input).desired_width(60.0),
+                    );
+                });
+                let range = crate::app::actions::parse_page_range(
+                    &self.export_from_input,
+                    &self.export_to_input,
+                    self.page_count,
+                );
+                if range.is_none() {
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        "Enter page numbers inside the document.",
+                    );
+                }
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(range.is_some(), egui::Button::new("Extract…"))
+                        .clicked()
+                    {
+                        pages = range.clone();
+                        close_dialog = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        close_dialog = true;
+                    }
+                });
+            });
+        if close_dialog {
+            open = false;
+        }
+        self.show_export_dialog = open;
+        if let Some(pages) = pages {
+            self.export_document_text_pages(pages);
+        }
+    }
+
     pub(in crate::app) fn goto_dialog(&mut self, ctx: &egui::Context) {
         if !self.show_goto_dialog {
             return;

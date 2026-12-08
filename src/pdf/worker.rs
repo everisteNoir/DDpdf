@@ -50,13 +50,26 @@ pub(super) enum Request {
         page_index: usize,
         normalized_rect: Option<[f32; 4]>,
     },
+    TextUnit {
+        generation: u64,
+        page_index: usize,
+        normalized_point: [f32; 2],
+        whole_line: bool,
+    },
     ExportText {
         generation: u64,
         destination: PathBuf,
+        pages: std::ops::Range<usize>,
     },
     SaveAttachment {
         generation: u64,
         index: u16,
+        destination: PathBuf,
+    },
+    SavePageAttachment {
+        generation: u64,
+        page_index: usize,
+        annotation: u16,
         destination: PathBuf,
     },
     SaveAllAttachments {
@@ -289,10 +302,39 @@ impl PdfWorker {
         }
     }
 
-    pub fn export_text(&self, generation: u64, destination: PathBuf) -> Result<(), String> {
+    /// Asks for the box of the word, or the line, under a point of a page.
+    pub fn text_unit(
+        &self,
+        generation: u64,
+        page_index: usize,
+        normalized_point: [f32; 2],
+        whole_line: bool,
+    ) -> Result<(), String> {
+        match self.request_tx.try_send(Request::TextUnit {
+            generation,
+            page_index,
+            normalized_point,
+            whole_line,
+        }) {
+            Ok(()) => {
+                self.ring();
+                Ok(())
+            }
+            Err(TrySendError::Full(_)) => Err("PDF worker queue is full; retry shortly".to_owned()),
+            Err(TrySendError::Disconnected(_)) => Err("PDF worker has stopped".to_owned()),
+        }
+    }
+
+    pub fn export_text(
+        &self,
+        generation: u64,
+        destination: PathBuf,
+        pages: std::ops::Range<usize>,
+    ) -> Result<(), String> {
         match self.request_tx.try_send(Request::ExportText {
             generation,
             destination,
+            pages,
         }) {
             Ok(()) => {
                 self.ring();
@@ -312,6 +354,28 @@ impl PdfWorker {
         match self.request_tx.try_send(Request::SaveAttachment {
             generation,
             index,
+            destination,
+        }) {
+            Ok(()) => {
+                self.ring();
+                Ok(())
+            }
+            Err(TrySendError::Full(_)) => Err("PDF worker queue is full; retry shortly".to_owned()),
+            Err(TrySendError::Disconnected(_)) => Err("PDF worker has stopped".to_owned()),
+        }
+    }
+
+    pub fn save_page_attachment(
+        &self,
+        generation: u64,
+        page_index: usize,
+        annotation: u16,
+        destination: PathBuf,
+    ) -> Result<(), String> {
+        match self.request_tx.try_send(Request::SavePageAttachment {
+            generation,
+            page_index,
+            annotation,
             destination,
         }) {
             Ok(()) => {
@@ -691,16 +755,30 @@ impl WorkerQueues {
                     text,
                 });
             }
+            Request::TextUnit {
+                generation,
+                page_index,
+                normalized_point,
+                whole_line,
+            } => {
+                let bounds = document.text_unit_bounds(page_index, normalized_point, whole_line);
+                let _ = event_tx.send(PdfEvent::TextUnitFound {
+                    generation,
+                    page_index,
+                    bounds,
+                });
+            }
             Request::ExportText {
                 generation,
                 destination,
+                pages,
             } => {
                 let export_result = (|| -> Result<usize, String> {
                     let file = std::fs::File::create(&destination)
                         .map_err(|error| format!("Could not create text export: {error}"))?;
                     let mut writer = std::io::BufWriter::new(file);
-                    let page_count = document.page_count();
-                    for page_index in 0..page_count {
+                    let page_count = pages.len();
+                    for page_index in pages {
                         let text = document.page_text(page_index, None).unwrap_or_default();
                         writeln!(writer, "===== Page {} =====", page_index + 1)
                             .and_then(|_| writer.write_all(text.as_bytes()))
@@ -733,6 +811,26 @@ impl WorkerQueues {
                 index,
                 destination,
             } => match document.save_attachment(index, &destination) {
+                Ok(name) => {
+                    let _ = event_tx.send(PdfEvent::AttachmentSaved {
+                        generation,
+                        name,
+                        path: destination,
+                    });
+                }
+                Err(error) => {
+                    let _ = event_tx.send(PdfEvent::AttachmentSaveFailed {
+                        generation,
+                        message: format!("Could not save embedded attachment: {error}"),
+                    });
+                }
+            },
+            Request::SavePageAttachment {
+                generation,
+                page_index,
+                annotation,
+                destination,
+            } => match document.save_page_attachment(page_index, annotation, &destination) {
                 Ok(name) => {
                     let _ = event_tx.send(PdfEvent::AttachmentSaved {
                         generation,
@@ -793,8 +891,10 @@ impl Request {
             | Request::CheckAnchor { generation, .. }
             | Request::Search { generation, .. }
             | Request::ExtractText { generation, .. }
+            | Request::TextUnit { generation, .. }
             | Request::ExportText { generation, .. }
             | Request::SaveAttachment { generation, .. }
+            | Request::SavePageAttachment { generation, .. }
             | Request::SaveAllAttachments { generation, .. } => *generation,
             Request::Render(request) => request.generation,
         }

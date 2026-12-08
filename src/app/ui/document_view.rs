@@ -651,6 +651,39 @@ impl DdPdfApp {
                 ui.ctx().request_repaint();
             }
 
+            // Double click selects a word, triple click the line.
+            if !pan_mode
+                && !magnifier
+                && (page_response.double_clicked() || page_response.triple_clicked())
+            {
+                if let Some(position) = page_response.interact_pointer_pos() {
+                    let point = [
+                        ((position.x - image_rect.left()) / image_rect.width().max(1.0))
+                            .clamp(0.0, 1.0),
+                        ((position.y - image_rect.top()) / image_rect.height().max(1.0))
+                            .clamp(0.0, 1.0),
+                    ];
+                    let corner = self.display_rect_to_pdf_rect(
+                        self.views.view(slot),
+                        [point[0], point[1], point[0], point[1]],
+                    );
+                    let point = [corner[0], corner[1]];
+                    if let Some(worker) = self.worker.as_ref() {
+                        if worker
+                            .text_unit(
+                                self.generation,
+                                page_index,
+                                point,
+                                page_response.triple_clicked(),
+                            )
+                            .is_ok()
+                        {
+                            self.pending_unit_slot = Some(slot);
+                        }
+                    }
+                }
+            }
+
             // Left drag creates an area selection only in selection mode.
             if page_response.drag_started() && !right_dragging && !pan_mode {
                 if let Some(position) = page_response.interact_pointer_pos() {
@@ -909,11 +942,40 @@ impl DdPdfApp {
                         let (target, top) = (*target, link.top);
                         response.on_hover_ui_at_pointer(|ui| self.peek_destination(ui, target, top))
                     }
+                    PdfLinkTarget::PageAttachment { name, .. } => {
+                        response.on_hover_text(format!("Attached file: {name}"))
+                    }
                     _ => response,
                 };
-                if response.clicked() {
+                let mut by_hint = false;
+                if self.link_hints {
+                    let label = hint_label(self.hint_counter);
+                    self.hint_counter += 1;
+                    if label.starts_with(self.hint_typed.as_str()) {
+                        let anchor = link_rect.left_top();
+                        let galley = ui.painter().layout_no_wrap(
+                            label.clone(),
+                            egui::FontId::monospace(13.0),
+                            Color32::BLACK,
+                        );
+                        let badge = Rect::from_min_size(anchor, galley.size() + Vec2::splat(4.0));
+                        ui.painter()
+                            .rect_filled(badge, 3.0, Color32::from_rgb(255, 214, 10));
+                        ui.painter()
+                            .galley(anchor + Vec2::splat(2.0), galley, Color32::BLACK);
+                    }
+                    by_hint = label == self.hint_typed;
+                    if by_hint {
+                        self.link_hints = false;
+                        self.hint_typed.clear();
+                    }
+                }
+                if response.clicked() || by_hint {
                     match link.target {
                         PdfLinkTarget::InternalPage(target) => self.go_to_page(target),
+                        PdfLinkTarget::PageAttachment { annotation, name } => {
+                            self.use_page_attachment(page_index, annotation, &name);
+                        }
                         PdfLinkTarget::ExternalUri(uri) => {
                             // Untrusted documents do not open links outside the reader.
                             let shown: String = uri.chars().take(100).collect();
@@ -965,5 +1027,24 @@ impl DdPdfApp {
                 Color32::WHITE,
             );
         }
+    }
+}
+
+/// The two-letter hint of the nth link on screen: aa, ab, … zz.
+fn hint_label(index: usize) -> String {
+    let letter = |n: usize| char::from(b'a' + (n % 26) as u8);
+    format!("{}{}", letter(index / 26), letter(index))
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::hint_label;
+
+    #[test]
+    fn hints_are_two_letters_and_distinct() {
+        assert_eq!(hint_label(0), "aa");
+        assert_eq!(hint_label(1), "ab");
+        assert_eq!(hint_label(26), "ba");
+        assert_eq!(hint_label(675), "zz");
     }
 }

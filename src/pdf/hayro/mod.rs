@@ -374,6 +374,19 @@ impl PdfDocumentBackend for HayroDocument<'_> {
         Some(text::page_text(&glyphs, normalized_rect, width, height))
     }
 
+    fn text_unit_bounds(
+        &self,
+        page_index: usize,
+        normalized_point: [f32; 2],
+        whole_line: bool,
+    ) -> Option<[f32; 4]> {
+        let page = self.page(page_index)?;
+        let glyphs = self.cached_page_glyphs(page_index, page)?;
+        let [width, height] = Self::page_size(page);
+        let point = [normalized_point[0] * width, normalized_point[1] * height];
+        text::unit_bounds(&glyphs, point, whole_line, width, height)
+    }
+
     fn extract_page(&self, page_index: usize) -> Option<crate::math::ExtractedPage> {
         let page = self.page(page_index)?;
         let [width, height] = Self::page_size(page);
@@ -389,6 +402,15 @@ impl PdfDocumentBackend for HayroDocument<'_> {
 
     fn save_attachment(&self, index: u16, destination: &Path) -> Result<String, String> {
         self.write_attachment(usize::from(index), destination)
+    }
+
+    fn save_page_attachment(
+        &self,
+        page_index: usize,
+        annotation: u16,
+        destination: &Path,
+    ) -> Result<String, String> {
+        self.write_page_attachment(page_index, usize::from(annotation), destination)
     }
 }
 

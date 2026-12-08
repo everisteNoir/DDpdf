@@ -179,17 +179,29 @@ impl<'p> HayroDocument<'p> {
         let [width, height] = Self::page_size(page);
         let to_displayed = page.initial_transform(true).to_kurbo();
         let mut links = Vec::new();
-        for annotation in annotations.iter::<Dict<'p>>() {
-            let is_link = annotation
-                .get::<Name<'_>>(b"Subtype")
-                .is_some_and(|subtype| subtype.as_ref() == b"Link");
-            if !is_link {
+        for (position, annotation) in annotations.iter::<Dict<'p>>().enumerate() {
+            let subtype = annotation.get::<Name<'_>>(b"Subtype");
+            let is_link = subtype
+                .as_ref()
+                .is_some_and(|name| name.as_ref() == b"Link");
+            let is_attachment = subtype
+                .as_ref()
+                .is_some_and(|name| name.as_ref() == b"FileAttachment");
+            if !is_link && !is_attachment {
                 continue;
             }
             let Some(rect) = annotation.get::<PdfRect>(b"Rect") else {
                 continue;
             };
-            let Some(target) = self.link_target(&annotation) else {
+            let target = if is_attachment {
+                annotation_attachment(&annotation).map(|(name, _)| PdfLinkTarget::PageAttachment {
+                    annotation: u16::try_from(position).unwrap_or(u16::MAX),
+                    name,
+                })
+            } else {
+                self.link_target(&annotation)
+            };
+            let Some(target) = target else {
                 continue;
             };
             let displayed =
@@ -387,23 +399,53 @@ impl<'p> HayroDocument<'p> {
             .collect()
     }
 
-    pub(super) fn write_attachment(
+    /// The name and bytes of the file of a file-attachment icon on a page.
+    pub(super) fn page_attachment_data(
         &self,
-        index: usize,
-        destination: &Path,
-    ) -> Result<String, String> {
+        page_index: usize,
+        annotation: usize,
+    ) -> Result<(String, Vec<u8>), String> {
+        let page = self
+            .page(page_index)
+            .ok_or_else(|| "The page no longer exists".to_owned())?;
+        let (name, spec) = page
+            .raw()
+            .get::<Array<'p>>(b"Annots")
+            .and_then(|annotations| annotations.iter::<Dict<'p>>().nth(annotation))
+            .and_then(|annotation| annotation_attachment(&annotation))
+            .ok_or_else(|| "The attachment no longer exists".to_owned())?;
+        Ok((name, embedded_bytes(&spec)?))
+    }
+
+    /// The name and bytes of one of the document's embedded files.
+    pub(super) fn attachment_data(&self, index: usize) -> Result<(String, Vec<u8>), String> {
         let (name, spec) = self
             .embedded_files()
             .into_iter()
             .nth(index)
             .ok_or_else(|| "The attachment no longer exists".to_owned())?;
-        let stream = embedded_stream(&spec)
-            .ok_or_else(|| "The attachment has no embedded file data".to_owned())?;
-        let data = stream
-            .decoded()
-            .map_err(|error| format!("Could not decode the attachment: {error:?}"))?;
-        std::fs::write(destination, data.as_ref())
-            .map_err(|error| format!("Could not write the attachment: {error}"))?;
+        Ok((name, embedded_bytes(&spec)?))
+    }
+
+    /// Writes the file of a file-attachment icon on a page.
+    pub(super) fn write_page_attachment(
+        &self,
+        page_index: usize,
+        annotation: usize,
+        destination: &Path,
+    ) -> Result<String, String> {
+        let (name, data) = self.page_attachment_data(page_index, annotation)?;
+        write_file(&data, destination)?;
+        Ok(name)
+    }
+
+    pub(super) fn write_attachment(
+        &self,
+        index: usize,
+        destination: &Path,
+    ) -> Result<String, String> {
+        let (name, data) = self.attachment_data(index)?;
+        write_file(&data, destination)?;
         Ok(name)
     }
 
@@ -424,6 +466,33 @@ impl<'p> HayroDocument<'p> {
         }
         signatures
     }
+}
+
+/// The name and file specification of a FileAttachment annotation.
+fn annotation_attachment<'a>(annotation: &Dict<'a>) -> Option<(String, Dict<'a>)> {
+    let spec = annotation.get::<Dict<'a>>(b"FS")?;
+    embedded_stream(&spec)?;
+    let name = spec
+        .get::<PdfString<'_>>(b"UF")
+        .or_else(|| spec.get::<PdfString<'_>>(b"F"))
+        .map(|name| decode_text_string(name.as_bytes()))
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "attachment".to_owned());
+    Some((name, spec))
+}
+
+fn embedded_bytes(spec: &Dict<'_>) -> Result<Vec<u8>, String> {
+    let stream = embedded_stream(spec)
+        .ok_or_else(|| "The attachment has no embedded file data".to_owned())?;
+    let data = stream
+        .decoded()
+        .map_err(|error| format!("Could not decode the attachment: {error:?}"))?;
+    Ok(data.as_ref().to_vec())
+}
+
+fn write_file(data: &[u8], destination: &Path) -> Result<(), String> {
+    std::fs::write(destination, data)
+        .map_err(|error| format!("Could not write the attachment: {error}"))
 }
 
 fn embedded_stream<'a>(spec: &Dict<'a>) -> Option<Stream<'a>> {

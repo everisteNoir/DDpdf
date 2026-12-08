@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Web reader: the app's own code for text and PDF objects.** The page now builds the app's `text.rs` (glyph layout), `objects.rs` (outline, page labels, embedded files, links) and the one check for external addresses (`document.rs`), with the shared data types in `src/pdf/doc_types.rs`; the web copy of the link code is gone. So the web reader gets: a Contents drawer (outline, by keyboard with Tab and Enter; says so when there is none), page labels (the page box shows i, ii, 12L and takes them), selectable and copyable text (double click a word, triple click a line, drag), search over the app's text layout (real spaces and line breaks), file-attachment icons on pages and an Attached files list (Save, and Open for an embedded PDF), all taken out of the PDF only when clicked.
+- **File attachments on the page.** A file-attachment icon on a page can be clicked: a PDF opens as a new tab, any other file is saved where you choose (an Untrusted document asks for trust first, as for the panel). The Attachments panel has "Open in a tab" for embedded PDFs.
+- **Presentation controls.** In a presentation, B or W blanks the screen to black or white (a click or an arrow brings the page back), L shows a red dot that follows the pointer, and the page number is shown in the corner.
+- **Link hints.** F shows a two-letter hint over every link on screen; typing it follows the link (Esc cancels).
+- **Select a word or a line.** A double click on the text of a page selects the word under the pointer, a triple click the line; copy (Ctrl+C) then copies just that. Dragging a rectangle works as before.
+- **Extract text for a range of pages.** "Extract text from document" asks for the first and last page (all pages by default) before it asks where to save.
+- **Rename a favorite.** Right-click a favorite in the Favorites panel and choose Rename to give the page a name of your own.
+
 ## 1.3.1 — Trusted documents, one window, a better web reader
 
 - **Web reader: fits the text, slim on a phone, link to GitHub.** "Fit text" (the default zoom) shows the text block across the screen and hides the margins of the page, which are only cut off by the frame (the page is drawn whole, nothing extra is rendered); "Fit page" keeps the old fit. A page that has something in the cut margins (a wide figure or table, a cover) shows it: that page alone gets a wider frame, drawn smaller if it does not fit the screen, so nothing is lost. On a phone the bar is one slim row (search opens in its place) that slides away when you read down. A GitHub link to get the desktop app is in the bar and on the start page; the "Licences" link left the bar (it stays on the start page). The hidden file input no longer shows in the bar. The DDpdf logo is on the start page and is the tab icon. In Original colours the ground behind the pages is grey, not near-white (the page itself stays as it is). "Fit text" now makes the text block as wide as a page used to be, so the text is larger, and a scan (no text to go by) has its margins found from the first pages drawn.

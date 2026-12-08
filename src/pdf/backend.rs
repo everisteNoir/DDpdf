@@ -45,11 +45,26 @@ pub(super) trait PdfDocumentBackend {
     /// Text of one page, or only of the part inside a normalized top-left rectangle.
     /// `None` when the page cannot be read.
     fn page_text(&self, page_index: usize, normalized_rect: Option<[f32; 4]>) -> Option<String>;
+    /// The normalized box of the word, or of the whole line, under a normalized
+    /// top-left point. `None` when no text is near it.
+    fn text_unit_bounds(
+        &self,
+        page_index: usize,
+        normalized_point: [f32; 2],
+        whole_line: bool,
+    ) -> Option<[f32; 4]>;
     /// The text of one page as spans, lines and blocks in reading order, for
     /// structure detection. `None` when the page cannot be read.
     fn extract_page(&self, page_index: usize) -> Option<crate::math::ExtractedPage>;
     /// Writes one embedded file and returns its name from the PDF.
     fn save_attachment(&self, index: u16, destination: &Path) -> Result<String, String>;
+    /// Writes the file of a file-attachment icon on a page.
+    fn save_page_attachment(
+        &self,
+        page_index: usize,
+        annotation: u16,
+        destination: &Path,
+    ) -> Result<String, String>;
 }
 
 /// The PDF engine. Created once on the worker thread.
@@ -67,27 +82,4 @@ pub(super) trait PdfEngine {
 
 pub(super) fn create_engine() -> Box<dyn PdfEngine> {
     Box::new(super::hayro::HayroEngine::new())
-}
-
-/// Converts a normalized top-left rectangle to absolute coordinates, ordered
-/// as `[left, top, right, bottom]`.
-pub(super) fn normalized_rect_to_absolute(rect: [f32; 4], width: f32, height: f32) -> [f32; 4] {
-    let [x0, y0, x1, y1] = rect;
-    [
-        x0.min(x1).clamp(0.0, 1.0) * width,
-        y0.min(y1).clamp(0.0, 1.0) * height,
-        x0.max(x1).clamp(0.0, 1.0) * width,
-        y0.max(y1).clamp(0.0, 1.0) * height,
-    ]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn normalized_rect_is_ordered_and_clamped() {
-        let rect = normalized_rect_to_absolute([0.8, 0.9, 0.2, -0.5], 100.0, 200.0);
-        assert_eq!(rect, [20.0, 0.0, 80.0, 180.0]);
-    }
 }

@@ -222,6 +222,14 @@ pub struct DdPdfApp {
     search_id: u64,
     search_pending: bool,
     show_goto_dialog: bool,
+    show_export_dialog: bool,
+    /// An embedded PDF written to a temporary file, to open once it is there.
+    pending_open_attachment: Option<PathBuf>,
+    /// The view a word or line selection was asked for, until the worker answers.
+    pending_unit_slot: Option<usize>,
+    renaming_favorite: Option<(usize, String)>,
+    export_from_input: String,
+    export_to_input: String,
     /// The active document as the trust store knows it, and what it says.
     document_identity: Option<trust_store::Identity>,
     document_trust: trust_store::TrustState,
@@ -288,6 +296,14 @@ pub struct DdPdfApp {
     command_query: String,
     show_properties: bool,
     presentation_mode: bool,
+    /// F: every link on screen shows a two-letter hint; typing it follows the link.
+    link_hints: bool,
+    hint_typed: String,
+    hint_counter: usize,
+    /// B or W in a presentation: a black or white screen over the page.
+    presentation_blank: Option<Color32>,
+    /// L in a presentation: a red dot follows the pointer.
+    presentation_laser: bool,
     fullscreen_mode: bool,
     // Last fullscreen state sent to the window. Viewport commands request a
     // repaint, so sending one every frame would keep the UI redrawing forever.
@@ -415,6 +431,12 @@ impl DdPdfApp {
             search_id: 0,
             search_pending: false,
             show_goto_dialog: false,
+            show_export_dialog: false,
+            pending_open_attachment: None,
+            pending_unit_slot: None,
+            renaming_favorite: None,
+            export_from_input: String::new(),
+            export_to_input: String::new(),
             document_identity: None,
             document_trust: trust_store::TrustState::Untrusted,
             trust_prompt: None,
@@ -463,6 +485,11 @@ impl DdPdfApp {
             command_query: String::new(),
             show_properties: false,
             presentation_mode: false,
+            link_hints: false,
+            hint_typed: String::new(),
+            hint_counter: 0,
+            presentation_blank: None,
+            presentation_laser: false,
             fullscreen_mode: false,
             applied_fullscreen_mode: None,
             search_bar_was_open: false,
@@ -580,6 +607,7 @@ impl eframe::App for DdPdfApp {
         self.poll_worker(ctx);
         self.refresh_views();
         self.handle_input(ctx);
+        self.link_hint_keys(ctx);
         if self.applied_fullscreen_mode != Some(self.fullscreen_mode) {
             self.applied_fullscreen_mode = Some(self.fullscreen_mode);
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen_mode));
@@ -606,6 +634,8 @@ impl eframe::App for DdPdfApp {
         self.request_document_details_if_needed();
         self.command_palette(ctx);
         self.goto_dialog(ctx);
+        self.presentation_overlay(ctx);
+        self.export_dialog(ctx);
         self.relations_map(ctx);
         self.pinned_statements(ctx);
         self.properties_window(ctx);

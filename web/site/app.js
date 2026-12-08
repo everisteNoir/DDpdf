@@ -26,6 +26,8 @@ let visible = new Set();
 let busy = false;
 let generation = 0;
 let searchSeq = 0;
+let labels = []; // the label of each page (i, ii, 12L …), from the file
+let attachments = []; // the files embedded in the document
 
 // ---- layout -------------------------------------------------------------
 // zoom 0 fits the text block to the screen, -1 fits the whole page, above 0 is
@@ -68,6 +70,7 @@ function layout(reset = true) {
     inner.style.width = `${full}px`;
     inner.style.height = `${tall}px`;
     inner.style.left = `${-full * l}px`;
+    inner.style.setProperty('--k', full / w); // pixels to a point of the page
   });
   let y = TOP;
   tops = heights.map((tall) => {
@@ -153,6 +156,7 @@ async function pump() {
   for (const page of visible) {
     ensureHighlights(page);
     ensureLinks(page);
+    ensureText(page);
   }
   if (busy) return;
   evict();
@@ -208,6 +212,7 @@ async function openBytes(bytes, name) {
   observer.disconnect();
   visible.clear();
   linkPages.clear();
+  textPages.clear();
   trail.length = 0;
   $('back').disabled = true;
   $('pages').replaceChildren();
@@ -223,6 +228,9 @@ async function openBytes(bytes, name) {
     const layer = document.createElement('div');
     layer.className = 'hl';
     inner.appendChild(layer);
+    const text = document.createElement('div');
+    text.className = 'text';
+    inner.appendChild(text);
     const links = document.createElement('div');
     links.className = 'links';
     inner.appendChild(links);
@@ -231,6 +239,12 @@ async function openBytes(bytes, name) {
     observer.observe(el);
     return el;
   });
+  labels = reply.labels || [];
+  attachments = reply.attachments || [];
+  tocLoaded = false;
+  closeDrawer();
+  $('tocbtn').disabled = false;
+  $('goto').value = pageLabel(0);
   $('total').textContent = reply.pages;
   $('query').disabled = false;
   $('scroll').scrollTop = 0;
@@ -430,10 +444,16 @@ function goTo(page) {
   const i = Math.min(Math.max(page, 0), pageEls.length - 1);
   if (pageEls[i]) $('scroll').scrollTop = tops[i] - TOP + 8;
 }
-$('goto').onchange = () => goTo((parseInt($('goto').value, 10) || 1) - 1);
+// A page is found by its label (iii, 12L) first, then by its number.
+$('goto').onchange = () => {
+  const typed = $('goto').value.trim();
+  const byLabel = labels.findIndex((label) => label.toLowerCase() === typed.toLowerCase());
+  goTo(byLabel >= 0 ? byLabel : (parseInt(typed, 10) || 1) - 1);
+  $('goto').value = pageLabel(currentPage());
+};
 let lastTop = 0;
 $('scroll').addEventListener('scroll', () => {
-  if (pageEls.length) $('goto').value = currentPage() + 1;
+  if (pageEls.length && document.activeElement !== $('goto')) $('goto').value = pageLabel(currentPage());
   // On a phone the bar slides away going down and comes back going up.
   const now = $('scroll').scrollTop;
   if (now > lastTop + 6 && now > TOP && !document.body.classList.contains('searching')) $('header').classList.add('hide');
@@ -466,7 +486,12 @@ async function ensureLinks(page) {
     const a = document.createElement('a');
     a.style.cssText = `left:${x0 * 100}%;top:${y0 * 100}%;width:${(x1 - x0) * 100}%;height:${(y1 - y0) * 100}%`;
     if (link.u && !safeLink(link.u)) continue; // the engine filters too; this is the second check
-    if (link.u) {
+    if (link.a !== undefined) {
+      // A file-attachment icon: its file is taken out of the PDF only when clicked.
+      a.href = '#';
+      a.title = `Attached file: ${link.n}`;
+      a.onclick = (e) => { e.preventDefault(); saveFile(page, link.a); };
+    } else if (link.u) {
       a.href = link.u;
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
@@ -632,3 +657,127 @@ worker.onmessage = ({ data }) => {
   } else onSearch(data);
 };
 applyMode();
+
+// ---- page labels, contents and attached files ---------------------------------
+const pageLabel = (page) => labels[page] || String(page + 1);
+
+// A file taken out of the PDF and saved; a PDF can also be opened here.
+async function takeFile(page, which) {
+  const reply = await call('file', { page, which });
+  if (reply.error) { $('status').textContent = 'Could not take that file out of the PDF.'; return null; }
+  return reply;
+}
+async function saveFile(page, which) {
+  const file = await takeFile(page, which);
+  if (!file) return;
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([file.bytes]));
+  link.download = file.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
+async function openFileHere(which) {
+  const file = await takeFile(undefined, which);
+  if (file) openBytes(new Uint8Array(file.bytes), file.name);
+}
+
+// The text layer: one block for each line and one span for each word, laid on
+// the page, so the browser selects a word (double click) or a line (triple
+// click) and copies text with the app's own spaces and line breaks.
+const textPages = new Set();
+async function ensureText(page) {
+  if (textPages.has(page)) return;
+  textPages.add(page);
+  const { lines } = await call('lines', { page });
+  const layer = pageEls[page] && pageEls[page].querySelector('.text');
+  if (!layer) return;
+  const [w, h] = sizes[page];
+  const spans = [];
+  const fragment = document.createDocumentFragment();
+  for (const line of lines) {
+    const [x0, y0, x1, y1] = line.b;
+    const block = document.createElement('div');
+    block.className = 'line';
+    block.style.cssText = `left:${(x0 / w) * 100}%;top:${(y0 / h) * 100}%;width:${((x1 - x0) / w) * 100}%;height:${((y1 - y0) / h) * 100}%;font-size:calc(${y1 - y0} * var(--k) * 1px)`;
+    line.w.forEach(([word, wx0, wx1], i) => {
+      if (i) block.appendChild(document.createTextNode(' '));
+      const span = document.createElement('span');
+      span.textContent = word;
+      span.style.left = `${((wx0 - x0) / (x1 - x0 || 1)) * 100}%`;
+      span.dataset.width = wx1 - wx0;
+      block.appendChild(span);
+      spans.push(span);
+    });
+    fragment.appendChild(block);
+  }
+  layer.appendChild(fragment);
+  // Each word is stretched to the width the page gives it, so the selection
+  // lines up with the letters.
+  const k = parseFloat(getComputedStyle(layer.parentNode).getPropertyValue('--k')) || 1;
+  const widths = spans.map((span) => span.getBoundingClientRect().width);
+  spans.forEach((span, i) => {
+    const want = span.dataset.width * k;
+    if (widths[i] > 0 && want > 0) span.style.transform = `scaleX(${want / widths[i]})`;
+  });
+}
+
+// The drawer: the outline (by keyboard: Tab and Enter) and the attached files.
+let tocLoaded = false;
+function closeDrawer() { $('drawer').classList.remove('open'); }
+async function fillDrawer() {
+  tocLoaded = true;
+  const { outline } = await call('outline');
+  const toc = $('toc');
+  toc.replaceChildren();
+  if (!outline.length) {
+    const none = document.createElement('div');
+    none.className = 'none';
+    none.textContent = 'This document has no contents (bookmarks).';
+    toc.appendChild(none);
+  }
+  for (const entry of outline) {
+    const b = document.createElement('button');
+    b.textContent = entry.t;
+    b.style.paddingLeft = `${10 + Math.min(entry.d, 8) * 14}px`;
+    if (entry.p === null) b.disabled = true;
+    else b.onclick = () => { followLink(entry.p); if (innerWidth <= 640) closeDrawer(); };
+    toc.appendChild(b);
+  }
+  $('files-title').hidden = !attachments.length;
+  const files = $('files');
+  files.replaceChildren();
+  for (const file of attachments) {
+    const row = document.createElement('div');
+    row.className = 'file';
+    const name = document.createElement('span');
+    name.textContent = file.n;
+    row.appendChild(name);
+    if (/\.pdf$/i.test(file.n)) {
+      const open = document.createElement('button');
+      open.textContent = 'Open';
+      open.onclick = () => openFileHere(file.i);
+      row.appendChild(open);
+    }
+    const saveButton = document.createElement('button');
+    saveButton.textContent = 'Save';
+    saveButton.onclick = () => saveFile(undefined, file.i);
+    row.appendChild(saveButton);
+    files.appendChild(row);
+  }
+}
+$('tocbtn').onclick = async () => {
+  const open = $('drawer').classList.toggle('open');
+  if (open && !tocLoaded) await fillDrawer();
+};
+// A triple click selects the whole line (the words are positioned apart, so the
+// browser would take one word as a paragraph).
+$('pages').addEventListener('mousedown', (e) => {
+  const line = e.detail === 3 && e.target.closest && e.target.closest('.line');
+  if (!line) return;
+  e.preventDefault();
+  const range = document.createRange();
+  range.selectNodeContents(line);
+  const selection = getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+});

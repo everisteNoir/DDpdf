@@ -4,6 +4,7 @@
 
 mod backend;
 pub mod bench;
+mod doc_types;
 mod document;
 pub mod geometry;
 mod hayro;

@@ -13,6 +13,10 @@ async function load() {
   wasm = instance.exports;
 }
 
+function readJson(ptr) {
+  return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, ptr, wasm.json_len())));
+}
+
 function openBytes(bytes) {
   const ptr = wasm.alloc(bytes.length);
   new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
@@ -70,7 +74,63 @@ const handlers = {
     sizes = [];
     for (let i = 0; i < pages; i++) sizes.push([wasm.page_size(i, 0), wasm.page_size(i, 1)]);
     indexText(++opened);
-    return { pages, sizes };
+    const labels = await guarded(() => readJson(wasm.page_labels()), []);
+    const attachments = await guarded(() => readJson(wasm.attachments()), []);
+    return { pages, sizes, labels, attachments };
+  },
+  // The outline: `{ t: title, p: page or null, d: depth }`.
+  async outline() {
+    return { outline: await guarded(() => readJson(wasm.outline()), []) };
+  },
+  // A file taken out of the PDF (an embedded one, or the icon `which` on `page`):
+  // its bytes and a name that is safe to save it under.
+  async file({ page, which }) {
+    return guarded(() => {
+      const ptr = wasm.attachment_file(page === undefined ? 0xffffffff : page, which);
+      if (!ptr) return { error: 'file' };
+      const bytes = wasm.memory.buffer.slice(ptr, ptr + wasm.file_len());
+      return { name: readJson(wasm.json_ptr()), bytes };
+    }, { error: 'file' });
+  },
+  // The text of a page as lines of words for the selectable text layer:
+  // `{ b: [x0, y0, x1, y1], w: [[word, x0, x1], …] }`, page points, top-left origin.
+  async lines({ page }) {
+    const lines = await guarded(() => {
+      const { raw, boxes } = pageText(page, true);
+      const out = [];
+      let line = null; // { w: words, y0, y1 }
+      let word = null; // [text, x0, x1]
+      let at = 0;
+      const endWord = () => {
+        if (word) line.w.push(word);
+        word = null;
+      };
+      const endLine = () => {
+        endWord();
+        if (line) {
+          out.push({ b: [Math.min(...line.w.map((x) => x[1])), line.y0, Math.max(...line.w.map((x) => x[2])), line.y1], w: line.w });
+        }
+        line = null;
+      };
+      for (const ch of raw) {
+        const [x0, y0, x1, y1] = boxes.subarray(at * 4, at * 4 + 4);
+        at++;
+        if (ch === '\n') endLine();
+        else if (/\s/.test(ch) || x1 <= x0 || y1 <= y0) endWord();
+        else {
+          if (!line) line = { w: [], y0, y1 };
+          line.y0 = Math.min(line.y0, y0);
+          line.y1 = Math.max(line.y1, y1);
+          if (!word) word = ['', x0, x1];
+          word[0] += ch;
+          word[1] = Math.min(word[1], x0);
+          word[2] = Math.max(word[2], x1);
+        }
+      }
+      endLine();
+      return out;
+    }, []);
+    return { lines };
   },
   async render({ page, width, mode }) {
     const pixels = await guarded(() => {
@@ -86,7 +146,7 @@ const handlers = {
     const links = await guarded(() => {
       const ptr = wasm.page_links(page);
       if (!ptr) return [];
-      return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, ptr, wasm.links_len())));
+      return readJson(ptr);
     }, []);
     return { links };
   },
@@ -214,6 +274,6 @@ onmessage = async ({ data }) => {
   }
   const handler = handlers[type];
   const reply = handler ? await handler(data) : { error: 'unknown request' };
-  const transfer = reply.pixels ? [reply.pixels] : [];
+  const transfer = reply.pixels ? [reply.pixels] : reply.bytes ? [reply.bytes] : [];
   postMessage({ type: 'reply', seq, ...reply }, transfer);
 };

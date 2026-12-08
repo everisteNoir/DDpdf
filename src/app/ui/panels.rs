@@ -5,6 +5,124 @@ use crate::app::*;
 pub(in crate::app) const STATUS_LINE_HEIGHT: f32 = 26.0;
 
 impl DdPdfApp {
+    /// Link hints (F): reads the keys for the hint being typed.
+    pub(in crate::app) fn link_hint_keys(&mut self, ctx: &egui::Context) {
+        self.hint_counter = 0;
+        if !self.link_hints {
+            if !ctx.wants_keyboard_input()
+                && ctx.input(|input| input.key_pressed(egui::Key::F) && !input.modifiers.any())
+            {
+                self.link_hints = true;
+                self.hint_typed.clear();
+                self.status = "Link hints: type the letters of a link, Esc to cancel".to_owned();
+            }
+            return;
+        }
+        let (escape, backspace, typed) = ctx.input(|input| {
+            let typed: String = input
+                .events
+                .iter()
+                .filter_map(|event| match event {
+                    egui::Event::Text(text) => Some(text.to_ascii_lowercase()),
+                    _ => None,
+                })
+                .collect();
+            (
+                input.key_pressed(egui::Key::Escape),
+                input.key_pressed(egui::Key::Backspace),
+                typed,
+            )
+        });
+        if escape {
+            self.link_hints = false;
+            return;
+        }
+        if backspace {
+            self.hint_typed.pop();
+        }
+        // The F that started the hints arrives as text in the same frame.
+        for character in typed.chars().filter(char::is_ascii_lowercase) {
+            if self.hint_typed.len() < 2 {
+                self.hint_typed.push(character);
+            }
+        }
+    }
+
+    /// Controls drawn over a presentation: B / W blank the screen, L is a
+    /// laser dot, and a small page counter sits in the corner.
+    pub(in crate::app) fn presentation_overlay(&mut self, ctx: &egui::Context) {
+        if !self.presentation_mode {
+            return;
+        }
+        let typing = ctx.wants_keyboard_input();
+        if !typing {
+            let (black, white, laser) = ctx.input(|input| {
+                (
+                    input.key_pressed(egui::Key::B) && !input.modifiers.command,
+                    input.key_pressed(egui::Key::W) && !input.modifiers.command,
+                    input.key_pressed(egui::Key::L) && !input.modifiers.command,
+                )
+            });
+            let toggle = |current: Option<Color32>, color: Color32| {
+                if current == Some(color) {
+                    None
+                } else {
+                    Some(color)
+                }
+            };
+            if black {
+                self.presentation_blank = toggle(self.presentation_blank, Color32::BLACK);
+            }
+            if white {
+                self.presentation_blank = toggle(self.presentation_blank, Color32::WHITE);
+            }
+            if laser {
+                self.presentation_laser = !self.presentation_laser;
+            }
+        }
+        let screen = ctx.screen_rect();
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("ddpdf_presentation_overlay"),
+        ));
+        if let Some(color) = self.presentation_blank {
+            painter.rect_filled(screen, 0.0, color);
+            // Any click, arrow or page key brings the page back.
+            let wake = ctx.input(|input| {
+                input.pointer.any_click()
+                    || input.key_pressed(egui::Key::ArrowLeft)
+                    || input.key_pressed(egui::Key::ArrowRight)
+                    || input.key_pressed(egui::Key::PageUp)
+                    || input.key_pressed(egui::Key::PageDown)
+            });
+            if wake {
+                self.presentation_blank = None;
+            }
+            return;
+        }
+        if self.presentation_laser {
+            if let Some(position) = ctx.input(|input| input.pointer.hover_pos()) {
+                painter.circle_filled(
+                    position,
+                    9.0,
+                    Color32::from_rgba_unmultiplied(255, 0, 0, 80),
+                );
+                painter.circle_filled(position, 4.0, Color32::from_rgb(230, 20, 20));
+            }
+            ctx.set_cursor_icon(egui::CursorIcon::None);
+            ctx.request_repaint();
+        }
+        if self.page_count > 0 {
+            painter.text(
+                screen.right_bottom() - Vec2::new(14.0, 10.0),
+                egui::Align2::RIGHT_BOTTOM,
+                format!("{} / {}", self.page_label(self.page_index), self.page_count),
+                egui::FontId::proportional(13.0),
+                Color32::from_rgba_unmultiplied(140, 140, 140, 150),
+            );
+        }
+    }
+
     pub(in crate::app) fn status_bar(&mut self, ctx: &egui::Context) {
         if self.presentation_mode {
             return;

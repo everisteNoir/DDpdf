@@ -4,19 +4,17 @@
 
 #[path = "../../../src/color.rs"]
 mod color;
-mod links;
+mod shared;
+// The app's own PDF reading code, built here too (see `shared.rs`). The paths
+// `crate::math` and `crate::pdf` are the ones that code was written against.
+use shared::{math, pdf};
 
 use color::{ColorMode, ColorOptions, transform_rgba};
-use hayro::hayro_interpret::font::{Glyph, GlyphRun};
-use hayro::hayro_interpret::hayro_cmap::BfString;
 use hayro::hayro_interpret::hayro_syntax::Pdf;
 use hayro::hayro_interpret::hayro_syntax::page::Page;
 use hayro::hayro_interpret::util::TransformExt;
-use hayro::hayro_interpret::{
-    BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps,
-    InterpreterCache, InterpreterSettings, RenderContent, SoftMask, interpret_page,
-};
-use hayro::kurbo::{Affine, BezPath, Point, Rect};
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::peniko::ImageAlphaType;
 use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
@@ -27,15 +25,17 @@ use std::sync::Arc;
 struct State {
     pdf: &'static Pdf,
     render_cache: RenderCache<'static>,
-    text_cache: InterpreterCache<'static>,
     settings: InterpreterSettings,
     context: RenderContext,
     resources: Resources,
     out: Vec<u8>,
     text: Vec<u8>,
     boxes: Vec<f32>,
-    targets: links::Targets,
-    links: String,
+    doc: pdf::hayro::HayroDocument<'static>,
+    /// The last JSON answer (links, outline, labels, attachments, a word box).
+    json: String,
+    /// The last file taken out of the PDF.
+    file: Vec<u8>,
 }
 
 thread_local! {
@@ -78,15 +78,15 @@ pub unsafe extern "C" fn open(ptr: *mut u8, len: usize) -> i32 {
         *state.borrow_mut() = Some(State {
             pdf,
             render_cache: RenderCache::new(),
-            text_cache: InterpreterCache::new(),
             settings: InterpreterSettings::default(),
             context: RenderContext::new(1, 1),
             resources: Resources::default(),
             out: Vec::new(),
             text: Vec::new(),
             boxes: Vec::new(),
-            targets: links::Targets::new(pdf),
-            links: String::new(),
+            doc: pdf::hayro::HayroDocument::new(pdf),
+            json: String::new(),
+            file: Vec::new(),
         });
     });
     pages
@@ -160,114 +160,23 @@ pub extern "C" fn out_len() -> usize {
     with_state(|state| state.out.len()).unwrap_or(0)
 }
 
-/// Collects the characters of a page in content-stream order, with a space
-/// when the pen moves right of the previous glyph and a newline when it drops.
-/// Every character has a box (`left, top, right, bottom`, page points, top-left
-/// origin); the inserted spaces and newlines have an empty one.
-#[derive(Default)]
-struct TextCollector {
-    text: String,
-    boxes: Vec<f32>,
-    last: Option<(f64, f64)>,
-}
-
-impl TextCollector {
-    fn push(&mut self, text: &str, bounds: [f32; 4]) {
-        for c in text.chars() {
-            self.text.push(c);
-            self.boxes.extend_from_slice(&bounds);
-        }
-    }
-}
-
-impl<'a> Device<'a> for TextCollector {
-    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {}
-    fn push_clip_path(&mut self, _: &ClipPath) {}
-    fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode) {}
-    fn draw_image(&mut self, _: Image<'a, '_>, _: ImageDrawProps<'a>) {}
-    fn pop_clip(&mut self) {}
-    fn pop_transparency_group(&mut self) {}
-    fn draw_glyph_run(&mut self, run: &GlyphRun<'_, 'a>, props: DrawProps<'a>, mode: &DrawMode) {
-        if matches!(mode, DrawMode::Stroke(_)) {
-            return;
-        }
-        for positioned in run.glyphs() {
-            let Some(text) = positioned.as_unicode() else {
-                continue;
-            };
-            let transform = props.transform * positioned.transform();
-            let [a, b, _, _, x, y] = transform.as_coeffs();
-            let (advance, em) = match &**positioned {
-                Glyph::Outline(outline) => (outline.advance_width(), 1000.0),
-                Glyph::Type3(type3) => (type3.advance_width(), type3_em(&transform)),
-            };
-            let advance = advance.map_or(500.0, f64::from);
-            if let Some((last_x, last_y)) = self.last {
-                if (y - last_y).abs() > 3.0 {
-                    self.push("
-", [0.0; 4]);
-                } else if x - last_x > 1.0 && !self.text.ends_with(' ') {
-                    self.push(" ", [0.0; 4]);
-                }
-            }
-            // The box runs from the descender to the ascender of a typical
-            // Latin font, one advance wide.
-            let (bottom, top) = (-200.0 * em / 1000.0, 800.0 * em / 1000.0);
-            let corners = [
-                Point::new(0.0, bottom),
-                Point::new(advance, bottom),
-                Point::new(0.0, top),
-                Point::new(advance, top),
-            ]
-            .map(|corner| transform * corner);
-            let bounds = corners
-                .iter()
-                .skip(1)
-                .fold(Rect::from_points(corners[0], corners[0]), |rect, point| {
-                    rect.union_pt(*point)
-                });
-            let bounds = [bounds.x0 as f32, bounds.y0 as f32, bounds.x1 as f32, bounds.y1 as f32];
-            let bounds = if bounds.iter().all(|v| v.is_finite()) { bounds } else { [0.0; 4] };
-            match text {
-                BfString::Char(c) => self.push(c.encode_utf8(&mut [0; 4]), bounds),
-                BfString::String(s) => self.push(&s, bounds),
-            }
-            // The next glyph of the same word starts about one advance on.
-            self.last = Some((x + (a * a + b * b).sqrt() * advance + 0.5, y));
-        }
-    }
-}
-
-/// Glyph units to the em of a Type3 font; see the app's `text.rs`.
-fn type3_em(transform: &Affine) -> f64 {
-    let points_per_unit =
-        ((*transform * Point::new(0.0, 1.0)) - (*transform * Point::ZERO)).hypot();
-    if !points_per_unit.is_finite() || points_per_unit <= 0.0 {
-        return 1000.0;
-    }
-    10_f64.powf((4.0 / points_per_unit).log10().ceil())
-}
-
-/// Extracts the text of a page; returns a pointer to UTF-8 (length by
-/// `text_len`), or null.
+/// Extracts the text of a page with the app's own layout (spaces and line
+/// breaks from the glyph positions); returns a pointer to UTF-8 (length by
+/// `text_len`), or null. The box of every character (`left, top, right,
+/// bottom` in page points, top-left origin; zeros for an inferred space or
+/// break) is read with `page_boxes`.
 #[unsafe(no_mangle)]
 pub extern "C" fn page_text(index: usize) -> *const u8 {
     with_state(|state| {
-        let page = page_of(state, index)?;
-        let (w, h) = page.render_dimensions();
-        let mut settings = state.settings.clone();
-        settings.render_content = RenderContent::PAGE;
-        let mut context = Context::new(
-            page.initial_transform(true).to_kurbo(),
-            Rect::new(0.0, 0.0, f64::from(w), f64::from(h)),
-            &state.text_cache,
-            page.xref(),
-            settings,
-        );
-        let mut collector = TextCollector::default();
-        interpret_page(page, &mut context, &mut collector);
-        state.text = collector.text.into_bytes();
-        state.boxes = collector.boxes;
+        let chars = state.doc.chars(index)?;
+        let mut text = String::with_capacity(chars.len());
+        let mut boxes = Vec::with_capacity(chars.len() * 4);
+        for (character, bounds) in chars {
+            text.push(character);
+            boxes.extend_from_slice(&bounds.unwrap_or([0.0; 4]));
+        }
+        state.text = text.into_bytes();
+        state.boxes = boxes;
         Some(state.text.as_ptr())
     })
     .flatten()
@@ -291,20 +200,157 @@ pub extern "C" fn box_count() -> usize {
     with_state(|state| state.boxes.len()).unwrap_or(0)
 }
 
-/// The links of a page as JSON (see `links.rs`); a pointer to UTF-8, length by
-/// `links_len`.
+fn json_string(out: &mut String, text: &str) {
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+/// Keeps `json` as the answer and returns a pointer to it (length by `json_len`).
+fn answer(state: &mut State, json: String) -> *const u8 {
+    state.json = json;
+    state.json.as_ptr()
+}
+
+/// The links of a page as JSON: `[{"b":[x0,y0,x1,y1],"p":page,"t":top}` for an
+/// internal link, `"u":"address"` for an external one (already checked by the
+/// app's `safe_external_uri`), `"a":annotation,"n":"name"` for a file-attachment
+/// icon`]`. Boxes and `t` are shares of the displayed page, from the top left.
 #[unsafe(no_mangle)]
 pub extern "C" fn page_links(index: usize) -> *const u8 {
     with_state(|state| {
-        let page = page_of(state, index)?;
-        state.links = state.targets.page_links_json(page);
-        Some(state.links.as_ptr())
+        let mut out = String::from("[");
+        for (position, link) in state.doc.links(index).into_iter().enumerate() {
+            if position > 0 {
+                out.push(',');
+            }
+            let [x0, y0, x1, y1] = link.bounds;
+            out.push_str(&format!("{{\"b\":[{x0},{y0},{x1},{y1}],"));
+            match link.target {
+                pdf::PdfLinkTarget::InternalPage(page) => {
+                    out.push_str(&format!("\"p\":{page}"));
+                    if let Some(top) = link.top {
+                        out.push_str(&format!(",\"t\":{top}"));
+                    }
+                }
+                pdf::PdfLinkTarget::ExternalUri(uri) => {
+                    out.push_str("\"u\":");
+                    json_string(&mut out, &uri);
+                }
+                pdf::PdfLinkTarget::PageAttachment { annotation, name } => {
+                    out.push_str(&format!("\"a\":{annotation},\"n\":"));
+                    json_string(&mut out, &name);
+                }
+            }
+            out.push('}');
+        }
+        out.push(']');
+        answer(state, out)
+    })
+    .unwrap_or(std::ptr::null())
+}
+
+/// The outline as JSON: `[{"t":title,"p":page or null,"d":depth}]`.
+#[unsafe(no_mangle)]
+pub extern "C" fn outline() -> *const u8 {
+    with_state(|state| {
+        let mut out = String::from("[");
+        for (position, entry) in state.doc.outline().into_iter().enumerate() {
+            if position > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"t\":");
+            json_string(&mut out, &entry.title);
+            match entry.page_index {
+                Some(page) => out.push_str(&format!(",\"p\":{page}")),
+                None => out.push_str(",\"p\":null"),
+            }
+            out.push_str(&format!(",\"d\":{}}}", entry.depth));
+        }
+        out.push(']');
+        answer(state, out)
+    })
+    .unwrap_or(std::ptr::null())
+}
+
+/// The label of every page ("i", "ii", "1", "12L") as a JSON array of strings.
+#[unsafe(no_mangle)]
+pub extern "C" fn page_labels() -> *const u8 {
+    with_state(|state| {
+        let count = state.pdf.pages().len();
+        let mut out = String::from("[");
+        for (position, label) in state.doc.labels(count).into_iter().enumerate() {
+            if position > 0 {
+                out.push(',');
+            }
+            json_string(&mut out, &label);
+        }
+        out.push(']');
+        answer(state, out)
+    })
+    .unwrap_or(std::ptr::null())
+}
+
+/// The embedded files as JSON: `[{"i":index,"n":name,"s":size}]`.
+#[unsafe(no_mangle)]
+pub extern "C" fn attachments() -> *const u8 {
+    with_state(|state| {
+        let mut out = String::from("[");
+        for (position, file) in state.doc.attachments().into_iter().enumerate() {
+            if position > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!("{{\"i\":{},\"n\":", file.index));
+            json_string(&mut out, &file.name);
+            out.push_str(&format!(",\"s\":{}}}", file.size_bytes));
+        }
+        out.push(']');
+        answer(state, out)
+    })
+    .unwrap_or(std::ptr::null())
+}
+
+/// Takes a file out of the PDF: an embedded file (`page` is `usize::MAX`,
+/// `which` its index) or the file of an icon on a page. Returns a pointer to
+/// its bytes (length by `file_len`) and keeps the name, made safe to save under, as the JSON answer
+/// (`json_len`), or returns null.
+#[unsafe(no_mangle)]
+pub extern "C" fn attachment_file(page: usize, which: usize) -> *const u8 {
+    with_state(|state| {
+        let result = if page == usize::MAX {
+            state.doc.attachment_file(which)
+        } else {
+            state.doc.page_attachment_file(page, which)
+        };
+        let (name, data) = result.ok()?;
+        let mut out = String::new();
+        json_string(&mut out, &pdf::document::safe_attachment_filename(&name));
+        state.json = out;
+        state.file = data;
+        Some(state.file.as_ptr())
     })
     .flatten()
     .unwrap_or(std::ptr::null())
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn links_len() -> usize {
-    with_state(|state| state.links.len()).unwrap_or(0)
+pub extern "C" fn file_len() -> usize {
+    with_state(|state| state.file.len()).unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_ptr() -> *const u8 {
+    with_state(|state| state.json.as_ptr()).unwrap_or(std::ptr::null())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_len() -> usize {
+    with_state(|state| state.json.len()).unwrap_or(0)
 }
