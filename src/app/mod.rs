@@ -116,9 +116,27 @@ struct TileTextureKey {
     crop: Option<CropKey>,
 }
 
+/// A document password, kept in memory only; it never prints in a debug dump.
+#[derive(Clone)]
+struct Secret(String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(..)")
+    }
+}
+
+/// The password box is open for the active tab; `wrong` after a failed try.
+struct PasswordPrompt {
+    wrong: bool,
+}
+
 #[derive(Debug, Clone)]
 struct OpenTab {
     path: PathBuf,
+    /// The password this document was opened with, kept in memory for
+    /// Reload; never saved.
+    password: Option<Secret>,
     name: String,
     last_page: usize,
     page_count: usize,
@@ -222,6 +240,8 @@ pub struct DdPdfApp {
     search_id: u64,
     search_pending: bool,
     show_goto_dialog: bool,
+    password_prompt: Option<PasswordPrompt>,
+    password_input: String,
     show_export_dialog: bool,
     /// The toolbar is out of the way: the last scroll went down (see `auto_hide_bars`).
     bars_hidden: bool,
@@ -433,6 +453,8 @@ impl DdPdfApp {
             search_id: 0,
             search_pending: false,
             show_goto_dialog: false,
+            password_prompt: None,
+            password_input: String::new(),
             show_export_dialog: false,
             bars_hidden: false,
             pending_open_attachment: None,
@@ -638,6 +660,7 @@ impl eframe::App for DdPdfApp {
         self.request_document_details_if_needed();
         self.command_palette(ctx);
         self.goto_dialog(ctx);
+        self.password_dialog(ctx);
         self.presentation_overlay(ctx);
         self.export_dialog(ctx);
         self.relations_map(ctx);

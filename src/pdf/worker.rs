@@ -3,8 +3,14 @@
 use super::*;
 
 pub(super) enum ControlRequest {
-    Open { generation: u64, path: PathBuf },
-    Close { generation: u64 },
+    Open {
+        generation: u64,
+        path: PathBuf,
+        password: Option<String>,
+    },
+    Close {
+        generation: u64,
+    },
     Shutdown,
 }
 
@@ -159,9 +165,18 @@ impl PdfWorker {
         let _ = self.wake_tx.send(());
     }
 
-    pub fn open(&self, generation: u64, path: PathBuf) -> Result<(), String> {
+    pub fn open(
+        &self,
+        generation: u64,
+        path: PathBuf,
+        password: Option<String>,
+    ) -> Result<(), String> {
         self.control_tx
-            .send(ControlRequest::Open { generation, path })
+            .send(ControlRequest::Open {
+                generation,
+                path,
+                password,
+            })
             .map_err(|error| format!("PDF worker is unavailable: {error}"))?;
         self.ring();
         Ok(())
@@ -442,10 +457,14 @@ pub(super) fn worker_main(
                 active_generation = generation;
                 next = queues.serve(None, active_generation, engine.name());
             }
-            ControlRequest::Open { generation, path } => {
+            ControlRequest::Open {
+                generation,
+                path,
+                password,
+            } => {
                 active_generation = generation;
                 let mut after_session = ControlRequest::Shutdown;
-                let opened = engine.with_document(&path, &mut |document| {
+                let opened = engine.with_document(&path, password.as_deref(), &mut |document| {
                     let _ = queues.event_tx.send(PdfEvent::DocumentOpened {
                         generation,
                         page_count: document.page_count(),
@@ -456,7 +475,14 @@ pub(super) fn worker_main(
                 });
                 next = match opened {
                     Ok(()) => after_session,
-                    Err(message) => {
+                    Err(OpenError::NeedsPassword) => {
+                        let _ = queues.event_tx.send(PdfEvent::PasswordRequired {
+                            generation,
+                            wrong: password.is_some(),
+                        });
+                        queues.serve(None, active_generation, engine.name())
+                    }
+                    Err(OpenError::Failed(message)) => {
                         let _ = queues.event_tx.send(PdfEvent::DocumentOpenFailed {
                             generation,
                             message,

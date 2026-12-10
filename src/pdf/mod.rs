@@ -21,7 +21,7 @@ use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError, TrySendE
 use std::sync::Arc;
 use std::thread;
 
-use self::backend::{create_engine, PdfDocumentBackend};
+use self::backend::{create_engine, OpenError, PdfDocumentBackend};
 use self::document::unique_attachment_path;
 
 pub use self::document::safe_attachment_filename;

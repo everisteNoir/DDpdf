@@ -65,6 +65,7 @@ impl DdPdfApp {
                 continuous_row_fraction,
                 page_sizes: Vec::new(),
                 page_sizes_known: Vec::new(),
+                password: None,
             });
         }
     }
@@ -181,6 +182,7 @@ impl DdPdfApp {
                 continuous_row_fraction,
                 page_sizes: Vec::new(),
                 page_sizes_known: Vec::new(),
+                password: None,
             });
         }
         if self.tabs.is_empty() {

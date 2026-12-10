@@ -140,7 +140,7 @@ fn bench(options: &BenchOptions) -> Result<(), String> {
 
     let mut session_error = None;
     let open_started = Instant::now();
-    engine.with_document(&options.file, &mut |document| {
+    engine.with_document(&options.file, None, &mut |document| {
         let open_time = open_started.elapsed();
         if let Err(message) =
             bench_document(engine.name(), document, options, engine_time, open_time)

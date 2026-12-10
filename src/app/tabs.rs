@@ -48,6 +48,7 @@ impl DdPdfApp {
                 continuous_row_fraction,
                 page_sizes: Vec::new(),
                 page_sizes_known: Vec::new(),
+                password: None,
             });
             self.tabs.len() - 1
         };
@@ -80,6 +81,7 @@ impl DdPdfApp {
             tab_page_count,
             tab_scroll_offset,
             tab_row_fraction,
+            tab_password,
         ) = {
             let tab = &self.tabs[index];
             (
@@ -89,6 +91,7 @@ impl DdPdfApp {
                 tab.page_count,
                 tab.scroll_offset,
                 tab.continuous_row_fraction,
+                tab.password.as_ref().map(|secret| secret.0.clone()),
             )
         };
         self.active_tab = Some(index);
@@ -158,6 +161,7 @@ impl DdPdfApp {
         self.background_pending.clear();
         self.tile_pending.clear();
         self.last_error = None;
+        self.password_prompt = None;
         self.back_history.clear();
         self.forward_history.clear();
         // The new document is Untrusted until its trust has been read.
@@ -171,7 +175,7 @@ impl DdPdfApp {
             self.worker = Some(PdfWorker::spawn(move || ctx.request_repaint()));
         }
         if let Some(worker) = self.worker.as_ref() {
-            if let Err(error) = worker.open(self.generation, tab_path) {
+            if let Err(error) = worker.open(self.generation, tab_path, tab_password) {
                 self.last_error = Some(error);
             }
         }

@@ -167,6 +167,11 @@ pub enum PdfEvent {
         generation: u64,
         message: String,
     },
+    /// The file is encrypted: ask for a password (`wrong` when one was tried).
+    PasswordRequired {
+        generation: u64,
+        wrong: bool,
+    },
     PageRendered {
         request: PdfRenderRequest,
         /// Ready for upload: converted on the worker so the UI thread does no

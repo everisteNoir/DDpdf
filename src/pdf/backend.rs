@@ -71,13 +71,32 @@ pub(super) trait PdfDocumentBackend {
 pub(super) trait PdfEngine {
     /// The engine's name, shown in the document properties.
     fn name(&self) -> &'static str;
-    /// Opens `path` and runs `session` with the document. The document is
-    /// closed when `session` returns.
+    /// Opens `path` (with `password`, when one was given) and runs `session`
+    /// with the document. The document is closed when `session` returns.
     fn with_document(
         &self,
         path: &Path,
+        password: Option<&str>,
         session: &mut dyn FnMut(&dyn PdfDocumentBackend),
-    ) -> Result<(), String>;
+    ) -> Result<(), OpenError>;
+}
+
+/// Why a document could not be opened.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum OpenError {
+    /// The file is encrypted and no password, or a wrong one, was given.
+    NeedsPassword,
+    /// Anything else, as a message for the reader.
+    Failed(String),
+}
+
+impl From<OpenError> for String {
+    fn from(error: OpenError) -> Self {
+        match error {
+            OpenError::NeedsPassword => "Could not open PDF: it needs a password".to_owned(),
+            OpenError::Failed(message) => message,
+        }
+    }
 }
 
 pub(super) fn create_engine() -> Box<dyn PdfEngine> {

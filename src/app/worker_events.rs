@@ -103,6 +103,19 @@ impl DdPdfApp {
                     self.details_loaded_mask |= DETAILS_SIGNATURES;
                     ctx.request_repaint();
                 }
+                PdfEvent::PasswordRequired { generation, wrong }
+                    if generation == self.generation =>
+                {
+                    self.document_ready = false;
+                    self.page_count = 0;
+                    self.pending.clear();
+                    self.background_pending.clear();
+                    self.tile_pending.clear();
+                    self.password_prompt = Some(PasswordPrompt { wrong });
+                    self.password_input.clear();
+                    self.status = "Password needed".to_owned();
+                    ctx.request_repaint();
+                }
                 PdfEvent::DocumentOpenFailed {
                     generation,
                     message,

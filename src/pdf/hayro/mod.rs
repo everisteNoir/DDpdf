@@ -11,7 +11,7 @@ mod system_fonts;
 mod text;
 
 use self::cache::BoundedCache;
-use super::backend::{PdfDocumentBackend, PdfEngine, RenderedPage};
+use super::backend::{OpenError, PdfDocumentBackend, PdfEngine, RenderedPage};
 use super::search::{SearchQuery, SearchScope};
 use super::{
     AttachmentInfo, ContentBounds, OutlineEntry, PdfLinkArea, PdfRenderRequest, SearchHit,
@@ -20,7 +20,7 @@ use super::{
 use hayro::hayro_interpret::{InterpreterCache, InterpreterSettings};
 use hayro::hayro_syntax::object::ObjectIdentifier;
 use hayro::hayro_syntax::page::Page;
-use hayro::hayro_syntax::{LoadPdfError, Pdf};
+use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 use hayro::vello_cpu::{RenderContext, RenderSettings as RasterSettings, Resources};
 use hayro::RenderCache;
 use std::cell::{OnceCell, RefCell};
@@ -46,25 +46,40 @@ impl PdfEngine for HayroEngine {
     fn with_document(
         &self,
         path: &Path,
+        password: Option<&str>,
         session: &mut dyn FnMut(&dyn PdfDocumentBackend),
-    ) -> Result<(), String> {
-        let bytes = std::fs::read(path).map_err(|error| format!("Could not read PDF: {error}"))?;
-        let pdf = catch_unwind(|| Pdf::new(Arc::new(bytes)))
-            .map_err(|_| "Could not open PDF: the Hayro parser failed on this file".to_owned())?
-            .map_err(describe_load_error)?;
+    ) -> Result<(), OpenError> {
+        let bytes = std::fs::read(path)
+            .map_err(|error| OpenError::Failed(format!("Could not read PDF: {error}")))?;
+        let password = password.unwrap_or("");
+        let pdf = catch_unwind(|| Pdf::new_with_password(Arc::new(bytes), password))
+            .map_err(|_| {
+                OpenError::Failed(
+                    "Could not open PDF: the Hayro parser failed on this file".to_owned(),
+                )
+            })?
+            .map_err(open_error)?;
         // Every engine object below borrows `pdf`, which lives on this stack
         // frame for the whole session.
-        let document = HayroDocument::new(&pdf);
+        let document = HayroDocument::new(&pdf).with_password(password);
         session(&document);
         Ok(())
     }
 }
 
+/// A password asks the reader for one; every other failure is a message.
+fn open_error(error: LoadPdfError) -> OpenError {
+    match error {
+        LoadPdfError::Decryption(DecryptionError::PasswordProtected) => OpenError::NeedsPassword,
+        other => OpenError::Failed(describe_load_error(other)),
+    }
+}
+
 fn describe_load_error(error: LoadPdfError) -> String {
     match error {
-        LoadPdfError::Decryption(error) => format!(
-            "Could not open PDF: it is password-protected or uses unsupported encryption ({error:?})"
-        ),
+        LoadPdfError::Decryption(error) => {
+            format!("Could not open PDF: it uses unsupported or invalid encryption ({error:?})")
+        }
         LoadPdfError::Invalid => "Could not open PDF: the file is damaged or not a PDF".to_owned(),
     }
 }
@@ -116,6 +131,9 @@ const SEARCH_THREAD_STACK_BYTES: usize = 32 << 20;
 
 pub(super) struct HayroDocument<'p> {
     pdf: &'p Pdf,
+    /// The password the file was opened with, for the helper threads that
+    /// read it again. Empty for a file that needs none.
+    password: String,
     render_cache: RenderCache<'p>,
     text_cache: InterpreterCache<'p>,
     settings: InterpreterSettings,
@@ -137,9 +155,15 @@ pub(super) struct HayroDocument<'p> {
 }
 
 impl<'p> HayroDocument<'p> {
+    fn with_password(mut self, password: &str) -> Self {
+        self.password = password.to_owned();
+        self
+    }
+
     fn new(pdf: &'p Pdf) -> Self {
         Self {
             pdf,
+            password: String::new(),
             render_cache: RenderCache::new(),
             text_cache: InterpreterCache::new(),
             settings: InterpreterSettings {
@@ -230,6 +254,7 @@ impl<'p> HayroDocument<'p> {
             return;
         }
         let data = self.pdf.data().clone();
+        let password = self.password.as_str();
         let results: Vec<(usize, text::SearchText)> = std::thread::scope(|scope| {
             let handles: Vec<_> = (0..workers)
                 .map(|worker| {
@@ -239,7 +264,7 @@ impl<'p> HayroDocument<'p> {
                     std::thread::Builder::new()
                         .stack_size(SEARCH_THREAD_STACK_BYTES)
                         .spawn_scoped(scope, move || {
-                            let Ok(pdf) = Pdf::new(data) else {
+                            let Ok(pdf) = Pdf::new_with_password(data, password) else {
                                 return Vec::new();
                             };
                             let document = HayroDocument::new(&pdf);
