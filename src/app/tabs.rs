@@ -48,6 +48,7 @@ impl DdPdfApp {
                 continuous_row_fraction,
                 page_sizes: Vec::new(),
                 page_sizes_known: Vec::new(),
+                password: None,
             });
             self.tabs.len() - 1
         };
@@ -58,6 +59,30 @@ impl DdPdfApp {
             .insert(0, path.to_string_lossy().into_owned());
         self.settings.recent_files.truncate(12);
         self.activate_tab(index);
+    }
+
+    /// The key a file's password is remembered under for this run: the file
+    /// changing (size or modified time) forgets it.
+    fn password_key(path: &std::path::Path) -> Option<(PathBuf, u64, std::time::SystemTime)> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some((path.to_path_buf(), meta.len(), meta.modified().ok()?))
+    }
+
+    fn session_password(&self, path: &std::path::Path) -> Option<Secret> {
+        self.session_passwords
+            .get(&Self::password_key(path)?)
+            .cloned()
+    }
+
+    pub(in crate::app) fn remember_password(&mut self, path: &std::path::Path, password: Secret) {
+        if let Some(key) = Self::password_key(path) {
+            self.session_passwords.insert(key, password);
+        }
+    }
+
+    pub(in crate::app) fn forget_password(&mut self, path: &std::path::Path) {
+        self.session_passwords
+            .retain(|(known, _, _), _| known != path);
     }
 
     pub(in crate::app) fn activate_tab(&mut self, index: usize) {
@@ -80,6 +105,7 @@ impl DdPdfApp {
             tab_page_count,
             tab_scroll_offset,
             tab_row_fraction,
+            tab_password,
         ) = {
             let tab = &self.tabs[index];
             (
@@ -89,6 +115,10 @@ impl DdPdfApp {
                 tab.page_count,
                 tab.scroll_offset,
                 tab.continuous_row_fraction,
+                tab.password
+                    .clone()
+                    .or_else(|| self.session_password(&tab.path))
+                    .map(|secret| secret.0),
             )
         };
         self.active_tab = Some(index);
@@ -158,6 +188,7 @@ impl DdPdfApp {
         self.background_pending.clear();
         self.tile_pending.clear();
         self.last_error = None;
+        self.password_prompt = None;
         self.back_history.clear();
         self.forward_history.clear();
         // The new document is Untrusted until its trust has been read.
@@ -171,7 +202,7 @@ impl DdPdfApp {
             self.worker = Some(PdfWorker::spawn(move || ctx.request_repaint()));
         }
         if let Some(worker) = self.worker.as_ref() {
-            if let Err(error) = worker.open(self.generation, tab_path) {
+            if let Err(error) = worker.open(self.generation, tab_path, tab_password) {
                 self.last_error = Some(error);
             }
         }

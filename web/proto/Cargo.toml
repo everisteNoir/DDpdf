@@ -13,8 +13,8 @@ license = "MIT"
 crate-type = ["cdylib"]
 
 [dependencies]
-hayro = "=0.9.0"
-vello_cpu = { version = "=0.3.0", default-features = false, features = ["std"] }
+hayro = "=0.10.0"
+vello_cpu = { version = "=0.4.0", default-features = false, features = ["std", "u8_pipeline"] }
 serde = { version = "1.0", features = ["derive"] }
 
 [profile.release]

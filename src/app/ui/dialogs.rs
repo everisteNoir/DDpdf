@@ -60,6 +60,70 @@ impl DdPdfApp {
         }
     }
 
+    /// Asks for the password of an encrypted document. The password stays on
+    /// the tab, in memory, so Reload does not ask again.
+    pub(in crate::app) fn password_dialog(&mut self, ctx: &egui::Context) {
+        let Some(wrong) = self.password_prompt.as_ref().map(|prompt| prompt.wrong) else {
+            return;
+        };
+        let mut submit = false;
+        let mut cancel = false;
+        egui::Window::new("This PDF is password-protected")
+            .id(egui::Id::new("ddpdf_password"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.label(&self.document_name);
+                ui.add_space(4.0);
+                if wrong {
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        "That password did not work. Try again.",
+                    );
+                }
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut self.password_input)
+                        .password(true)
+                        .desired_width(240.0)
+                        .hint_text("Password"),
+                );
+                response.request_focus();
+                let enter =
+                    response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                ui.horizontal(|ui| {
+                    if ui.button("Open").clicked() || enter {
+                        submit = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            cancel = true;
+        }
+        if submit {
+            let password = std::mem::take(&mut self.password_input);
+            self.password_prompt = None;
+            if let Some(index) = self.active_tab {
+                let path = self.tabs[index].path.clone();
+                self.remember_password(&path, Secret(password.clone()));
+                self.tabs[index].password = Some(Secret(password));
+                self.active_tab = None;
+                self.activate_tab(index);
+            }
+        } else if cancel {
+            self.password_input.clear();
+            self.password_prompt = None;
+            if let Some(index) = self.active_tab {
+                self.tabs[index].password = None;
+            }
+            self.last_error = Some("You shall not pass! No password, no PDF.".to_owned());
+            self.status = "Could not open document".to_owned();
+        }
+    }
+
     pub(in crate::app) fn goto_dialog(&mut self, ctx: &egui::Context) {
         if !self.show_goto_dialog {
             return;

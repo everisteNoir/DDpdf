@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Password-protected PDFs open.** A file that needs a password now shows a box (masked field, Open / Cancel, Enter submits; a wrong password says so and asks again). The password is remembered in memory for that file until you quit the app, so Reload, search, and closing and reopening the tab do not ask again; nothing is saved to disk, and a file that changes (size or date) is asked for again. Cancel leaves a message instead of a document. Files with other encryption problems keep their own message.
+
+- **Hayro 0.10.0** (was 0.9.0), with its vello_cpu 0.4 renderer, in the app and in the web reader (the web `.wasm` grows by about 6% gzipped). Only one API change reached our code: transparency groups now carry two more flags (isolated, knockout), which the text readers ignore.
+
 - **Toolbar menus as icons.** File (a sheet) and View (an eye) are icon buttons; the Go To and Favorites menus are gone (page box, shortcuts, the sidebar's star view and Ctrl+K do the same). Back and Forward in the page history are two arrow buttons beside the page box. A narrow window has one menu icon holding File and View.
 
 - **Tabs, Find and sidebar, third pass.** Modern document tabs are larger pills with Apple-style continuous corners. Find sits in the middle of the toolbar. The sidebar's text panels (contents, favorites, search results...) have a title and plain rows that light up under the pointer instead of a framed button for each entry.

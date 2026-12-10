@@ -103,6 +103,25 @@ impl DdPdfApp {
                     self.details_loaded_mask |= DETAILS_SIGNATURES;
                     ctx.request_repaint();
                 }
+                PdfEvent::PasswordRequired { generation, wrong }
+                    if generation == self.generation =>
+                {
+                    self.document_ready = false;
+                    self.page_count = 0;
+                    self.pending.clear();
+                    self.background_pending.clear();
+                    self.tile_pending.clear();
+                    // A remembered password that no longer works is dropped.
+                    if let Some(index) = self.active_tab {
+                        let path = self.tabs[index].path.clone();
+                        self.forget_password(&path);
+                        self.tabs[index].password = None;
+                    }
+                    self.password_prompt = Some(PasswordPrompt { wrong });
+                    self.password_input.clear();
+                    self.status = "Password needed".to_owned();
+                    ctx.request_repaint();
+                }
                 PdfEvent::DocumentOpenFailed {
                     generation,
                     message,

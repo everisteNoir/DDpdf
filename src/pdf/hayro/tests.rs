@@ -69,7 +69,7 @@ fn with_pdf(pdf: Vec<u8>, check: impl FnOnce(&dyn PdfDocumentBackend)) {
     ));
     std::fs::write(&path, pdf).expect("write sample PDF");
     let mut check = Some(check);
-    let result = HayroEngine::new().with_document(&path, &mut |document| {
+    let result = HayroEngine::new().with_document(&path, None, &mut |document| {
         (check.take().expect("session runs once"))(document)
     });
     let _ = std::fs::remove_file(&path);
@@ -266,8 +266,8 @@ fn reads_links_outline_metadata_and_attachments() {
 fn damaged_files_fail_to_open_with_a_message() {
     let path = std::env::temp_dir().join(format!("ddpdf-hayro-bad-{}.pdf", std::process::id()));
     std::fs::write(&path, b"not a pdf at all").unwrap();
-    let result =
-        HayroEngine::new().with_document(&path, &mut |_| panic!("a damaged file must not open"));
+    let result = HayroEngine::new()
+        .with_document(&path, None, &mut |_| panic!("a damaged file must not open"));
     let _ = std::fs::remove_file(&path);
     assert!(result.is_err());
 }
@@ -320,7 +320,7 @@ fn named_destinations_resolve_for_links_and_outline() {
     ];
     let path = std::env::temp_dir().join(format!("ddpdf-hayro-named-{}.pdf", std::process::id()));
     std::fs::write(&path, build_pdf(&objects, "")).unwrap();
-    let result = HayroEngine::new().with_document(&path, &mut |document| {
+    let result = HayroEngine::new().with_document(&path, None, &mut |document| {
         let links = rendered(document, request(0, 100)).links;
         assert_eq!(links.len(), 1);
         assert!(matches!(links[0].target, PdfLinkTarget::InternalPage(1)));
@@ -725,4 +725,19 @@ fn trees_that_point_back_at_themselves_and_huge_labels_do_not_hang_or_balloon() 
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
     assert_eq!(page_labels.len(), 1);
     assert!(page_labels[0].len() < 100, "{}", page_labels[0].len());
+}
+
+#[test]
+fn only_a_missing_or_wrong_password_asks_for_one() {
+    assert_eq!(
+        open_error(LoadPdfError::Decryption(DecryptionError::PasswordProtected)),
+        OpenError::NeedsPassword
+    );
+    for error in [
+        LoadPdfError::Invalid,
+        LoadPdfError::Decryption(DecryptionError::InvalidEncryption),
+        LoadPdfError::Decryption(DecryptionError::UnsupportedAlgorithm),
+    ] {
+        assert!(matches!(open_error(error), OpenError::Failed(_)));
+    }
 }
