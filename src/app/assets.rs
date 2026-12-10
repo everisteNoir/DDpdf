@@ -22,6 +22,41 @@ impl DdPdfApp {
         }
     }
 
+    /// Makes the logo shown in the title row and on the start page follow the
+    /// application icon chosen in Settings (a built-in one or an imported file);
+    /// with the default icon it is the dragon head.
+    pub(in crate::app) fn refresh_logo(&mut self, ctx: &egui::Context) {
+        let chosen = self
+            .settings
+            .app_icon_path
+            .as_deref()
+            .and_then(load_icon_data_from_path)
+            .or_else(|| {
+                (self.settings.app_icon_variant != AppIconVariant::Crimson)
+                    .then(|| load_embedded_icon(self.settings.app_icon_variant))
+                    .flatten()
+            });
+        let image = match chosen {
+            Some(icon) => ColorImage::from_rgba_unmultiplied(
+                [icon.width as usize, icon.height as usize],
+                &icon.rgba,
+            ),
+            None => {
+                let Ok(head) =
+                    image::load_from_memory(include_bytes!("../../assets/dragon-head-256.png"))
+                else {
+                    return;
+                };
+                let head = head.into_rgba8();
+                ColorImage::from_rgba_unmultiplied(
+                    [head.width() as usize, head.height() as usize],
+                    head.as_raw(),
+                )
+            }
+        };
+        self.dragon_logo = ctx.load_texture("ddpdf-logo", image, TextureOptions::LINEAR);
+    }
+
     pub(in crate::app) fn paint_dragon_logo(&self, ui: &mut egui::Ui, size: f32) {
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
         let rounding = if self.palette().classic { 0.0 } else { 7.0 };

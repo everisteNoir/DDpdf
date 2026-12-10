@@ -146,8 +146,14 @@ impl DdPdfApp {
                 );
 
                 let mut x = tabs_left;
-                let tab_top = bar.bottom() - TAB_HEIGHT;
-                for (position, index) in shown.iter().copied().enumerate() {
+                // Classic tabs sit on the bar's bottom edge; Modern tabs are pills
+                // centred in the bar, so the name is centred in the pill.
+                let tab_top = if p.classic {
+                    bar.bottom() - TAB_HEIGHT
+                } else {
+                    bar.center().y - TAB_HEIGHT / 2.0
+                };
+                for index in shown.iter().copied() {
                     let rect = Rect::from_min_size(
                         egui::pos2(x, tab_top),
                         Vec2::new(widths[index], TAB_HEIGHT),
@@ -175,7 +181,12 @@ impl DdPdfApp {
                         .on_hover_text("Close tab");
 
                     let painter = ui.painter();
-                    if active {
+                    if active && !p.classic {
+                        // A rounded pill like the web bar's controls, with a
+                        // short crimson line under the name.
+                        let pill = tab_pill(rect, bar);
+                        painter.add(squircle(pill, p.card, egui::Stroke::new(1.0_f32, p.stroke)));
+                    } else if active {
                         let shape = egui::Rounding {
                             nw: if p.classic { 0.0 } else { 10.0 },
                             ne: if p.classic { 0.0 } else { 10.0 },
@@ -217,20 +228,11 @@ impl DdPdfApp {
                         );
                     } else {
                         if response.hovered() {
-                            painter.rect_filled(
-                                rect.shrink2(Vec2::new(0.0, 2.0)),
-                                p.control_rounding,
+                            painter.add(squircle(
+                                tab_pill(rect, bar),
                                 p.raised,
-                            );
-                        }
-                        let previous_active =
-                            position > 0 && self.active_tab == Some(shown[position - 1]);
-                        if position > 0 && !previous_active && !response.hovered() {
-                            painter.vline(
-                                rect.left() - 1.0,
-                                rect.y_range().shrink(8.0),
-                                egui::Stroke::new(1.0_f32, p.stroke),
-                            );
+                                egui::Stroke::NONE,
+                            ));
                         }
                     }
                     let text_color = if active { p.text } else { p.text_muted };
@@ -518,6 +520,35 @@ impl DdPdfApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
         }
     }
+}
+
+/// The pill behind a Modern tab: the tab's width, nearly the whole bar high.
+fn tab_pill(rect: Rect, bar: Rect) -> Rect {
+    Rect::from_min_max(
+        egui::pos2(rect.left(), bar.top() + 3.0),
+        egui::pos2(rect.right(), bar.bottom() - 3.0),
+    )
+}
+
+/// A pill with Apple's continuous corners (a superellipse of exponent 5 at the
+/// ends), which looks rounder and calmer than circular arcs.
+fn squircle(rect: Rect, fill: Color32, stroke: egui::Stroke) -> egui::Shape {
+    const STEPS: usize = 96;
+    const EXPONENT: f32 = 5.0;
+    let (a, b) = (rect.width() / 2.0, rect.height() / 2.0);
+    let r = a.min(b);
+    let (ix, iy) = (a - r, b - r);
+    let c = rect.center();
+    let points = (0..STEPS)
+        .map(|k| {
+            let t = k as f32 / STEPS as f32 * std::f32::consts::TAU;
+            let (cos, sin) = (t.cos(), t.sin());
+            let x = cos.signum() * (cos.abs().powf(2.0 / EXPONENT) * r + ix);
+            let y = sin.signum() * (sin.abs().powf(2.0 / EXPONENT) * r + iy);
+            c + Vec2::new(x, y)
+        })
+        .collect();
+    egui::Shape::convex_polygon(points, fill, stroke)
 }
 
 #[cfg(test)]

@@ -43,7 +43,10 @@ impl DdPdfApp {
     }
 
     pub(in crate::app) fn reading_dock(&mut self, ctx: &egui::Context, viewport: Rect) {
-        if self.page_count == 0 || self.dock_in_sidebar() {
+        if self.page_count == 0
+            || self.dock_in_sidebar()
+            || self.toolbar_hosts_dock(ctx.screen_rect().width())
+        {
             return;
         }
         let p = self.palette();
@@ -83,8 +86,7 @@ impl DdPdfApp {
             })
             .inner_margin(egui::Margin::symmetric(10.0, 6.0));
 
-        let mut appearance_button = None;
-        let area = egui::Area::new(egui::Id::new("reading_dock"))
+        egui::Area::new(egui::Id::new("reading_dock"))
             .order(egui::Order::Foreground)
             .fixed_pos(anchor)
             .pivot(egui::Align2::CENTER_BOTTOM)
@@ -101,9 +103,7 @@ impl DdPdfApp {
                         self.dock_pages(ui, &p, compact);
                         if !compact {
                             divider(ui, &p, 22.0);
-                            self.dock_zoom(ui, &p);
-                            divider(ui, &p, 22.0);
-                            appearance_button = Some(self.dock_appearance_button(ui, &p));
+                            self.dock_zoom(ui, &p, true);
                         }
                         if !self.presentation_mode {
                             divider(ui, &p, 22.0);
@@ -135,27 +135,23 @@ impl DdPdfApp {
                     });
                 });
             });
-
-        if let Some(button) = appearance_button {
-            self.appearance_panel(ctx, &p, button, area.response.rect);
-        } else {
-            self.appearance_open = false;
-        }
     }
 
     /// Pointer tools as a switch: select text, drag to pan, or hold to magnify.
-    fn dock_tools(&mut self, ui: &mut egui::Ui, p: &Palette) {
+    pub(in crate::app) fn dock_tools(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let hand_hint = shortcut_hint(&self.settings.shortcuts, ShortcutAction::ToggleHandTool);
         let lens_hint = shortcut_hint(&self.settings.shortcuts, ShortcutAction::ToggleMagnifier);
         let size = Vec2::new(32.0, 30.0);
         let (tray, _) =
             ui.allocate_exact_size(Vec2::new(size.x * 3.0 + 10.0, 36.0), egui::Sense::hover());
-        ui.painter().rect(
-            tray,
-            if p.classic { p.control_rounding } else { 12.0 },
-            p.field,
-            egui::Stroke::new(1.0_f32, p.stroke),
-        );
+        if p.classic {
+            ui.painter().rect(
+                tray,
+                p.control_rounding,
+                p.field,
+                egui::Stroke::new(1.0_f32, p.stroke),
+            );
+        }
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(tray.shrink(3.0)), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.horizontal_centered(|ui| {
@@ -181,10 +177,34 @@ impl DdPdfApp {
         });
     }
 
-    fn dock_pages(&mut self, ui: &mut egui::Ui, p: &Palette, compact: bool) {
+    pub(in crate::app) fn dock_pages(&mut self, ui: &mut egui::Ui, p: &Palette, compact: bool) {
         let size = Vec2::new(28.0, 32.0);
         let can_go_back = self.current_slot() > 0;
         let can_go_forward = self.current_slot() + 1 < self.slot_count();
+        let back_tip = format!(
+            "Back to where you were · {}",
+            shortcut_hint(&self.settings.shortcuts, ShortcutAction::HistoryBack)
+        );
+        let forward_tip = format!(
+            "Forward · {}",
+            shortcut_hint(&self.settings.shortcuts, ShortcutAction::HistoryForward)
+        );
+        let history_back = ui
+            .add_enabled_ui(!self.back_history.is_empty(), |ui| {
+                icon_button(ui, p, Icon::Undo, size, false, &back_tip)
+            })
+            .inner;
+        if history_back.clicked() {
+            self.history_back();
+        }
+        let history_forward = ui
+            .add_enabled_ui(!self.forward_history.is_empty(), |ui| {
+                icon_button(ui, p, Icon::Redo, size, false, &forward_tip)
+            })
+            .inner;
+        if history_forward.clicked() {
+            self.history_forward();
+        }
         let back = ui
             .add_enabled_ui(can_go_back, |ui| {
                 icon_button(ui, p, Icon::ChevronLeft, size, false, "Previous page")
@@ -240,19 +260,12 @@ impl DdPdfApp {
         }
     }
 
-    fn dock_zoom(&mut self, ui: &mut egui::Ui, p: &Palette) {
+    pub(in crate::app) fn dock_zoom(&mut self, ui: &mut egui::Ui, p: &Palette, above: bool) {
         let size = Vec2::new(28.0, 32.0);
         if icon_button(ui, p, Icon::Minus, size, false, "Zoom out").clicked() {
             self.set_manual_zoom(self.settings.zoom / 1.15);
         }
         let fitting = self.settings.fit_width || self.settings.fit_page || self.settings.fit_height;
-        if !fitting {
-            ui.label(
-                egui::RichText::new(format!("{:.0}%", self.settings.zoom * 100.0))
-                    .font(compact_font(p, 13.0))
-                    .color(p.text),
-            );
-        }
         if icon_button(ui, p, Icon::Plus, size, false, "Zoom in").clicked() {
             self.set_manual_zoom(self.settings.zoom * 1.15);
         }
@@ -263,8 +276,12 @@ impl DdPdfApp {
             hint(ShortcutAction::FitContent),
             hint(ShortcutAction::FitHeight),
         );
-        let button =
-            chevron_button(ui, p, self.zoom_mode_label()).on_hover_text("Fit and zoom presets");
+        let zoom_label = if fitting {
+            self.zoom_mode_label().to_owned()
+        } else {
+            format!("{:.0}%", self.settings.zoom * 100.0)
+        };
+        let button = chevron_button(ui, p, &zoom_label).on_hover_text("Fit and zoom presets");
         let popup_id = egui::Id::new("dock_zoom_menu");
         if button.clicked() {
             ui.memory_mut(|memory| memory.toggle_popup(popup_id));
@@ -273,7 +290,11 @@ impl DdPdfApp {
             ui,
             popup_id,
             &button,
-            egui::AboveOrBelow::Above,
+            if above {
+                egui::AboveOrBelow::Above
+            } else {
+                egui::AboveOrBelow::Below
+            },
             egui::PopupCloseBehavior::CloseOnClick,
             |ui| {
                 ui.set_min_width(190.0);
@@ -338,54 +359,14 @@ impl DdPdfApp {
         );
     }
 
-    fn dock_appearance_button(&mut self, ui: &mut egui::Ui, p: &Palette) -> egui::Response {
-        // One line: the saturated-colours switch lives in the panel it opens.
-        let title = format!("Appearance: {}", self.settings.color_mode.label());
-        let title_galley = ui
-            .painter()
-            .layout_no_wrap(title, text_font(p, 13.0), p.text);
-        let title_size = title_galley.size();
-        let width = title_size.x + 18.0 + 24.0;
-        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), egui::Sense::click());
-        if p.classic {
-            paint_classic_control(
-                ui.painter(),
-                p,
-                rect,
-                response.hovered(),
-                response.is_pointer_button_down_on(),
-                self.appearance_open,
-            );
-        } else if response.hovered() || self.appearance_open {
-            ui.painter().rect_filled(rect, 0.0, p.hover);
-        }
-        let text_pos = egui::pos2(rect.left() + 12.0, rect.center().y - title_size.y / 2.0);
-        ui.painter().galley(text_pos, title_galley, p.text);
-        paint_icon(
-            ui.painter(),
-            Rect::from_center_size(
-                egui::pos2(text_pos.x + title_size.x + 10.0, rect.center().y),
-                Vec2::splat(12.0),
-            ),
-            Icon::ChevronDown,
-            p.text_muted,
-            p.classic,
-        );
-        if response.clicked() {
-            self.appearance_open = !self.appearance_open;
-        }
-        response.on_hover_text("Display-only recoloring · the PDF file is not changed")
-    }
-
-    /// The appearance panel opened from the dock. It is an area of its own
+    /// The appearance panel opened from the toolbar's colour-mode button. It is an area of its own
     /// (not an egui menu) so the colour pickers inside it can open their own
     /// popups without closing it.
-    fn appearance_panel(
+    pub(in crate::app) fn appearance_panel(
         &mut self,
         ctx: &egui::Context,
         p: &Palette,
         button: egui::Response,
-        dock: Rect,
     ) {
         if !self.appearance_open {
             return;
@@ -393,8 +374,11 @@ impl DdPdfApp {
         let mut changed = false;
         let panel = egui::Area::new(egui::Id::new("appearance_panel"))
             .order(egui::Order::Foreground)
-            .fixed_pos(egui::pos2(button.rect.left() - 6.0, dock.top() - 8.0))
-            .pivot(egui::Align2::LEFT_BOTTOM)
+            .fixed_pos(egui::pos2(
+                button.rect.right() + 4.0,
+                button.rect.bottom() + 8.0,
+            ))
+            .pivot(egui::Align2::RIGHT_TOP)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style())
                     .inner_margin(egui::Margin::same(8.0))

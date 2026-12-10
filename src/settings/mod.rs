@@ -67,6 +67,10 @@ pub struct AppSettings {
     pub sidebar_collapsed: bool,
     /// The collapsed dock was moved into the sidebar rail.
     pub dock_in_sidebar: bool,
+    /// Width of the Settings panel's content, set by dragging its edge.
+    pub settings_panel_width: f32,
+    /// Width of the sidebar's text panels (contents, search, ...), set by dragging its edge.
+    pub sidebar_panel_width: f32,
     /// Smart Margin: how each page's margins are trimmed (display only).
     pub smart_margin: SmartMarginMode,
     /// Space kept around trimmed content, as a share of the content's width.
@@ -290,6 +294,8 @@ impl Default for AppSettings {
             dock_collapsed: false,
             sidebar_collapsed: false,
             dock_in_sidebar: false,
+            settings_panel_width: 400.0,
+            sidebar_panel_width: 232.0,
             smart_margin: SmartMarginMode::Auto,
             content_padding: 0.02,
             fit_content_width: true,

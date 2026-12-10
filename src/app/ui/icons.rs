@@ -26,6 +26,13 @@ pub(in crate::app) enum Icon {
     ChevronDown,
     ChevronUp,
     More,
+    Sun,
+    SunFilled,
+    File,
+    Eye,
+    Menu,
+    Undo,
+    Redo,
     Star,
     Paperclip,
     Signature,
@@ -198,6 +205,84 @@ pub(in crate::app) fn paint_icon(
         Icon::ChevronRight => poly(&[(9.5, 6.0), (15.5, 12.0), (9.5, 18.0)]),
         Icon::ChevronDown => poly(&[(6.0, 9.5), (12.0, 15.5), (18.0, 9.5)]),
         Icon::ChevronUp => poly(&[(6.0, 14.5), (12.0, 8.5), (18.0, 14.5)]),
+        Icon::Sun => {
+            // A plain sun: a ring and eight short rays.
+            painter.circle_stroke(c, 5.0 * s, stroke);
+            for k in 0..8 {
+                let angle = k as f32 * std::f32::consts::FRAC_PI_4;
+                let (dx, dy) = (angle.cos(), angle.sin());
+                line(
+                    (12.0 + 8.0 * dx, 12.0 + 8.0 * dy),
+                    (12.0 + 11.2 * dx, 12.0 + 11.2 * dy),
+                );
+            }
+        }
+        Icon::SunFilled => {
+            // The same sun with its disc filled in.
+            painter.circle_filled(c, 5.0 * s, color);
+            for k in 0..8 {
+                let angle = k as f32 * std::f32::consts::FRAC_PI_4;
+                let (dx, dy) = (angle.cos(), angle.sin());
+                line(
+                    (12.0 + 8.0 * dx, 12.0 + 8.0 * dy),
+                    (12.0 + 11.2 * dx, 12.0 + 11.2 * dy),
+                );
+            }
+        }
+        Icon::File => {
+            poly(&[
+                (6.0, 3.0),
+                (14.0, 3.0),
+                (19.0, 8.0),
+                (19.0, 21.0),
+                (6.0, 21.0),
+                (6.0, 3.0),
+            ]);
+            poly(&[(14.0, 3.0), (14.0, 8.0), (19.0, 8.0)]);
+        }
+        Icon::Eye => {
+            poly(&[
+                (2.0, 12.0),
+                (6.0, 7.5),
+                (12.0, 5.5),
+                (18.0, 7.5),
+                (22.0, 12.0),
+                (18.0, 16.5),
+                (12.0, 18.5),
+                (6.0, 16.5),
+                (2.0, 12.0),
+            ]);
+            painter.circle_stroke(c, 3.2 * s, stroke);
+        }
+        Icon::Menu => {
+            line((4.0, 6.0), (20.0, 6.0));
+            line((4.0, 12.0), (20.0, 12.0));
+            line((4.0, 18.0), (20.0, 18.0));
+        }
+        Icon::Undo => {
+            poly(&[(9.0, 14.0), (4.0, 9.0), (9.0, 4.0)]);
+            poly(&[
+                (4.0, 9.0),
+                (14.0, 9.0),
+                (18.0, 10.5),
+                (20.0, 14.0),
+                (18.0, 18.5),
+                (14.0, 21.0),
+                (11.0, 21.0),
+            ]);
+        }
+        Icon::Redo => {
+            poly(&[(15.0, 14.0), (20.0, 9.0), (15.0, 4.0)]);
+            poly(&[
+                (20.0, 9.0),
+                (10.0, 9.0),
+                (6.0, 10.5),
+                (4.0, 14.0),
+                (6.0, 18.5),
+                (10.0, 21.0),
+                (13.0, 21.0),
+            ]);
+        }
         Icon::More => {
             for x in [5.0, 12.0, 19.0] {
                 painter.circle_filled(p(x, 12.0), 1.7 * s, color);
@@ -411,6 +496,82 @@ fn paint_classic_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Co
         Icon::ChevronRight => poly(&[(10.0, 6.0), (16.0, 12.0), (10.0, 18.0)]),
         Icon::ChevronDown => poly(&[(6.0, 10.0), (12.0, 16.0), (18.0, 10.0)]),
         Icon::ChevronUp => poly(&[(6.0, 14.0), (12.0, 8.0), (18.0, 14.0)]),
+        Icon::Sun => {
+            painter.circle_stroke(center, 5.0 * scale, stroke);
+            for k in 0..8 {
+                let angle = k as f32 * std::f32::consts::FRAC_PI_4;
+                let (dx, dy) = (angle.cos(), angle.sin());
+                line(
+                    (12.0 + 8.0 * dx, 12.0 + 8.0 * dy),
+                    (12.0 + 11.2 * dx, 12.0 + 11.2 * dy),
+                );
+            }
+        }
+        Icon::SunFilled => {
+            painter.circle_filled(center, 5.0 * scale, color);
+            for k in 0..8 {
+                let angle = k as f32 * std::f32::consts::FRAC_PI_4;
+                let (dx, dy) = (angle.cos(), angle.sin());
+                line(
+                    (12.0 + 8.0 * dx, 12.0 + 8.0 * dy),
+                    (12.0 + 11.2 * dx, 12.0 + 11.2 * dy),
+                );
+            }
+        }
+        Icon::File => {
+            poly(&[
+                (6.0, 3.0),
+                (14.0, 3.0),
+                (19.0, 8.0),
+                (19.0, 21.0),
+                (6.0, 21.0),
+                (6.0, 3.0),
+            ]);
+            poly(&[(14.0, 3.0), (14.0, 8.0), (19.0, 8.0)]);
+        }
+        Icon::Eye => {
+            poly(&[
+                (2.0, 12.0),
+                (6.0, 7.5),
+                (12.0, 5.5),
+                (18.0, 7.5),
+                (22.0, 12.0),
+                (18.0, 16.5),
+                (12.0, 18.5),
+                (6.0, 16.5),
+                (2.0, 12.0),
+            ]);
+            painter.circle_stroke(center, 3.2 * scale, stroke);
+        }
+        Icon::Menu => {
+            line((4.0, 6.0), (20.0, 6.0));
+            line((4.0, 12.0), (20.0, 12.0));
+            line((4.0, 18.0), (20.0, 18.0));
+        }
+        Icon::Undo => {
+            poly(&[(9.0, 14.0), (4.0, 9.0), (9.0, 4.0)]);
+            poly(&[
+                (4.0, 9.0),
+                (14.0, 9.0),
+                (18.0, 10.5),
+                (20.0, 14.0),
+                (18.0, 18.5),
+                (14.0, 21.0),
+                (11.0, 21.0),
+            ]);
+        }
+        Icon::Redo => {
+            poly(&[(15.0, 14.0), (20.0, 9.0), (15.0, 4.0)]);
+            poly(&[
+                (20.0, 9.0),
+                (10.0, 9.0),
+                (6.0, 10.5),
+                (4.0, 14.0),
+                (6.0, 18.5),
+                (10.0, 21.0),
+                (13.0, 21.0),
+            ]);
+        }
         Icon::More => {
             for x in [6.0, 12.0, 18.0] {
                 painter.rect_filled(

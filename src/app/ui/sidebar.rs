@@ -2,6 +2,7 @@
 //! chosen view: thumbnails, outline, favorites, search results, attachments
 //! and signatures. The first rail button collapses the card to the rail.
 
+use super::settings_panel::width_grip;
 use crate::app::*;
 
 /// Width of the icon rail.
@@ -45,7 +46,9 @@ impl DdPdfApp {
         } else if self.settings.sidebar_mode == SidebarMode::Thumbnails {
             self.thumbnail_cell().x + THUMBNAIL_FRAME + 2.0 * THUMBNAIL_SIDE_MARGIN
         } else {
-            TEXT_PANEL_WIDTH
+            self.settings
+                .sidebar_panel_width
+                .clamp(TEXT_PANEL_WIDTH, 520.0)
         };
         // Rail, a 1 px divider and the panel, inside a 1 px card border.
         let content_width = RAIL_WIDTH + if expanded { 1.0 + panel_width } else { 0.0 };
@@ -83,6 +86,7 @@ impl DdPdfApp {
                 if self.dock_in_sidebar() {
                     self.rail_page_controls(ui, &p, rail);
                 }
+                self.rail_tools(ui, &p, rail);
                 if expanded {
                     let x = rail.right() + 0.5;
                     ui.painter()
@@ -97,6 +101,9 @@ impl DdPdfApp {
                         panel.shrink(10.0)
                     };
                     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
+                        if self.settings.sidebar_mode != SidebarMode::Thumbnails {
+                            sidebar_text_style(ui, &p, self.settings.sidebar_mode);
+                        }
                         match self.settings.sidebar_mode {
                             SidebarMode::Thumbnails => self.thumbnail_sidebar(ui, ctx),
                             SidebarMode::Outline => self.outline_sidebar(ui),
@@ -108,6 +115,13 @@ impl DdPdfApp {
                             SidebarMode::Notes => self.notes_sidebar(ui),
                         }
                     });
+                }
+                if expanded && self.settings.sidebar_mode != SidebarMode::Thumbnails {
+                    let grow = width_grip(ui, "sidebar_width_grip", card, &p);
+                    if grow != 0.0 {
+                        self.settings.sidebar_panel_width =
+                            (panel_width + grow).clamp(TEXT_PANEL_WIDTH, 520.0);
+                    }
                 }
                 ui.allocate_rect(card, egui::Sense::hover());
             });
@@ -125,6 +139,50 @@ impl DdPdfApp {
     /// The last collapse level of the reading controls: previous / next page and
     /// the page position at the foot of the rail. Clicking the position brings
     /// the dock back.
+    /// The pointer modes (select text, hand, magnifier) at the foot of the rail.
+    fn rail_tools(&mut self, ui: &mut egui::Ui, p: &Palette, rail: Rect) {
+        let size = Vec2::new(36.0, 36.0);
+        let height = 3.0 * size.y + 2.0 * 4.0 + 10.0;
+        // Above the page controls when they sit in the rail too.
+        let lift = if self.dock_in_sidebar() {
+            36.0 * 2.0 + 44.0 + 2.0 * 4.0 + 10.0 + 8.0
+        } else {
+            0.0
+        };
+        if self.page_count == 0 || rail.height() < 520.0 + lift {
+            return;
+        }
+        let area = Rect::from_min_max(
+            egui::pos2(rail.left(), rail.bottom() - lift - height),
+            egui::pos2(rail.right(), rail.bottom() - lift),
+        );
+        let hand_hint = shortcut_hint(&self.settings.shortcuts, ShortcutAction::ToggleHandTool);
+        let lens_hint = shortcut_hint(&self.settings.shortcuts, ShortcutAction::ToggleMagnifier);
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(area), |ui| {
+            ui.vertical_centered(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                let selecting = !self.hand_tool && !self.magnifier_tool;
+                if icon_button(ui, p, Icon::Pointer, size, selecting, "Select text").clicked() {
+                    self.hand_tool = false;
+                    self.magnifier_tool = false;
+                }
+                let hand_tip = format!("Hand: drag to pan · {hand_hint}, or hold Space");
+                if icon_button(ui, p, Icon::Hand, size, self.hand_tool, &hand_tip).clicked() {
+                    self.hand_tool = true;
+                    self.magnifier_tool = false;
+                }
+                let lens_tip =
+                    format!("Magnifier: hold the mouse button on the page · {lens_hint}");
+                if icon_button(ui, p, Icon::Magnifier, size, self.magnifier_tool, &lens_tip)
+                    .clicked()
+                {
+                    self.magnifier_tool = true;
+                    self.hand_tool = false;
+                }
+            });
+        });
+    }
+
     fn rail_page_controls(&mut self, ui: &mut egui::Ui, p: &Palette, rail: Rect) {
         let height = 36.0 * 2.0 + 44.0 + 2.0 * 4.0 + 10.0;
         let bottom = Rect::from_min_max(egui::pos2(rail.left(), rail.bottom() - height), rail.max);
@@ -830,4 +888,33 @@ fn sidebar_menu_item(
         );
     }
     response
+}
+
+/// The look of the text panels: a title, then plain rows that light up under the
+/// pointer instead of a framed button for each entry.
+fn sidebar_text_style(ui: &mut egui::Ui, p: &Palette, mode: SidebarMode) {
+    let title = match mode {
+        SidebarMode::Thumbnails => "Pages",
+        SidebarMode::Outline => "Contents",
+        SidebarMode::Structure => "Structure",
+        SidebarMode::Favorites => "Favorites",
+        SidebarMode::Search => "Search results",
+        SidebarMode::Notes => "Notes",
+        SidebarMode::Attachments => "Attached files",
+        SidebarMode::Signatures => "Signatures",
+    };
+    let widgets = &mut ui.visuals_mut().widgets;
+    widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    widgets.inactive.bg_stroke = egui::Stroke::NONE;
+    widgets.hovered.weak_bg_fill = p.raised;
+    widgets.hovered.bg_stroke = egui::Stroke::NONE;
+    widgets.active.weak_bg_fill = p.hover;
+    widgets.active.bg_stroke = egui::Stroke::NONE;
+    ui.label(
+        egui::RichText::new(title)
+            .font(text_font(p, 14.0))
+            .strong()
+            .color(p.text),
+    );
+    ui.add_space(6.0);
 }

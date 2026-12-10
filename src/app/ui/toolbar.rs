@@ -8,6 +8,8 @@ pub(in crate::app) const TOOLBAR_HEIGHT: f32 = 48.0;
 const COMPACT_WIDTH: f32 = 1100.0;
 /// Below this width the menus fold into one "Menu" button and Find is an icon.
 const NARROW_WIDTH: f32 = 720.0;
+/// From this window width the toolbar carries the page controls.
+const DOCK_IN_TOOLBAR_WIDTH: f32 = 940.0;
 
 impl DdPdfApp {
     pub(in crate::app) fn toolbar(&mut self, ctx: &egui::Context) {
@@ -23,38 +25,33 @@ impl DdPdfApp {
             return;
         }
         let p = self.palette();
+        let mut mode_button: Option<egui::Response> = None;
         egui::TopBottomPanel::top("main_toolbar")
             .exact_height(TOOLBAR_HEIGHT)
             .show_separator_line(false)
             .frame(egui::Frame::none().fill(p.canvas))
             .show(ctx, |ui| {
                 let bar = ui.max_rect();
+                // Modern: the controls sit on one rounded card, as on the web page.
+                let bar = if p.classic {
+                    bar
+                } else {
+                    let card = bar.shrink2(Vec2::new(8.0, 4.0));
+                    ui.painter().rect(
+                        card,
+                        p.control_rounding + 4.0,
+                        p.card,
+                        egui::Stroke::new(1.0_f32, p.stroke),
+                    );
+                    card
+                };
                 if bar.width() < NARROW_WIDTH {
-                    self.narrow_toolbar(ui, bar, ctx, &p);
+                    self.narrow_toolbar(ui, bar, ctx, &p, &mut mode_button);
                     return;
                 }
-                let compact = bar.width() < COMPACT_WIDTH;
-                let pill_width = if self.show_search {
-                    (bar.width() * 0.36).clamp(320.0, 480.0)
-                } else {
-                    (bar.width() * 0.3).clamp(240.0, 420.0)
-                };
-                let pill = Rect::from_center_size(bar.center(), Vec2::new(pill_width, 34.0));
-                let left = Rect::from_min_max(
-                    egui::pos2(bar.left() + 8.0, bar.top()),
-                    egui::pos2(pill.left() - 12.0, bar.bottom()),
-                );
-                let right = Rect::from_min_max(
-                    egui::pos2(pill.right() + 12.0, bar.top()),
-                    egui::pos2(bar.right() - 14.0, bar.bottom()),
-                );
-
-                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(left), |ui| {
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        egui::menu::bar(ui, |ui| self.main_menus(ui, ctx));
-                    });
-                });
-                self.search_pill(ui, pill, &p, compact);
+                let screen_width = ctx.screen_rect().width();
+                let compact = screen_width < COMPACT_WIDTH;
+                let hosts_dock = self.toolbar_hosts_dock(screen_width);
                 if p.classic {
                     ui.painter().hline(
                         bar.x_range(),
@@ -62,16 +59,65 @@ impl DdPdfApp {
                         egui::Stroke::new(1.0_f32, p.stroke),
                     );
                 }
+                // As on the web page: Open and the menus on the left; on the
+                // right Find, Commands, colour mode, page box, zoom and Settings.
+                let search_width: f32 = if self.show_search { 400.0 } else { 210.0 };
+                // The group's width as laid out last frame, so Settings sits
+                // against the bar's right edge.
+                let width_id = egui::Id::new("toolbar_right_width");
+                let measured: f32 = ctx.data(|data| data.get_temp(width_id)).unwrap_or(600.0);
+                let right = Rect::from_min_max(
+                    egui::pos2(bar.right() - measured - 12.0, bar.top()),
+                    egui::pos2(bar.right() - 10.0, bar.bottom()),
+                );
+                let left = Rect::from_min_max(
+                    egui::pos2(bar.left() + 10.0, bar.top()),
+                    egui::pos2(right.left() - 8.0, bar.bottom()),
+                );
+                // Find sits in the middle of the bar; File and View are icons
+                // at the left edge.
+                let menus_width = 80.0;
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(left), |ui| {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        self.menu_icons(ui, ctx, &p);
+                    });
+                });
+                let free_left = left.left() + menus_width + 12.0;
+                let free_right = right.left() - 12.0;
+                let pill_width = search_width.min((free_right - free_left).max(0.0));
+                if pill_width >= 150.0 {
+                    let x = (bar.center().x - pill_width / 2.0)
+                        .clamp(free_left, free_right - pill_width);
+                    let pill = Rect::from_min_size(
+                        egui::pos2(x, bar.center().y - 17.0),
+                        Vec2::new(pill_width, 34.0),
+                    );
+                    self.search_pill(ui, pill, &p, true);
+                }
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(right), |ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        // "+" in the tab row, File > Open and Ctrl+O open documents,
-                        // so the toolbar keeps only the settings button.
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let size = Vec2::new(34.0, 32.0);
+                        if icon_button(ui, &p, Icon::More, size, false, "Commands (Ctrl+K)")
+                            .clicked()
+                        {
+                            self.show_command_palette = true;
+                        }
+                        divider(ui, &p, 20.0);
+                        mode_button = Some(self.colour_mode_button(ui, &p));
+                        if hosts_dock {
+                            divider(ui, &p, 20.0);
+                            self.dock_pages(ui, &p, compact);
+                            divider(ui, &p, 20.0);
+                            self.dock_zoom(ui, &p, false);
+                        }
+                        divider(ui, &p, 20.0);
                         if icon_button(
                             ui,
                             &p,
                             Icon::Settings,
-                            Vec2::new(34.0, 32.0),
+                            size,
                             self.show_settings_window,
                             "Settings",
                         )
@@ -79,14 +125,69 @@ impl DdPdfApp {
                         {
                             self.show_settings_window = !self.show_settings_window;
                         }
+                        let used = ui.min_rect().width() + 4.0;
+                        if (used - measured).abs() > 0.5 {
+                            ctx.data_mut(|data| data.insert_temp(width_id, used));
+                            ctx.request_repaint();
+                        }
                     });
                 });
             });
+        if let Some(button) = mode_button {
+            self.appearance_panel(ctx, &p, button);
+        } else {
+            self.appearance_open = false;
+        }
+    }
+
+    /// Whether the toolbar carries the page controls (tools, pages, zoom) that
+    /// otherwise float at the bottom: on a wide window with a document open.
+    pub(in crate::app) fn toolbar_hosts_dock(&self, width: f32) -> bool {
+        self.page_count > 0
+            && !self.presentation_mode
+            && !self.dock_in_sidebar()
+            && width >= DOCK_IN_TOOLBAR_WIDTH
+    }
+
+    /// The colour-mode button: a sun while the page is shown dark, the same sun
+    /// with its disc filled in while it is shown light. Opens the
+    /// appearance panel.
+    fn colour_mode_button(&mut self, ui: &mut egui::Ui, p: &Palette) -> egui::Response {
+        let dark = match self.settings.color_mode {
+            ColorMode::SmartDark | ColorMode::FullInvert => true,
+            ColorMode::Original | ColorMode::WarmPaper => false,
+            ColorMode::Custom => {
+                let [r, g, b] = self.settings.custom_background_rgb;
+                0.3 * f32::from(r) + 0.59 * f32::from(g) + 0.11 * f32::from(b) < 128.0
+            }
+        };
+        let response = icon_button(
+            ui,
+            p,
+            if dark { Icon::Sun } else { Icon::SunFilled },
+            Vec2::new(34.0, 32.0),
+            self.appearance_open,
+            &format!(
+                "Page colours: {} (display only, the PDF is not changed)",
+                self.settings.color_mode.label()
+            ),
+        );
+        if response.clicked() {
+            self.appearance_open = !self.appearance_open;
+        }
+        response
     }
 
     /// The toolbar of a narrow window: one Menu button, a Find icon and Settings.
     /// Find, once open, takes the whole row.
-    fn narrow_toolbar(&mut self, ui: &mut egui::Ui, bar: Rect, ctx: &egui::Context, p: &Palette) {
+    fn narrow_toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        bar: Rect,
+        ctx: &egui::Context,
+        p: &Palette,
+        mode_button: &mut Option<egui::Response>,
+    ) {
         let opened_now = self.show_search && !self.search_bar_was_open;
         self.search_bar_was_open = self.show_search;
         if self.show_search {
@@ -104,9 +205,8 @@ impl DdPdfApp {
         );
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(left), |ui| {
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                egui::menu::bar(ui, |ui| {
-                    ui.menu_button("Menu", |ui| self.main_menus(ui, ctx));
-                });
+                ui.spacing_mut().item_spacing.x = 8.0;
+                self.menu_hamburger(ui, ctx, p);
             });
         });
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(right), |ui| {
@@ -125,6 +225,7 @@ impl DdPdfApp {
                 {
                     self.show_settings_window = !self.show_settings_window;
                 }
+                *mode_button = Some(self.colour_mode_button(ui, p));
                 if icon_button(ui, p, Icon::Search, size, false, "Find (Ctrl+F)").clicked() {
                     self.show_search = true;
                 }
@@ -135,336 +236,254 @@ impl DdPdfApp {
         });
     }
 
-    fn main_menus(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    fn file_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let shortcuts = self.settings.shortcuts.clone();
         let hint = |action| shortcut_hint(&shortcuts, action);
-        ui.menu_button("File", |ui| {
-            if ui
-                .button(format!("Open…     {}", hint(ShortcutAction::Open)))
-                .clicked()
-            {
-                ui.close_menu();
-                self.open_dialog();
+        if ui
+            .button(format!("Open…     {}", hint(ShortcutAction::Open)))
+            .clicked()
+        {
+            ui.close_menu();
+            self.open_dialog();
+        }
+        if ui
+            .button(format!("Close tab     {}", hint(ShortcutAction::CloseTab)))
+            .clicked()
+        {
+            ui.close_menu();
+            if let Some(index) = self.active_tab {
+                self.close_tab(index);
             }
-            if ui
-                .button(format!("Close tab     {}", hint(ShortcutAction::CloseTab)))
-                .clicked()
-            {
+        }
+        if ui
+            .button(format!(
+                "New window     {}",
+                hint(ShortcutAction::NewWindow)
+            ))
+            .clicked()
+        {
+            ui.close_menu();
+            self.open_new_window();
+        }
+        if ui
+            .button(format!(
+                "Reload document     {}",
+                hint(ShortcutAction::Reload)
+            ))
+            .clicked()
+        {
+            ui.close_menu();
+            self.reload_active();
+        }
+        if ui
+            .button(format!("Save As…     {}", hint(ShortcutAction::SaveAs)))
+            .clicked()
+        {
+            ui.close_menu();
+            self.save_as();
+        }
+        if ui
+            .button(format!("Print…     {}", hint(ShortcutAction::Print)))
+            .clicked()
+        {
+            ui.close_menu();
+            self.print_current();
+        }
+        if ui
+            .button(format!(
+                "Copy selected text / page text     {}",
+                hint(ShortcutAction::CopyText)
+            ))
+            .clicked()
+        {
+            ui.close_menu();
+            self.copy_page_text();
+        }
+        if ui.button("Extract text from document…").clicked() {
+            ui.close_menu();
+            self.export_document_text();
+        }
+        if ui
+            .button(format!(
+                "Document properties     {}",
+                hint(ShortcutAction::Properties)
+            ))
+            .clicked()
+        {
+            ui.close_menu();
+            self.show_properties = true;
+        }
+        ui.separator();
+        if self.document_trust == trust_store::TrustState::Trusted {
+            if ui.button("Stop trusting this document").clicked() {
                 ui.close_menu();
-                if let Some(index) = self.active_tab {
-                    self.close_tab(index);
-                }
+                self.revoke_trust();
             }
-            if ui
-                .button(format!(
-                    "New window     {}",
-                    hint(ShortcutAction::NewWindow)
-                ))
-                .clicked()
-            {
-                ui.close_menu();
-                self.open_new_window();
-            }
-            if ui
-                .button(format!(
-                    "Reload document     {}",
-                    hint(ShortcutAction::Reload)
-                ))
-                .clicked()
-            {
-                ui.close_menu();
-                self.reload_active();
-            }
-            if ui
-                .button(format!("Save As…     {}", hint(ShortcutAction::SaveAs)))
-                .clicked()
-            {
-                ui.close_menu();
-                self.save_as();
-            }
-            if ui
-                .button(format!("Print…     {}", hint(ShortcutAction::Print)))
-                .clicked()
-            {
-                ui.close_menu();
-                self.print_current();
-            }
-            if ui
-                .button(format!(
-                    "Copy selected text / page text     {}",
-                    hint(ShortcutAction::CopyText)
-                ))
-                .clicked()
-            {
-                ui.close_menu();
-                self.copy_page_text();
-            }
-            if ui.button("Extract text from document…").clicked() {
-                ui.close_menu();
-                self.export_document_text();
-            }
-            if ui
-                .button(format!(
-                    "Document properties     {}",
-                    hint(ShortcutAction::Properties)
-                ))
-                .clicked()
-            {
-                ui.close_menu();
-                self.show_properties = true;
-            }
-            ui.separator();
-            if self.document_trust == trust_store::TrustState::Trusted {
-                if ui.button("Stop trusting this document").clicked() {
+        } else if ui
+            .add_enabled(
+                self.document_path.is_some(),
+                egui::Button::new("Trust this document…"),
+            )
+            .clicked()
+        {
+            ui.close_menu();
+            self.open_trust_dialog(None);
+        }
+        if ui.button("Settings…").clicked() {
+            ui.close_menu();
+            self.show_settings_window = true;
+        }
+        ui.separator();
+        ui.menu_button("Recent files", |ui| {
+            for recent in self.settings.recent_files.clone() {
+                let label = PathBuf::from(&recent)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| recent.clone());
+                if ui.button(self.filename_text(label, 14.0)).clicked() {
                     ui.close_menu();
-                    self.revoke_trust();
+                    self.open_path(PathBuf::from(recent));
                 }
-            } else if ui
-                .add_enabled(
-                    self.document_path.is_some(),
-                    egui::Button::new("Trust this document…"),
-                )
-                .clicked()
-            {
-                ui.close_menu();
-                self.open_trust_dialog(None);
-            }
-            if ui.button("Settings…").clicked() {
-                ui.close_menu();
-                self.show_settings_window = true;
-            }
-            ui.separator();
-            ui.menu_button("Recent files", |ui| {
-                for recent in self.settings.recent_files.clone() {
-                    let label = PathBuf::from(&recent)
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| recent.clone());
-                    if ui.button(self.filename_text(label, 14.0)).clicked() {
-                        ui.close_menu();
-                        self.open_path(PathBuf::from(recent));
-                    }
-                }
-            });
-            if ui
-                .button(format!("Quit     {}", hint(ShortcutAction::Quit)))
-                .clicked()
-            {
-                ui.close_menu();
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         });
-        ui.menu_button("View", |ui| {
-            for layout in PageLayout::ALL {
-                let action = match layout {
-                    PageLayout::Single => ShortcutAction::SingleView,
-                    PageLayout::Facing => ShortcutAction::FacingView,
-                    PageLayout::Book => ShortcutAction::BookView,
-                };
-                let label = format!("{}     {}", layout.label(), hint(action));
+        if ui
+            .button(format!("Quit     {}", hint(ShortcutAction::Quit)))
+            .clicked()
+        {
+            ui.close_menu();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    fn view_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let shortcuts = self.settings.shortcuts.clone();
+        let hint = |action| shortcut_hint(&shortcuts, action);
+        for layout in PageLayout::ALL {
+            let action = match layout {
+                PageLayout::Single => ShortcutAction::SingleView,
+                PageLayout::Facing => ShortcutAction::FacingView,
+                PageLayout::Book => ShortcutAction::BookView,
+            };
+            let label = format!("{}     {}", layout.label(), hint(action));
+            if ui
+                .selectable_label(self.settings.layout == layout, label)
+                .clicked()
+            {
+                ui.close_menu();
+                self.set_layout(layout);
+            }
+        }
+        ui.separator();
+        ui.checkbox(
+            &mut self.settings.continuous,
+            format!(
+                "Continuous scrolling     {}",
+                hint(ShortcutAction::ToggleContinuous)
+            ),
+        );
+        if ui
+            .checkbox(
+                &mut self.settings.facing_step_one,
+                "Facing / Book: step one page",
+            )
+            .changed()
+        {
+            self.normalize_current_slot();
+            self.pending_scroll_to_slot = Some(self.current_slot());
+        }
+        ui.checkbox(&mut self.settings.manga_mode, "Manga mode (right-to-left)");
+        if ui
+            .checkbox(
+                &mut self.settings.auto_rotate_wide_pages,
+                "Auto-rotate wide pages",
+            )
+            .changed()
+        {
+            self.invalidate_render_cache();
+        }
+        if ui
+            .checkbox(
+                &mut self.settings.split_columns,
+                format!(
+                    "Split two-column pages     {}",
+                    hint(ShortcutAction::SplitColumns)
+                ),
+            )
+            .changed()
+        {
+            ui.close_menu();
+        }
+        ui.menu_button("Margins", |ui| {
+            for mode in SmartMarginMode::ALL {
                 if ui
-                    .selectable_label(self.settings.layout == layout, label)
+                    .selectable_label(self.settings.smart_margin == mode, mode.label())
                     .clicked()
                 {
-                    ui.close_menu();
-                    self.set_layout(layout);
+                    self.settings.smart_margin = mode;
                 }
             }
             ui.separator();
-            ui.checkbox(
-                &mut self.settings.continuous,
-                format!(
-                    "Continuous scrolling     {}",
-                    hint(ShortcutAction::ToggleContinuous)
-                ),
-            );
-            if ui
-                .checkbox(
-                    &mut self.settings.facing_step_one,
-                    "Facing / Book: step one page",
-                )
-                .changed()
-            {
-                self.normalize_current_slot();
-                self.pending_scroll_to_slot = Some(self.current_slot());
-            }
-            ui.checkbox(&mut self.settings.manga_mode, "Manga mode (right-to-left)");
-            if ui
-                .checkbox(
-                    &mut self.settings.auto_rotate_wide_pages,
-                    "Auto-rotate wide pages",
-                )
-                .changed()
-            {
-                self.invalidate_render_cache();
-            }
-            if ui
-                .checkbox(
-                    &mut self.settings.split_columns,
-                    format!(
-                        "Split two-column pages     {}",
-                        hint(ShortcutAction::SplitColumns)
-                    ),
-                )
-                .changed()
-            {
+            ui.checkbox(&mut self.margins.preview, "Preview the crop");
+            if ui.button("Reset to original page bounds").clicked() {
                 ui.close_menu();
-            }
-            ui.menu_button("Margins", |ui| {
-                for mode in SmartMarginMode::ALL {
-                    if ui
-                        .selectable_label(self.settings.smart_margin == mode, mode.label())
-                        .clicked()
-                    {
-                        self.settings.smart_margin = mode;
-                    }
-                }
-                ui.separator();
-                ui.checkbox(&mut self.margins.preview, "Preview the crop");
-                if ui.button("Reset to original page bounds").clicked() {
-                    ui.close_menu();
-                    self.reset_page_bounds();
-                }
-            });
-            ui.checkbox(
-                &mut self.settings.show_sidebar,
-                format!("Show sidebar     {}", hint(ShortcutAction::ToggleSidebar)),
-            );
-            ui.checkbox(
-                &mut self.hand_tool,
-                format!("Hand tool     {}", hint(ShortcutAction::ToggleHandTool)),
-            );
-            ui.checkbox(&mut self.settings.mirror_pages, "Mirror pages");
-            ui.separator();
-            if ui.button("Rotate left").clicked() {
-                ui.close_menu();
-                self.settings.rotation_quarters = (self.settings.rotation_quarters + 3) % 4;
-                self.invalidate_render_cache();
-            }
-            if ui.button("Rotate right").clicked() {
-                ui.close_menu();
-                self.settings.rotation_quarters = (self.settings.rotation_quarters + 1) % 4;
-                self.invalidate_render_cache();
-            }
-            if ui
-                .button(format!(
-                    "Presentation     {}",
-                    hint(ShortcutAction::Presentation)
-                ))
-                .clicked()
-            {
-                ui.close_menu();
-                self.toggle_presentation(ctx);
-            }
-            if ui
-                .button(format!(
-                    "Fullscreen     {}",
-                    hint(ShortcutAction::Fullscreen)
-                ))
-                .clicked()
-            {
-                ui.close_menu();
-                self.toggle_fullscreen();
+                self.reset_page_bounds();
             }
         });
-        ui.menu_button("Go To", |ui| {
-            if ui
-                .button(format!(
-                    "First page     {}",
-                    hint(ShortcutAction::FirstPage)
-                ))
-                .clicked()
-            {
-                ui.close_menu();
-                self.go_to_page(0);
-            }
-            if ui
-                .button(format!(
-                    "Previous page     {}",
-                    hint(ShortcutAction::PreviousPage)
-                ))
-                .clicked()
-            {
-                ui.close_menu();
-                self.previous_page();
-            }
-            if ui
-                .button(format!("Next page     {}", hint(ShortcutAction::NextPage)))
-                .clicked()
-            {
-                ui.close_menu();
-                self.next_page();
-            }
-            if ui
-                .button(format!("Last page     {}", hint(ShortcutAction::LastPage)))
-                .clicked()
-            {
-                ui.close_menu();
-                if self.page_count > 0 {
-                    self.go_to_page(self.page_count - 1);
-                }
-            }
-            if ui
-                .button(format!(
-                    "Go to page…     {}",
-                    hint(ShortcutAction::GoToPage)
-                ))
-                .clicked()
-            {
-                ui.close_menu();
-                self.goto_page_input = if self.page_count > 0 {
-                    self.view_label(self.current_slot())
-                } else {
-                    String::new()
-                };
-                self.show_goto_dialog = true;
-            }
-            ui.separator();
-            if ui
-                .button(format!("Back     {}", hint(ShortcutAction::HistoryBack)))
-                .clicked()
-            {
-                ui.close_menu();
-                self.history_back();
-            }
-            if ui
-                .button(format!(
-                    "Forward     {}",
-                    hint(ShortcutAction::HistoryForward)
-                ))
-                .clicked()
-            {
-                ui.close_menu();
-                self.history_forward();
-            }
+        ui.checkbox(
+            &mut self.settings.show_sidebar,
+            format!("Show sidebar     {}", hint(ShortcutAction::ToggleSidebar)),
+        );
+        ui.checkbox(
+            &mut self.hand_tool,
+            format!("Hand tool     {}", hint(ShortcutAction::ToggleHandTool)),
+        );
+        ui.checkbox(&mut self.settings.mirror_pages, "Mirror pages");
+        ui.separator();
+        if ui.button("Rotate left").clicked() {
+            ui.close_menu();
+            self.settings.rotation_quarters = (self.settings.rotation_quarters + 3) % 4;
+            self.invalidate_render_cache();
+        }
+        if ui.button("Rotate right").clicked() {
+            ui.close_menu();
+            self.settings.rotation_quarters = (self.settings.rotation_quarters + 1) % 4;
+            self.invalidate_render_cache();
+        }
+        if ui
+            .button(format!(
+                "Presentation     {}",
+                hint(ShortcutAction::Presentation)
+            ))
+            .clicked()
+        {
+            ui.close_menu();
+            self.toggle_presentation(ctx);
+        }
+        if ui
+            .button(format!(
+                "Fullscreen     {}",
+                hint(ShortcutAction::Fullscreen)
+            ))
+            .clicked()
+        {
+            ui.close_menu();
+            self.toggle_fullscreen();
+        }
+    }
+
+    /// File and View, each an icon on the bar.
+    fn menu_icons(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, p: &Palette) {
+        menu_icon(ui, p, Icon::File, "File", |ui| self.file_menu(ui, ctx));
+        menu_icon(ui, p, Icon::Eye, "View: layout, margins, rotation", |ui| {
+            self.view_menu(ui, ctx)
         });
-        ui.menu_button("Favorites", |ui| {
-            if ui
-                .button(format!(
-                    "Add current page     {}",
-                    hint(ShortcutAction::ToggleFavorite)
-                ))
-                .clicked()
-            {
-                ui.close_menu();
-                self.toggle_favorite();
-            }
-            ui.separator();
-            for favorite in self.settings.favorites.clone() {
-                if ui.button(&favorite.label).clicked() {
-                    ui.close_menu();
-                    if self
-                        .document_path
-                        .as_ref()
-                        .is_some_and(|path| path.to_string_lossy() == favorite.path)
-                    {
-                        self.go_to_page(favorite.page_index);
-                    } else {
-                        self.open_path(PathBuf::from(&favorite.path));
-                        self.pending_favorite_page = Some(favorite.page_index);
-                    }
-                }
-            }
+    }
+
+    /// File and View as submenus of one hamburger icon, for a narrow window.
+    fn menu_hamburger(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, p: &Palette) {
+        menu_icon(ui, p, Icon::Menu, "Menu", |ui| {
+            ui.menu_button("File", |ui| self.file_menu(ui, ctx));
+            ui.menu_button("View", |ui| self.view_menu(ui, ctx));
         });
     }
 
@@ -485,7 +504,7 @@ impl DdPdfApp {
         let painter = ui.painter();
         painter.rect(
             rect,
-            if p.classic { 0.0 } else { 10.0 },
+            if p.classic { 0.0 } else { 8.0 },
             if p.classic {
                 if response.hovered() {
                     p.hover
@@ -495,16 +514,20 @@ impl DdPdfApp {
             } else if response.hovered() {
                 p.raised
             } else {
-                p.card
+                p.field
             },
-            egui::Stroke::new(
-                1.0_f32,
-                if response.hovered() {
-                    p.stroke_strong
-                } else {
-                    p.stroke
-                },
-            ),
+            if p.classic {
+                egui::Stroke::new(
+                    1.0_f32,
+                    if response.hovered() {
+                        p.stroke_strong
+                    } else {
+                        p.stroke
+                    },
+                )
+            } else {
+                egui::Stroke::NONE
+            },
         );
         let icon_rect = Rect::from_center_size(
             egui::pos2(rect.left() + 20.0, rect.center().y),
@@ -528,7 +551,7 @@ impl DdPdfApp {
             };
         let commands_start;
         if compact || rect.width() < 330.0 {
-            push(&mut job, "Find  ", text_font.clone(), p.text_muted);
+            push(&mut job, "Search text  ", text_font.clone(), p.text_muted);
             push(&mut job, &find_hint, compact_font(p, 11.5), p.text_muted);
             commands_start = None;
         } else {
@@ -698,4 +721,38 @@ impl DdPdfApp {
             });
         });
     }
+}
+
+/// An icon button that opens a menu below it, drawn like `icon_button`.
+fn menu_icon(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    icon: Icon,
+    tip: &str,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
+    let button = egui::Button::new("")
+        .frame(false)
+        .min_size(Vec2::new(34.0, 32.0));
+    let result = egui::menu::menu_custom_button(ui, button, add_contents);
+    let rect = result.response.rect;
+    let open = result.inner.is_some();
+    let hovered = result.response.hovered();
+    if p.classic {
+        paint_classic_control(ui.painter(), p, rect, hovered, false, open);
+    } else if open || hovered {
+        ui.painter().rect_filled(
+            rect,
+            p.control_rounding,
+            if open { p.hover } else { p.raised },
+        );
+    }
+    paint_icon(
+        ui.painter(),
+        Rect::from_center_size(rect.center(), Vec2::splat(18.0)),
+        icon,
+        if open || hovered { p.text } else { p.text_soft },
+        p.classic,
+    );
+    result.response.on_hover_text(tip);
 }
