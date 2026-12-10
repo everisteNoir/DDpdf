@@ -1,21 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.3.2 — A window like the web reader, password-protected PDFs, Hayro 0.10
 
 - **Password-protected PDFs open.** A file that needs a password now shows a box (masked field, Open / Cancel, Enter submits; a wrong password says so and asks again). The password is remembered in memory for that file until you quit the app, so Reload, search, and closing and reopening the tab do not ask again; nothing is saved to disk, and a file that changes (size or date) is asked for again. Cancel leaves a message instead of a document. Files with other encryption problems keep their own message.
-
 - **Hayro 0.10.0** (was 0.9.0), with its vello_cpu 0.4 renderer, in the app and in the web reader (the web `.wasm` grows by about 6% gzipped). Only one API change reached our code: transparency groups now carry two more flags (isolated, knockout), which the text readers ignore.
-
-- **Toolbar menus as icons.** File (a sheet) and View (an eye) are icon buttons; the Go To and Favorites menus are gone (page box, shortcuts, the sidebar's star view and Ctrl+K do the same). Back and Forward in the page history are two arrow buttons beside the page box. A narrow window has one menu icon holding File and View.
-
-- **Tabs, Find and sidebar, third pass.** Modern document tabs are larger pills with Apple-style continuous corners. Find sits in the middle of the toolbar. The sidebar's text panels (contents, favorites, search results...) have a title and plain rows that light up under the pointer instead of a framed button for each entry.
-
-- **Toolbar and tabs, second pass.** The pointer modes (select, hand, magnifier) moved to the foot of the sidebar rail. The right-hand group sits against the bar's right edge, Settings last. Document tabs (Modern) are rounded pills, the active one with a short crimson line.
-
 - **Wider, adjustable left panels.** Drag the right edge of the Settings panel or of the sidebar's text panels (contents, search, favorites...) to change their width; it is remembered. Settings content that is still too wide scrolls sideways instead of being cut off (the Shortcuts table was).
 - The toolbar controls are quieter, as on the web bar: no frame round the tools, a borderless Search field, and zoom as − + and one "100% ▾" menu.
-
-- **The toolbar follows the web reader.** File (a sheet) and View (an eye) are icon menus at the left; Find sits in the middle; on a wide window the page box, zoom, colour-mode and Settings buttons are on the bar and the floating dock is not drawn (below 940 px it floats at the bottom as before). Go To and Favorites menus are gone: the page box, shortcuts, the sidebar's star view and Ctrl+K do the same, and Back / Forward in the page history are two arrow buttons beside the page box.
+- **The window follows the web reader.** The toolbar is one rounded bar: File (a sheet) and View (an eye) are icon menus at the left, Find sits in the middle, and on a wide window the page box, zoom, colour-mode and Settings buttons are on the right and the floating dock is not drawn (below 940 px it floats at the bottom as before). The Go To and Favorites menus are gone (the page box, shortcuts, the sidebar's star view and Ctrl+K do the same); Back and Forward in the page history are two arrow buttons beside the page box. Document tabs (Modern) are larger pills with Apple-style continuous corners. The pointer modes (select, hand, magnifier) sit at the foot of the sidebar rail, and the sidebar's text panels (contents, favorites, search results...) have a title and plain rows that light up under the pointer.
 - **Interface in the style of the web reader.** The colour-mode control is now an icon in the toolbar (it was a text button in the dock, out of sight when the dock sits in the sidebar): a sun with rays while the page is shown dark (Smart dark, Full invert), and the same sun with its centre filled in while it is shown light (Original, Warm paper); it opens the same panel. The web reader uses the same two icons. In the Modern style the toolbar controls sit on one rounded card, as on the web page; Classic Respect keeps its flat bar and has the icons in its own drawing.
 - **Fix: the application icon chosen in Settings now shows.** It only changed the window icon, which a window with its own title row never shows, so nothing seemed to happen; the logo in the title row and on the start page now follows the chosen icon (a built-in one or an imported file).
 - **Fix: the narrow-window toolbar can be reached.** The window could not be made narrower than 760 px while the narrow layout starts below 720 px; the smallest window is now 420 × 480.
