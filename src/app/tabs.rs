@@ -61,6 +61,30 @@ impl DdPdfApp {
         self.activate_tab(index);
     }
 
+    /// The key a file's password is remembered under for this run: the file
+    /// changing (size or modified time) forgets it.
+    fn password_key(path: &std::path::Path) -> Option<(PathBuf, u64, std::time::SystemTime)> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some((path.to_path_buf(), meta.len(), meta.modified().ok()?))
+    }
+
+    fn session_password(&self, path: &std::path::Path) -> Option<Secret> {
+        self.session_passwords
+            .get(&Self::password_key(path)?)
+            .cloned()
+    }
+
+    pub(in crate::app) fn remember_password(&mut self, path: &std::path::Path, password: Secret) {
+        if let Some(key) = Self::password_key(path) {
+            self.session_passwords.insert(key, password);
+        }
+    }
+
+    pub(in crate::app) fn forget_password(&mut self, path: &std::path::Path) {
+        self.session_passwords
+            .retain(|(known, _, _), _| known != path);
+    }
+
     pub(in crate::app) fn activate_tab(&mut self, index: usize) {
         if index >= self.tabs.len() {
             return;
@@ -91,7 +115,10 @@ impl DdPdfApp {
                 tab.page_count,
                 tab.scroll_offset,
                 tab.continuous_row_fraction,
-                tab.password.as_ref().map(|secret| secret.0.clone()),
+                tab.password
+                    .clone()
+                    .or_else(|| self.session_password(&tab.path))
+                    .map(|secret| secret.0),
             )
         };
         self.active_tab = Some(index);

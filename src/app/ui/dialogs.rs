@@ -107,6 +107,8 @@ impl DdPdfApp {
             let password = std::mem::take(&mut self.password_input);
             self.password_prompt = None;
             if let Some(index) = self.active_tab {
+                let path = self.tabs[index].path.clone();
+                self.remember_password(&path, Secret(password.clone()));
                 self.tabs[index].password = Some(Secret(password));
                 self.active_tab = None;
                 self.activate_tab(index);

@@ -242,6 +242,9 @@ pub struct DdPdfApp {
     show_goto_dialog: bool,
     password_prompt: Option<PasswordPrompt>,
     password_input: String,
+    /// Passwords entered in this run, by file (path, size, modified time), so a
+    /// document closed and opened again does not ask twice. Memory only.
+    session_passwords: HashMap<(PathBuf, u64, std::time::SystemTime), Secret>,
     show_export_dialog: bool,
     /// The toolbar is out of the way: the last scroll went down (see `auto_hide_bars`).
     bars_hidden: bool,
@@ -455,6 +458,7 @@ impl DdPdfApp {
             show_goto_dialog: false,
             password_prompt: None,
             password_input: String::new(),
+            session_passwords: HashMap::new(),
             show_export_dialog: false,
             bars_hidden: false,
             pending_open_attachment: None,

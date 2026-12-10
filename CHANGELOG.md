@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Password-protected PDFs open.** A file that needs a password now shows a box (masked field, Open / Cancel, Enter submits; a wrong password says so and asks again). The password stays in memory on the tab, so Reload and search work and nothing is saved to disk; closing the tab forgets it. Cancel leaves a message instead of a document. Files with other encryption problems keep their own message.
+- **Password-protected PDFs open.** A file that needs a password now shows a box (masked field, Open / Cancel, Enter submits; a wrong password says so and asks again). The password is remembered in memory for that file until you quit the app, so Reload, search, and closing and reopening the tab do not ask again; nothing is saved to disk, and a file that changes (size or date) is asked for again. Cancel leaves a message instead of a document. Files with other encryption problems keep their own message.
 
 - **Hayro 0.10.0** (was 0.9.0), with its vello_cpu 0.4 renderer, in the app and in the web reader (the web `.wasm` grows by about 6% gzipped). Only one API change reached our code: transparency groups now carry two more flags (isolated, knockout), which the text readers ignore.
 
