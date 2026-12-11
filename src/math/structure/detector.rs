@@ -7,7 +7,7 @@
 //! word. A heading is a short numbered line in a larger type size.
 
 use super::labels::{fold_with_origin, keyword_at_start, HEADING_WORDS};
-use super::references::prose_words;
+use super::references::display_words;
 use super::{Confidence, Kind, MathItem, Method};
 use crate::math::{ExtractedPage, TextBlock, TextLine};
 
@@ -264,7 +264,7 @@ fn extent(
         } else {
             next.lines
                 .iter()
-                .take_while(|line| prose_words(&line.text()) < LEAD_WORDS)
+                .take_while(|line| display_words(&line.text()) < LEAD_WORDS)
                 .count()
                 .min(next.lines.len() - 1)
         };
@@ -468,7 +468,7 @@ fn ends_period(text: &str) -> bool {
 
 /// A line of symbols with hardly a word.
 fn is_display_line(line: &TextLine) -> bool {
-    prose_words(&line.text()) < 2
+    display_words(&line.text()) < 2
 }
 
 /// A block of lines of symbols with hardly a word: a display, or the few
@@ -477,7 +477,7 @@ fn is_display(block: &TextBlock) -> bool {
     let words: usize = block
         .lines
         .iter()
-        .map(|line| prose_words(&line.text()))
+        .map(|line| display_words(&line.text()))
         .sum();
     words < (LEAD_WORDS - 1) * block.lines.len()
 }
@@ -1074,6 +1074,29 @@ mod tests {
         assert!(theorem.bounds[3] * 800.0 < 160.0, "{:?}", theorem.bounds);
         // The top has not moved.
         assert!((theorem.bounds[1] * 800.0 - 70.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_formula_of_named_maps_is_a_display_and_the_statement_goes_on_past_it() {
+        // "ιL" and "πN" look like words of two letters, but with a Greek letter
+        // they are names of maps: the line is a display, so the words after it
+        // ("if and only if ...") and the display after those still belong.
+        let found = items(&[
+            ("body text of the page here", 10.0),
+            ("Theorem 2.1. Let M be a module. Then", 10.0),
+            ("M = L ⊕ N", 10.0),
+            ("α = ιL, β = πN, σ = ιN, ρ = πL", 10.0),
+            ("if and only if the following relations hold:", 10.0),
+            ("βα = 0, βσ = 1, ρσ = 0, and αρ + σβ = 1.", 10.0),
+            ("The next paragraph is plain text.", 10.0),
+        ]);
+        let theorem = found
+            .iter()
+            .find(|item| item.kind == Kind::Theorem)
+            .expect("theorem");
+        // The sixth line (y = 190, 10 tall) is its last; the seventh is not.
+        assert!(theorem.bounds[3] * 800.0 >= 199.0, "{:?}", theorem.bounds);
+        assert!(theorem.bounds[3] * 800.0 < 220.0, "{:?}", theorem.bounds);
     }
 
     #[test]

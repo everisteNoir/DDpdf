@@ -478,12 +478,26 @@ const CAPTION_MAX_HEIGHT: f32 = 0.7;
 /// How many words of letters a line has: prose has many, a table row, the
 /// labels of a plot and a formula few.
 pub(super) fn prose_words(text: &str) -> usize {
-    text.split_whitespace()
-        .filter(|word| {
-            let word = word.trim_matches(|c: char| !c.is_alphanumeric());
-            word.chars().count() >= 2 && word.chars().all(char::is_alphabetic)
-        })
+    letter_words(text).count()
+}
+
+/// `prose_words` for telling a formula from a line of text: a Greek letter
+/// makes a name of variables ("βα", "ιL", "πN"), not a word.
+pub(super) fn display_words(text: &str) -> usize {
+    letter_words(text)
+        .filter(|word| !word.chars().any(is_greek))
         .count()
+}
+
+fn letter_words(text: &str) -> impl Iterator<Item = &str> {
+    text.split_whitespace().filter(|word| {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+        word.chars().count() >= 2 && word.chars().all(char::is_alphabetic)
+    })
+}
+
+fn is_greek(c: char) -> bool {
+    matches!(c, '\u{370}'..='\u{3FF}' | '\u{1F00}'..='\u{1FFF}')
 }
 
 /// Where the object of a caption is.
