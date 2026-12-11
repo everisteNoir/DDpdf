@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Fix: a statement is no longer cut short at a formula of named maps.** In a line such as "α = ιL, β = πN, σ = ιN", the two-letter names looked like words, so the line was read as text and the statement was taken to end there: the words after it ("if and only if ...") and the formulas that follow were missing from the preview a reference shows. A word with a Greek letter is no longer counted as a word when telling a formula from a line of text.
+
 ## 1.3.2 — A window like the web reader, password-protected PDFs, Hayro 0.10
 
 - **Password-protected PDFs open.** A file that needs a password now shows a box (masked field, Open / Cancel, Enter submits; a wrong password says so and asks again). The password is remembered in memory for that file until you quit the app, so Reload, search, and closing and reopening the tab do not ask again; nothing is saved to disk, and a file that changes (size or date) is asked for again. Cancel leaves a message instead of a document. Files with other encryption problems keep their own message.
