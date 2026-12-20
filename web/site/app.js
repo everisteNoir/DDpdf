@@ -342,7 +342,7 @@ addEventListener('drop', (e) => {
 const MAX_LINK_BYTES = 300 << 20;
 // Sites whose `?url=` links open at once, without pressing Open (the owner's own
 // site, which sends its PDFs here). Anything else only fills the box.
-const TRUSTED_ORIGINS = ['https://akmathsnotes.netlify.app'];
+const TRUSTED_ORIGINS = ['https://senpainotes.vercel.app'];
 const isTrustedLink = (text) => { try { return TRUSTED_ORIGINS.includes(new URL(text).origin); } catch { return false; } };
 const say = (text) => { $('linkmsg').textContent = text; };
 function showLinkBox(value) {
