@@ -11,6 +11,7 @@ mod graph;
 mod labels;
 mod pagination;
 mod references;
+mod spot;
 mod symbols;
 
 pub use self::contents::{place, ContentsEntry};
@@ -23,6 +24,7 @@ pub use self::pagination::{infer_labels, printed_numbers, PrintedNumber};
 pub use self::references::{
     find_references, is_chapter_label, settle_captions, PageReferences, Reference, Target,
 };
+pub use self::spot::{more_after, spot_at};
 pub use self::symbols::SymbolNote;
 
 #[cfg(test)]

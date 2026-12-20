@@ -96,9 +96,12 @@ impl DdPdfApp {
                 let rows_now = self.continuous_row_metrics(slot_width, item_spacing);
                 let row_content_width = slot_width * columns + self.page_gap() * (columns - 1.0);
                 let mut first_visible_page = None;
-                let scroll_target = self
-                    .pending_scroll_to_slot
-                    .map(|slot| rows_now.top(self.row_for_slot(slot)));
+                let within = self.pending_scroll_within.take();
+                let scroll_target = self.pending_scroll_to_slot.map(|slot| {
+                    let row = self.row_for_slot(slot);
+                    let shown = (rows_now.height(row) - item_spacing).max(0.0);
+                    rows_now.top(row) + within.unwrap_or(0.0) * shown
+                });
                 let suppress_scroll = self.zoom_scroll_lock_active;
                 let alt_scroll = ui.input(|input| input.modifiers.alt);
                 let scroll_multiplier = if alt_scroll {
@@ -978,7 +981,9 @@ impl DdPdfApp {
                 }
                 if response.clicked() || by_hint {
                     match link.target {
-                        PdfLinkTarget::InternalPage(target) => self.go_to_page(target),
+                        PdfLinkTarget::InternalPage(target) => {
+                            self.follow_internal_link(target, link.top)
+                        }
                         PdfLinkTarget::PageAttachment { annotation, name } => {
                             self.use_page_attachment(page_index, annotation, &name);
                         }

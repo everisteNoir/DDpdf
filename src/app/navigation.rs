@@ -2,6 +2,9 @@
 
 use crate::app::*;
 
+/// A spot that is jumped to stands this share of the page below the top edge.
+const SCROLL_ABOVE_SPOT: f32 = 0.03;
+
 impl DdPdfApp {
     /// Goes to a page (its first view).
     pub(in crate::app) fn set_page(&mut self, page_index: usize, remember: bool) {
@@ -76,6 +79,18 @@ impl DdPdfApp {
             .views
             .slot_at(page_index.min(self.page_count - 1), x, y);
         self.go_to_slot(slot);
+    }
+
+    /// Goes to a place on a page, and in the continuous view scrolls to it
+    /// (a little above it) instead of to the top of the page.
+    pub(in crate::app) fn go_to_spot(&mut self, page_index: usize, x: f32, y: f32) {
+        self.go_to_page_at(page_index, x, y);
+        if self.page_count == 0 || !self.settings.continuous {
+            return;
+        }
+        let view = self.views.view(self.current_slot());
+        let [_, shown, _, _] = self.transform_pdf_bounds(view, [x, y, x, y]);
+        self.pending_scroll_within = Some((shown - SCROLL_ABOVE_SPOT).clamp(0.0, 1.0));
     }
 
     pub(in crate::app) fn go_to_slot(&mut self, slot: usize) {

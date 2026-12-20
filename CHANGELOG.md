@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A click on a link goes where the peek showed.** The peek of a link of the PDF (a reference to an exercise, theorem, equation or figure) already showed the statement it lands on, but a click went to the top of the page. It now scrolls to that statement (a little above it) and, in the Structure view, marks it. The same goes for clicking a reference the reader found in the text.
+- **Web reader: the same peek as the app.** Hovering an internal link shows the statement, entry of the references, numbered equation or figure it lands on, whole, and what goes on from it on the next page, as in the app (it was a fixed strip of the page). A click goes to that statement and marks it for a moment. The page is read with the app's own `math::structure` code, now built into the web page too; `spot_at` and `more_after` are shared by the app and the web page.
+
 - **Fix: a statement is no longer cut short at a formula of named maps.** In a line such as "α = ιL, β = πN, σ = ιN", the two-letter names looked like words, so the line was read as text and the statement was taken to end there: the words after it ("if and only if ...") and the formulas that follow were missing from the preview a reference shows. A word with a Greek letter is no longer counted as a word when telling a formula from a line of text.
 
 ## 1.3.2 — A window like the web reader, password-protected PDFs, Hayro 0.10

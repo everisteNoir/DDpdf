@@ -223,6 +223,8 @@ pub struct DdPdfApp {
     details_loaded_mask: u8,
     /// Scroll the continuous view to the row of this view (the current one).
     pending_scroll_to_slot: Option<usize>,
+    /// With it, how far down that view to scroll (a share of its height).
+    pending_scroll_within: Option<f32>,
     pending_tab_scroll_offset: Option<Vec2>,
     pending_tab_scroll_fraction: Option<f32>,
     last_target_width: i32,
@@ -440,6 +442,7 @@ impl DdPdfApp {
             details_requested_mask: 0,
             details_loaded_mask: 0,
             pending_scroll_to_slot: None,
+            pending_scroll_within: None,
             pending_tab_scroll_offset: None,
             pending_tab_scroll_fraction: None,
             last_target_width: 1200,

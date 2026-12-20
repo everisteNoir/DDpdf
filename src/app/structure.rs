@@ -10,7 +10,7 @@
 use crate::app::structure_store::{self, Correction, Corrections, ManualLink, StoredPage};
 use crate::app::*;
 use crate::math::structure::{
-    Confidence, Graph, Kind, Loc, MathItem, Method, PageReferences, PageView, Reference, Spot,
+    Confidence, Graph, Kind, MathItem, Method, PageReferences, PageView, Reference, Spot,
 };
 use std::collections::HashSet;
 use std::path::Path;
@@ -293,8 +293,6 @@ pub(in crate::app) struct SymbolRow {
 /// A symbol used fewer times than this, with no meaning stated, is noise.
 const MIN_SYMBOL_USES: u32 = 3;
 
-/// A table runs over this many pages at most.
-const MAX_CONTINUED_PAGES: usize = 3;
 /// Pinned statements per document, at most.
 const MAX_PINS: usize = 4;
 /// While pages are still being read, the relations are rebuilt at most this often.
@@ -910,49 +908,29 @@ impl StructureState {
     /// statement that runs over the page, the rest of a table that has its
     /// caption again ("Table 3 (continued)").
     pub(in crate::app) fn more_parts(&self, path: &Path, spot: Spot) -> Vec<(usize, [f32; 4])> {
-        match spot {
-            Spot::Item(loc) => {
-                let item = self.item(
-                    path,
-                    ItemRef {
-                        page: loc.page,
-                        index: loc.index,
-                    },
-                );
-                match (item, self.references(path, loc.page + 1)) {
-                    (Some(item), Some(next)) if item.open_end => next
-                        .head
-                        .map(|head| (loc.page + 1, head))
-                        .into_iter()
-                        .collect(),
-                    _ => Vec::new(),
-                }
-            }
+        let (page, bounds) = match spot {
+            Spot::Item(loc) => match self.item(
+                path,
+                ItemRef {
+                    page: loc.page,
+                    index: loc.index,
+                },
+            ) {
+                Some(item) => (loc.page, item.bounds),
+                None => return Vec::new(),
+            },
             Spot::Caption { page, index } => {
-                let Some(caption) = self
+                match self
                     .references(path, page)
                     .and_then(|found| found.captions.get(index))
-                else {
-                    return Vec::new();
-                };
-                let mut parts = Vec::new();
-                for next in page + 1..=page + MAX_CONTINUED_PAGES {
-                    let Some(found) = self.references(path, next) else {
-                        break;
-                    };
-                    let Some(again) = found.captions.iter().find(|other| {
-                        other.continued()
-                            && other.target == caption.target
-                            && other.number == caption.number
-                    }) else {
-                        break;
-                    };
-                    parts.push((next, again.bounds));
+                {
+                    Some(caption) => (page, caption.bounds),
+                    None => return Vec::new(),
                 }
-                parts
             }
-            Spot::Equation { .. } | Spot::Entry { .. } => Vec::new(),
-        }
+            Spot::Equation { .. } | Spot::Entry { .. } => return Vec::new(),
+        };
+        self.more_at(path, page, bounds)
     }
 
     /// `more_parts` of the item or caption that stands at `bounds` on `page`.
@@ -962,24 +940,21 @@ impl StructureState {
         page: usize,
         bounds: [f32; 4],
     ) -> Vec<(usize, [f32; 4])> {
-        let document = match self.documents.get(path) {
-            Some(document) => document,
-            None => return Vec::new(),
+        let Some(document) = self.documents.get(path) else {
+            return Vec::new();
         };
-        if let Some(PageStructure::Items(items)) = document.pages.get(page) {
-            if let Some(index) = items.iter().position(|item| item.bounds == bounds) {
-                return self.more_parts(path, Spot::Item(Loc { page, index }));
-            }
-        }
-        match document.references.get(page) {
-            Some(found) => found
-                .captions
-                .iter()
-                .position(|caption| caption.bounds == bounds)
-                .map(|index| self.more_parts(path, Spot::Caption { page, index }))
-                .unwrap_or_default(),
-            None => Vec::new(),
-        }
+        let items = match document.pages.get(page) {
+            Some(PageStructure::Items(items)) => items.as_slice(),
+            _ => &[],
+        };
+        let empty = PageReferences::default();
+        crate::math::structure::more_after(
+            page,
+            items,
+            document.references.get(page).unwrap_or(&empty),
+            bounds,
+            |next| document.references.get(next),
+        )
     }
 
     /// What the document has at about `top` (a share of the page from the
@@ -987,34 +962,12 @@ impl StructureState {
     /// equation that starts there, for a link of the PDF that names a height.
     pub(in crate::app) fn spot_at(&self, path: &Path, page: usize, top: f32) -> Option<[f32; 4]> {
         let document = self.documents.get(path)?;
-        let mut found: Vec<[f32; 4]> = Vec::new();
-        if let Some(PageStructure::Items(items)) = document.pages.get(page) {
-            found.extend(
-                items
-                    .iter()
-                    .filter(|item| item.kind != Kind::Section)
-                    .map(|item| item.bounds),
-            );
-        }
-        if let Some(references) = document.references.get(page) {
-            // A link to a figure or table lands on its caption or on the
-            // object (hyperref puts the anchor where the float starts), and
-            // what it names is all of it.
-            if let Some(caption) = references
-                .captions
-                .iter()
-                .find(|caption| top >= caption.bounds[1] - 0.03 && top <= caption.bounds[3])
-            {
-                return Some(caption.bounds);
-            }
-            found.extend(references.entries.iter().map(|entry| entry.bounds));
-            found.extend(references.equations.iter().map(|label| label.bounds));
-        }
-        // A destination sits a little above what it names.
-        found
-            .into_iter()
-            .filter(|bounds| bounds[1] >= top - 0.03 && bounds[1] <= top + 0.06)
-            .min_by(|a, b| (a[1] - top).abs().total_cmp(&(b[1] - top).abs()))
+        let items = match document.pages.get(page) {
+            Some(PageStructure::Items(items)) => items.as_slice(),
+            _ => &[],
+        };
+        let empty = PageReferences::default();
+        crate::math::structure::spot_at(items, document.references.get(page).unwrap_or(&empty), top)
     }
 
     /// Whether a link of the PDF that names `top` on `page` lands on an entry

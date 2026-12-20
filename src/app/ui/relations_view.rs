@@ -564,7 +564,7 @@ impl DdPdfApp {
             .as_deref()
             .map(|path| self.structure.more_at(path, page, bounds))
             .unwrap_or_default();
-        self.go_to_page_at(page, (x0 + x1) * 0.5, y0);
+        self.go_to_spot(page, (x0 + x1) * 0.5, y0);
     }
 }
 

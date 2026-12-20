@@ -20,6 +20,7 @@ use hayro::vello_cpu::peniko::ImageAlphaType;
 use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
 use hayro::{RenderCache, RenderSettings};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 struct State {
@@ -32,6 +33,8 @@ struct State {
     text: Vec<u8>,
     boxes: Vec<f32>,
     doc: pdf::hayro::HayroDocument<'static>,
+    /// The statements and references of the pages read for a peek so far.
+    analysed: HashMap<usize, (Vec<math::structure::MathItem>, math::structure::PageReferences)>,
     /// The last JSON answer (links, outline, labels, attachments, a word box).
     json: String,
     /// The last file taken out of the PDF.
@@ -85,6 +88,7 @@ pub unsafe extern "C" fn open(ptr: *mut u8, len: usize) -> i32 {
             text: Vec::new(),
             boxes: Vec::new(),
             doc: pdf::hayro::HayroDocument::new(pdf),
+            analysed: HashMap::new(),
             json: String::new(),
             file: Vec::new(),
         });
@@ -252,6 +256,72 @@ pub extern "C" fn page_links(index: usize) -> *const u8 {
             out.push('}');
         }
         out.push(']');
+        answer(state, out)
+    })
+    .unwrap_or(std::ptr::null())
+}
+
+/// Reads a page for statements and references, once.
+fn analyse(state: &mut State, page: usize) {
+    if state.analysed.contains_key(&page) {
+        return;
+    }
+    let found = state
+        .doc
+        .extract(page)
+        .map(|extracted| {
+            let items = math::structure::detect_page(&extracted);
+            let references = math::structure::find_references(&extracted, &items);
+            (items, references)
+        })
+        .unwrap_or_default();
+    state.analysed.insert(page, found);
+}
+
+/// Where a link of the PDF that names the height `top` (a share of the page
+/// from the top; negative for none) of `page` lands, by the app's own reading
+/// (`math::structure::spot_at`): `{"k":found,"parts":[[page,x0,y0,x1,y1],...]}`,
+/// the first part the place itself (the statement, entry, equation or figure
+/// there, else a band of the page), the others what goes on from it on later
+/// pages. Boxes are shares of the page.
+#[unsafe(no_mangle)]
+pub extern "C" fn peek_spot(page: usize, top: f32) -> *const u8 {
+    with_state(|state| {
+        let named = top >= 0.0;
+        let known = if named {
+            analyse(state, page);
+            let (items, references) = &state.analysed[&page];
+            math::structure::spot_at(items, references, top)
+        } else {
+            None
+        };
+        let bounds = known.unwrap_or(if named {
+            [0.05, (top - 0.01).max(0.0), 0.95, (top + 0.09).min(1.0)]
+        } else {
+            [0.0, 0.0, 1.0, 0.25]
+        });
+        let mut parts = vec![(page, bounds)];
+        if known.is_some() {
+            let (items, references) = &state.analysed[&page];
+            let goes_on = items.iter().any(|item| item.bounds == bounds && item.open_end);
+            let is_caption = references.captions.iter().any(|caption| caption.bounds == bounds);
+            let reach = if goes_on { 1 } else if is_caption { 3 } else { 0 };
+            for next in page + 1..=page + reach {
+                analyse(state, next);
+            }
+            let (items, references) = &state.analysed[&page];
+            parts.extend(math::structure::more_after(page, items, references, bounds, |next| {
+                state.analysed.get(&next).map(|(_, references)| references)
+            }));
+        }
+        let mut out = format!("{{\"k\":{},\"parts\":[", known.is_some());
+        for (position, (page, [x0, y0, x1, y1])) in parts.into_iter().enumerate() {
+            if position > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!("[{page},{x0},{y0},{x1},{y1}]"));
+        }
+        out.push_str("]}");
         answer(state, out)
     })
     .unwrap_or(std::ptr::null())
