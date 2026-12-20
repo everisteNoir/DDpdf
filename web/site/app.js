@@ -202,11 +202,40 @@ const observer = new IntersectionObserver(
 
 // ---- opening ------------------------------------------------------------
 let saved = null; // the open file, for the Save button
-async function openBytes(bytes, name) {
+// A file that needs a password: ask for it here. It goes to the engine in this
+// page and nowhere else, and is not kept.
+let asking = null; // { blob, name }
+function askPassword(blob, name, wrong) {
+  asking = { blob, name };
+  $('passmsg').textContent = wrong ? 'That password did not work. Try again.' : `“${name}” is password-protected.`;
+  $('passbox').hidden = false;
+  $('passinput').value = '';
+  $('passinput').focus();
+}
+function closePassword() {
+  asking = null;
+  $('passbox').hidden = true;
+  $('passinput').value = '';
+}
+$('passbox').onsubmit = async (e) => {
+  e.preventDefault();
+  if (!asking) return;
+  const { blob, name } = asking;
+  const word = $('passinput').value;
+  closePassword();
+  openBytes(new Uint8Array(await blob.arrayBuffer()), name, word);
+};
+$('passcancel').onclick = () => { closePassword(); $('status').textContent = 'No password, no PDF.'; };
+async function openBytes(bytes, name, password) {
   $('status').textContent = 'opening…';
   // The engine takes the bytes over, so keep the file as a Blob first.
   const blob = new Blob([bytes], { type: 'application/pdf' });
-  const reply = await call('open', { bytes }, [bytes.buffer]);
+  const reply = await call('open', { bytes, password }, [bytes.buffer]);
+  if (reply.needsPassword) {
+    $('status').textContent = '';
+    askPassword(blob, name, reply.wrong);
+    return;
+  }
   if (reply.error) {
     $('status').textContent = reply.error;
     return;

@@ -17,10 +17,17 @@ function readJson(ptr) {
   return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, ptr, wasm.json_len())));
 }
 
+// The password of the open file, kept here (and nowhere else) so a restart of
+// the engine after a trap can open the file again.
+let secret = '';
+
 function openBytes(bytes) {
   const ptr = wasm.alloc(bytes.length);
   new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
-  return wasm.open(ptr, bytes.length);
+  const word = new TextEncoder().encode(secret);
+  const wordPtr = word.length ? wasm.alloc(word.length) : 0;
+  if (word.length) new Uint8Array(wasm.memory.buffer, wordPtr, word.length).set(word);
+  return wasm.open(ptr, bytes.length, wordPtr, word.length);
 }
 
 // After a trap the instance can be left half-way; start over with the file.
@@ -65,11 +72,17 @@ async function guarded(action, fallback) {
 }
 
 const handlers = {
-  async open({ bytes }) {
+  async open({ bytes, password }) {
     if (!wasm) await load();
     file = bytes;
+    secret = password || '';
     texts.clear();
     const pages = openBytes(bytes);
+    if (pages === -2) {
+      secret = '';
+      file = null;
+      return { needsPassword: true, wrong: !!password };
+    }
     if (pages < 0) return { error: 'Could not open this PDF.' };
     sizes = [];
     for (let i = 0; i < pages; i++) sizes.push([wasm.page_size(i, 0), wasm.page_size(i, 1)]);

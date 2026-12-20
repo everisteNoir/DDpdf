@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Web reader: password-protected PDFs.** A file that needs a password shows a box (masked field, Open / Cancel; a wrong password says so and asks again). The password is typed into the page and handed to the engine in the same page; it is not sent anywhere, not stored, and not remembered after the file is closed. "Save a copy" still saves the file as it was (with its password).
+
 - **A click on a link goes where the peek showed.** The peek of a link of the PDF (a reference to an exercise, theorem, equation or figure) already showed the statement it lands on, but a click went to the top of the page. It now scrolls to that statement (a little above it) and, in the Structure view, marks it. The same goes for clicking a reference the reader found in the text.
 - **Web reader: the same peek as the app.** Hovering an internal link shows the statement, entry of the references, numbered equation or figure it lands on, whole, and what goes on from it on the next page, as in the app (it was a fixed strip of the page). A click goes to that statement and marks it for a moment. The page is read with the app's own `math::structure` code, now built into the web page too; `spot_at` and `more_after` are shared by the app and the web page.
 
