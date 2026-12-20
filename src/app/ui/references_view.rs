@@ -275,6 +275,23 @@ impl DdPdfApp {
         }
     }
 
+    /// Follows a link of the PDF itself to the place the peek showed: the
+    /// statement, entry or equation that starts at the height it names (and what
+    /// goes on from it), else that height, else the top of the page.
+    pub(in crate::app) fn follow_internal_link(&mut self, page: usize, top: Option<f32>) {
+        let Some(top) = top else {
+            return self.go_to_page(page);
+        };
+        let known = self
+            .document_path
+            .as_deref()
+            .and_then(|path| self.structure.spot_at(path, page, top));
+        match known {
+            Some(bounds) => self.jump_to_bounds(page, bounds),
+            None => self.go_to_spot(page, 0.5, top),
+        }
+    }
+
     /// The take-a-peek preview of where a link of the PDF itself lands: the
     /// part of the page from the height it names, or the top of the page.
     pub(in crate::app) fn peek_destination(

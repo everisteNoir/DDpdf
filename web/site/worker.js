@@ -159,6 +159,14 @@ const handlers = {
     }, []);
     return { links };
   },
+  // Where a link that names a height lands, by the app's own reading of the
+  // page (the statement, entry, equation or figure there, and what goes on from
+  // it on later pages): `{ k, parts: [[page, x0, y0, x1, y1], ...] }`, boxes as
+  // shares of the page.
+  async spot({ page, top }) {
+    const spot = await guarded(() => readJson(wasm.peek_spot(page, top === undefined ? -1 : top)), null);
+    return { spot };
+  },
   // Where the text block lies, as shares of the page width, so the reader can
   // hide the margins: the median left and right edge over a sample of pages
   // that have text. Null when there is nothing worth cutting (a scan has no text).

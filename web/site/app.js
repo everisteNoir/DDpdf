@@ -516,11 +516,32 @@ async function ensureLinks(page) {
     layer.appendChild(a);
   }
 }
-function followLink(page, top) {
+// Goes where the peek showed: the statement, entry, equation or figure at the
+// height the link names (else that height, else the top of the page), and marks it.
+async function followLink(page, top) {
   trail.push($('scroll').scrollTop);
   $('back').disabled = false;
-  const into = top === undefined ? 0 : top * pageEls[page].offsetHeight;
-  $('scroll').scrollTop = Math.max(0, tops[page] + into - (top === undefined ? TOP - 8 : TOP + 20));
+  let into = top === undefined ? 0 : top;
+  let marked = null;
+  if (top !== undefined) {
+    const { spot } = await call('spot', { page, top });
+    if (spot && spot.k) {
+      marked = spot.parts[0];
+      into = marked[2];
+    }
+  }
+  $('scroll').scrollTop = Math.max(0, tops[page] + into * pageEls[page].offsetHeight - (top === undefined ? TOP - 8 : TOP + 20));
+  if (marked) markSpot(page, marked.slice(1));
+}
+// A box round the place a link landed on, for a moment.
+function markSpot(page, [x0, y0, x1, y1]) {
+  const layer = pageEls[page].querySelector('.links');
+  layer.querySelectorAll('.spot').forEach((old) => old.remove());
+  const box = document.createElement('div');
+  box.className = 'spot';
+  box.style.cssText = `left:${x0 * 100}%;top:${y0 * 100}%;width:${(x1 - x0) * 100}%;height:${(y1 - y0) * 100}%`;
+  layer.appendChild(box);
+  setTimeout(() => box.remove(), 2600);
 }
 function goBack() {
   if (!trail.length) return;
@@ -851,31 +872,57 @@ function hidePeek() {
   peekFor++;
   $('peek').hidden = true;
 }
+async function peekPage(page) {
+  const key = `${page}:${settings.mode}`;
+  let whole = peekCache.get(key);
+  if (!whole) {
+    const reply = await call('render', { page, width: 700, mode: settings.mode });
+    if (!reply.pixels) return null;
+    whole = document.createElement('canvas');
+    whole.width = reply.width;
+    whole.height = reply.pixels.byteLength / 4 / reply.width;
+    whole.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(reply.pixels), reply.width), 0, 0);
+    peekCache.set(key, whole);
+    if (peekCache.size > 12) peekCache.delete(peekCache.keys().next().value);
+  }
+  return whole;
+}
+// What the app shows for a link: the statement, entry, equation or figure the
+// link lands on (not a band of the page), and what goes on from it overleaf.
 function showPeek(anchor, page, top) {
   clearTimeout(peekTimer);
   const token = ++peekFor;
   peekTimer = setTimeout(async () => {
-    const key = `${page}:${settings.mode}`;
-    let whole = peekCache.get(key);
-    if (!whole) {
-      const reply = await call('render', { page, width: 520, mode: settings.mode });
-      if (!reply.pixels) return;
-      whole = document.createElement('canvas');
-      whole.width = reply.width;
-      whole.height = reply.pixels.byteLength / 4 / reply.width;
-      whole.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(reply.pixels), reply.width), 0, 0);
-      peekCache.set(key, whole);
-      if (peekCache.size > 12) peekCache.delete(peekCache.keys().next().value);
-    }
-    if (token !== peekFor) return;
-    // Where the link lands, with a little above it; the page top when it says nothing.
-    const from = Math.max(0, Math.min(whole.height - 220, (top === undefined ? 0 : top * whole.height) - 24));
-    const height = Math.min(220, whole.height - from);
-    const canvas = $('peek').firstChild;
-    canvas.width = whole.width;
-    canvas.height = height;
-    canvas.getContext('2d').drawImage(whole, 0, from, whole.width, height, 0, 0, whole.width, height);
+    const { spot } = await call('spot', { page, top });
+    const parts = spot ? spot.parts : [[page, 0, 0, 1, 0.25]];
     const box = $('peek');
+    const pieces = [];
+    for (const [at, x0, y0, x1, y1] of parts) {
+      const whole = await peekPage(at);
+      if (token !== peekFor) return;
+      if (!whole) return;
+      const pad = 0.01;
+      const left = Math.max(0, x0 - pad) * whole.width;
+      const upper = Math.max(0, y0 - pad) * whole.height;
+      const width = Math.max(1, Math.min(1, x1 + pad) * whole.width - left);
+      const height = Math.max(1, Math.min(1, y1 + pad) * whole.height - upper);
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext('2d').drawImage(whole, left, upper, width, height, 0, 0, width, height);
+      if (pieces.length) {
+        const note = document.createElement('div');
+        note.className = 'peeknote';
+        note.textContent = `… goes on on p. ${pageLabel(at)}`;
+        pieces.push(note);
+      }
+      pieces.push(canvas);
+    }
+    const foot = document.createElement('div');
+    foot.className = 'peeknote';
+    foot.textContent = `p. ${pageLabel(page)} · click to go there`;
+    pieces.push(foot);
+    box.replaceChildren(...pieces);
     box.hidden = false;
     const r = anchor.getBoundingClientRect();
     const w = box.offsetWidth;

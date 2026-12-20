@@ -7,9 +7,18 @@
 #![allow(dead_code, unused_imports, unused_variables)]
 
 pub mod math {
+    #[path = "../../../../../src/math/extract.rs"]
+    mod extract;
+    #[path = "../../../../../src/math/formula.rs"]
+    pub mod formula;
     #[path = "../../../../../src/math/model.rs"]
     mod model;
-    pub use model::{FontInfo, GlyphText, RawGlyph};
+    #[path = "../../../../../src/math/structure/mod.rs"]
+    pub mod structure;
+    pub use extract::build_page;
+    pub use model::{
+        ExtractedPage, ExtractionStatus, FontInfo, GlyphText, RawGlyph, TextBlock, TextLine,
+    };
 }
 
 pub mod pdf {
@@ -80,6 +89,20 @@ pub mod pdf {
                 let page = self.page(page_index)?;
                 let glyphs = self.page_glyphs(page)?;
                 Some(text::layout(&glyphs))
+            }
+
+            /// The page read for structure (the app's `extract_page`).
+            pub fn extract(&self, page_index: usize) -> Option<crate::math::ExtractedPage> {
+                let page = self.page(page_index)?;
+                let [width, height] = Self::page_size(page);
+                let (glyphs, fonts) = self.page_rich_glyphs(page)?;
+                Some(crate::math::build_page(
+                    page_index as u32,
+                    width,
+                    height,
+                    glyphs,
+                    fonts,
+                ))
             }
 
             pub fn outline(&self) -> Vec<OutlineEntry> {
