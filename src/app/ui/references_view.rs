@@ -4,14 +4,13 @@
 //! stay in view while reading on.
 
 use crate::app::structure::Pin;
+use crate::app::ui::peek::PeekContent;
 use crate::app::*;
 use crate::math::structure::Resolution;
 use crate::pdf::PdfLinkTarget;
 
 /// Raster width of the cropped picture of a target.
 const PEEK_WIDTH: i32 = 720;
-/// The largest the preview is shown, in points.
-const PEEK_BOX: Vec2 = Vec2::new(460.0, 300.0);
 /// The largest a pinned statement is shown.
 const PIN_BOX: Vec2 = Vec2::new(520.0, 420.0);
 /// A crop is at least this share of the page each way.
@@ -19,7 +18,7 @@ const MIN_SPAN: f32 = 0.06;
 
 /// The region to show for something at `bounds`: a little room around it, and
 /// at least `MIN_SPAN` each way, inside the page.
-fn peek_rect(bounds: [f32; 4]) -> [f32; 4] {
+pub(super) fn peek_rect(bounds: [f32; 4]) -> [f32; 4] {
     let grow = |low: f32, high: f32, pad: f32| {
         let (mut low, mut high) = (low - pad, high + pad);
         if high - low < MIN_SPAN {
@@ -258,7 +257,7 @@ impl DdPdfApp {
             if response.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-            let response = response.on_hover_ui_at_pointer(|ui| self.peek_ui(ui, &target));
+            self.offer_peek(&response, |app| app.mention_peek(&target));
             if response.clicked() {
                 self.jump_to_bounds(target.page, target.bounds);
             }
@@ -292,15 +291,14 @@ impl DdPdfApp {
         }
     }
 
-    /// The take-a-peek preview of where a link of the PDF itself lands: the
-    /// part of the page from the height it names, or the top of the page.
-    pub(in crate::app) fn peek_destination(
+    /// What a peek at a link of the PDF itself shows: the statement, entry or
+    /// equation at the height it names, else a band of the page from there, or
+    /// the top of the page.
+    pub(in crate::app) fn destination_peek(
         &mut self,
-        ui: &mut egui::Ui,
         page: usize,
         top: Option<f32>,
-    ) {
-        // What the document has there, else a band of the page from that height.
+    ) -> PeekContent {
         let known = match (&self.document_path, top) {
             (Some(path), Some(top)) => self.structure.spot_at(path, page, top),
             _ => None,
@@ -313,55 +311,32 @@ impl DdPdfApp {
             (Some(path), Some(_)) => self.structure.more_at(path, page, bounds),
             _ => Vec::new(),
         };
-        self.peek_parts(ui, (page, bounds), &more);
-        ui.small(format!("p. {} · click to go there", self.page_label(page)));
-    }
-
-    /// The pictures of a place and of what goes on from it on later pages.
-    fn peek_parts(
-        &mut self,
-        ui: &mut egui::Ui,
-        first: (usize, [f32; 4]),
-        more: &[(usize, [f32; 4])],
-    ) {
-        for (at, (page, bounds)) in std::iter::once(first)
-            .chain(more.iter().copied())
-            .enumerate()
-        {
-            if at > 0 {
-                ui.small(format!("… goes on on p. {}", self.page_label(page)));
-            }
-            match self.peek_texture(page, bounds) {
-                Some(texture) => {
-                    let size = fit(texture.size_vec2(), PEEK_BOX);
-                    ui.image((texture.id(), size));
-                }
-                None => {
-                    ui.label("Loading…");
-                    ui.ctx().request_repaint_after(Duration::from_millis(80));
-                }
-            }
+        PeekContent {
+            parts: std::iter::once((page, bounds)).chain(more).collect(),
+            notes: vec![format!("p. {} · click to go there", self.page_label(page))],
         }
     }
 
-    fn peek_ui(&mut self, ui: &mut egui::Ui, target: &Shown) {
-        self.peek_parts(ui, (target.page, target.bounds), &target.more);
-        ui.small(format!(
+    /// What a peek at a mention in the text shows.
+    fn mention_peek(&mut self, target: &Shown) -> PeekContent {
+        let mut notes = vec![format!(
             "{} · p. {}",
             target.label,
             self.page_label(target.page)
-        ));
+        )];
         if target.by_context {
-            ui.small(
-                "The number is used more than once; this one was chosen by position (same section or chapter, or the next list of references).",
-            );
+            notes.push("The number is used more than once; this one was chosen by position (same section or chapter, or the next list of references).".to_owned());
         }
         if target.relative {
-            ui.small(
-                "Named by where it stands (\"the previous ...\"): the nearest one of that kind in that direction.",
-            );
+            notes.push("Named by where it stands (\"the previous ...\"): the nearest one of that kind in that direction.".to_owned());
         }
-        ui.small("Click to go there · right-click to pin");
+        notes.push("Click to go there · right-click to pin".to_owned());
+        PeekContent {
+            parts: std::iter::once((target.page, target.bounds))
+                .chain(target.more.iter().copied())
+                .collect(),
+            notes,
+        }
     }
 
     pub(in crate::app) fn pin_statement(&mut self, title: &str, page: usize, bounds: [f32; 4]) {
@@ -459,12 +434,5 @@ mod tests {
         assert_eq!(reach_back(link, [0.10, 0.30, 0.20, 0.32]), link);
         // Nor one on another line.
         assert_eq!(reach_back(link, [0.34, 0.50, 0.43, 0.52]), link);
-    }
-
-    #[test]
-    fn a_picture_is_scaled_down_to_fit_and_never_distorted() {
-        let size = fit(Vec2::new(720.0, 900.0), PEEK_BOX);
-        assert!(size.x <= PEEK_BOX.x + 1e-3 && size.y <= PEEK_BOX.y + 1e-3);
-        assert!((size.x / size.y - 0.8).abs() < 1e-3);
     }
 }

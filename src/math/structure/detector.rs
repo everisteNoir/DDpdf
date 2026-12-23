@@ -227,6 +227,9 @@ fn extent(
             .is_some_and(|line| ends_period(&line.text()));
     let mut bounds = union(block.lines[line..].iter().map(|line| line.bounds));
     let top = bounds[1];
+    // The blocks that stand side by side at the foot of the text so far: a
+    // formula and the condition to its right are read as blocks of their own.
+    let mut row = block.bounds;
     let mut reached_end = true;
     for (index, next) in page.blocks.iter().enumerate().skip(next) {
         let gap = next.bounds[1] - bounds[3];
@@ -241,11 +244,14 @@ fn extent(
             || (next.lines.len() == 1
                 && next.bounds[1] > FURNITURE_FROM * height
                 && is_page_number(&next.lines[0].text()));
+        // A part of the display just taken: it starts no higher than its row,
+        // though not below what was taken before it.
+        let in_row = next.bounds[1] >= row[1] - body && is_display(next);
         if item_blocks.contains(&index)
             || next.lines.is_empty()
             || (side != Side::Both && side_of(next, page) != side && !beside)
             || gap > GROW_GAP * body
-            || (gap < -body && !beside)
+            || (gap < -body && !beside && !in_row)
             || foot
             || next.bounds[3] - top > GROW_MAX_HEIGHT * height
         {
@@ -297,6 +303,11 @@ fn extent(
             break;
         }
         bounds = union([bounds, next.bounds].into_iter());
+        row = if next.bounds[1] < row[3] && next.bounds[3] > row[1] {
+            union([row, next.bounds].into_iter())
+        } else {
+            next.bounds
+        };
         // A block of a display and the words after it ends with those words.
         let last = next.lines.last();
         last_display = display && last.is_none_or(is_display_line);
@@ -647,6 +658,11 @@ fn parse_statement(text: &str) -> Option<Statement> {
     if has_leader_dots(rest) {
         return None;
     }
+    // "Theorem 4.1.2(a), p. 9]": the end of a citation begun on the line
+    // above, not a statement.
+    if ends_a_citation(rest) {
+        return None;
+    }
     let after_space = skip_spaces(rest);
     let gap = after_space.len() != rest.len();
 
@@ -731,10 +747,50 @@ fn skip_spaces(chars: &[char]) -> &[char] {
     start.map_or(&[], |start| &chars[start..])
 }
 
-/// A table of contents or index line: "Theorem 2.1 . . . . 15".
+/// A "]" after a word or number that closes nothing opened in `chars`. The
+/// "]" of an interval "(0, 1]" closes its bracket, and the one of "]0, 1["
+/// stands before what it holds.
+fn ends_a_citation(chars: &[char]) -> bool {
+    let mut open = 0_usize;
+    for (at, c) in chars.iter().enumerate() {
+        match c {
+            '(' | '[' => open += 1,
+            ')' => open = open.saturating_sub(1),
+            ']' if open > 0 => open -= 1,
+            ']' if at > 0 && chars[at - 1].is_alphanumeric() => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// A table of contents or index line: "Theorem 2.1 . . . . 15": four dots or
+/// more, or dots that run on to a page number. The three dots of "e1, . . . ,
+/// en" are neither.
 fn has_leader_dots(chars: &[char]) -> bool {
-    let text: String = chars.iter().collect();
-    text.contains(". .") || text.contains("...") || text.contains('…')
+    let mut dots = 0_usize;
+    for (at, c) in chars.iter().enumerate() {
+        dots += match c {
+            '.' => 1,
+            '…' => 3,
+            c if c.is_whitespace() => 0,
+            _ => {
+                let rest = &chars[at..];
+                if dots >= 2
+                    && rest.len() <= FURNITURE_CHARS
+                    && rest.iter().all(|c| c.is_alphanumeric())
+                {
+                    return true;
+                }
+                dots = 0;
+                0
+            }
+        };
+        if dots >= 4 {
+            return true;
+        }
+    }
+    false
 }
 
 /// "of Theorem 2.1." or "của Định lý 2." after "Proof": a candidate when a
@@ -1591,5 +1647,35 @@ mod tests {
         let b = one("Theorem 2.1. Text of the statement here.").expect("item");
         assert_eq!(a.id(), b.id());
         assert!(a.id().starts_with("Theorem 2.1|4|"));
+    }
+
+    #[test]
+    fn a_list_with_an_ellipsis_is_not_a_contents_line() {
+        let item = one("Proposition 3.4. Let v1, . . . , vk be vectors.").expect("item");
+        assert_eq!(item.label, "Proposition 3.4");
+        assert_eq!(one("Theorem 2.1 . . . . . . . 15"), None);
+        assert_eq!(one("Theorem 2.1 ... 15"), None);
+    }
+
+    #[test]
+    fn the_end_of_a_citation_at_the_start_of_a_line_is_not_a_statement() {
+        assert_eq!(one("Theorem 4.1.2(a), p. 9]: the group acts."), None);
+        assert!(one("Definition 3.2. Let q be in (1, 2] as before.").is_some());
+        assert!(one("Theorem 3. On ]0, 1[ the map is smooth.").is_some());
+    }
+
+    #[test]
+    fn a_statement_goes_on_past_a_formula_and_the_condition_beside_it() {
+        let mut glyphs = line("Theorem 1. For every number n we have", 50.0, 60.0, 10.0);
+        glyphs.extend(line("x + y = z", 100.0, 80.0, 10.0));
+        glyphs.extend(line("(n = 1),", 300.0, 80.0, 10.0));
+        glyphs.extend(line(
+            "and the claim holds for all of them.",
+            50.0,
+            100.0,
+            10.0,
+        ));
+        let items = detect_page(&build_page(0, 600.0, 800.0, glyphs, Vec::new()));
+        assert!(items[0].bounds[3] >= 110.0 / 800.0, "{:?}", items[0].bounds);
     }
 }

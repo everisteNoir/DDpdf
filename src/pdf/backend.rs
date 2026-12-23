@@ -25,6 +25,8 @@ pub(super) struct RenderedPage {
 pub(super) trait PdfDocumentBackend {
     fn page_count(&self) -> usize;
     fn first_page_size(&self) -> [f32; 2];
+    /// The size of a page in points, as displayed; `None` past the end.
+    fn page_size(&self, page_index: usize) -> Option<[f32; 2]>;
     fn outline(&self) -> Vec<OutlineEntry>;
     /// The label of every page ("iii", "12", "Cover").
     fn page_labels(&self) -> Vec<String>;

@@ -8,6 +8,8 @@ pub(in crate::app) mod icons;
 pub(in crate::app) mod magnifier;
 mod notes_view;
 mod panels;
+pub(in crate::app) mod peek;
+pub(in crate::app) mod print_dialog;
 mod reading_settings;
 mod references_view;
 mod relations_view;

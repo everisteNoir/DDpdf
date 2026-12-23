@@ -68,7 +68,7 @@ impl DdPdfApp {
         Some((path.to_path_buf(), meta.len(), meta.modified().ok()?))
     }
 
-    fn session_password(&self, path: &std::path::Path) -> Option<Secret> {
+    pub(in crate::app) fn session_password(&self, path: &std::path::Path) -> Option<Secret> {
         self.session_passwords
             .get(&Self::password_key(path)?)
             .cloned()

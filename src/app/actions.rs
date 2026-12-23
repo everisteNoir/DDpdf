@@ -1,4 +1,4 @@
-//! Document commands: export, save a copy, print, new window and copy text.
+//! Document commands: export, save a copy, new window and copy text.
 
 use crate::app::*;
 
@@ -78,33 +78,6 @@ impl DdPdfApp {
                 self.settings.recent_files.truncate(12);
             }
             Err(error) => self.last_error = Some(format!("Could not save PDF copy: {error}")),
-        }
-    }
-
-    pub(in crate::app) fn print_current(&mut self) {
-        let Some(path) = self.document_path.clone() else {
-            return;
-        };
-        #[cfg(target_os = "windows")]
-        let result = Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-Command",
-                "Start-Process -FilePath $env:DDPDF_PRINT_FILE -Verb Print",
-            ])
-            .env("DDPDF_PRINT_FILE", &path)
-            .spawn();
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        let result = Command::new("lp").arg(&path).spawn();
-        #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
-        let result: std::io::Result<std::process::Child> = Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "Printing is not supported on this platform",
-        ));
-
-        match result {
-            Ok(_) => self.status = "Sent the document to the system print handler".to_owned(),
-            Err(error) => self.last_error = Some(format!("Could not start printing: {error}")),
         }
     }
 
