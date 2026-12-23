@@ -8,6 +8,9 @@ mod doc_types;
 mod document;
 pub mod geometry;
 mod hayro;
+mod print;
+mod print_layout;
+mod print_system;
 mod raster;
 mod search;
 mod types;
@@ -25,6 +28,11 @@ use self::backend::{create_engine, OpenError, PdfDocumentBackend};
 use self::document::unique_attachment_path;
 
 pub use self::document::safe_attachment_filename;
+pub use self::print::{
+    start_print, PreviewRequest, Previewer, PrintEvent, PrintJob, PrintSides, PrintTask,
+};
+pub use self::print_layout::{PrintOrientation, PrintScale, Sheet, SheetSetup};
+pub use self::print_system::{list_printers, printer_info, PrinterInfo, Printers};
 pub use self::search::SearchScope;
 pub use self::types::{
     AttachmentInfo, Band, ColorOptionsKey, ContentBounds, CropKey, OutlineEntry, PdfEvent,

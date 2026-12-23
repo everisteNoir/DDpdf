@@ -949,7 +949,8 @@ impl DdPdfApp {
                 let response = match &link.target {
                     PdfLinkTarget::InternalPage(target) if self.settings.reference_links => {
                         let (target, top) = (*target, link.top);
-                        response.on_hover_ui_at_pointer(|ui| self.peek_destination(ui, target, top))
+                        self.offer_peek(&response, |app| app.destination_peek(target, top));
+                        response
                     }
                     PdfLinkTarget::PageAttachment { name, .. } => {
                         response.on_hover_text(format!("Attached file: {name}"))

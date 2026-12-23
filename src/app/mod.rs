@@ -225,6 +225,8 @@ pub struct DdPdfApp {
     pending_scroll_to_slot: Option<usize>,
     /// With it, how far down that view to scroll (a share of its height).
     pending_scroll_within: Option<f32>,
+    peek: ui::peek::Peek,
+    print: Option<ui::print_dialog::PrintDialog>,
     pending_tab_scroll_offset: Option<Vec2>,
     pending_tab_scroll_fraction: Option<f32>,
     last_target_width: i32,
@@ -443,6 +445,8 @@ impl DdPdfApp {
             details_loaded_mask: 0,
             pending_scroll_to_slot: None,
             pending_scroll_within: None,
+            peek: Default::default(),
+            print: None,
             pending_tab_scroll_offset: None,
             pending_tab_scroll_fraction: None,
             last_target_width: 1200,
@@ -670,8 +674,10 @@ impl eframe::App for DdPdfApp {
         self.password_dialog(ctx);
         self.presentation_overlay(ctx);
         self.export_dialog(ctx);
+        self.print_dialog(ctx);
         self.relations_map(ctx);
         self.pinned_statements(ctx);
+        self.peek_window(ctx);
         self.properties_window(ctx);
         self.trust_dialog(ctx);
         self.open_requested_documents(ctx);
@@ -722,6 +728,9 @@ impl eframe::App for DdPdfApp {
 
 impl Drop for DdPdfApp {
     fn drop(&mut self) {
+        if let Some(print) = self.print.as_mut() {
+            print.stop();
+        }
         self.margins.flush_all();
         self.structure.flush_all();
         self.notes.flush(Duration::ZERO);

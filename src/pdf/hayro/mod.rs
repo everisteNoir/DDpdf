@@ -318,6 +318,10 @@ impl PdfDocumentBackend for HayroDocument<'_> {
         self.page(0).map(Self::page_size).unwrap_or([612.0, 792.0])
     }
 
+    fn page_size(&self, page_index: usize) -> Option<[f32; 2]> {
+        self.page(page_index).map(Self::page_size)
+    }
+
     fn page_labels(&self) -> Vec<String> {
         self.collect_page_labels(self.page_count())
     }
@@ -440,4 +444,4 @@ impl PdfDocumentBackend for HayroDocument<'_> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

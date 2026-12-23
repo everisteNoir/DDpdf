@@ -51,7 +51,7 @@ Legend:
 | Document properties | Partial | Common metadata, file size, modified time and page dimensions; advanced encryption/font diagnostics remain open |
 | Extract document text | Implemented | Exports all pages to UTF-8 text on the PDF worker; page-range export is not yet available |
 | Save As | Partial | Copies original file unchanged; no edited annotations to serialize |
-| Print | Partial | Dispatches to OS print verb/`lp`; no built-in print dialog or preview |
+| Print | Done | Own dialog with a preview of each sheet, paper, page list, copies, two-sided, pages per sheet, scale, colour and orientation; pictures through `System.Drawing` on Windows, `lp` elsewhere |
 | Presentation / fullscreen | Implemented | Basic display modes |
 | Command Palette | Implemented | `>` commands, `@` tabs, `#` history, `$` favorites, `%` outline, `&` pages, `=` quick settings, `:` combined results |
 | PDF layers / OCG | Planned | No visibility UI yet |
@@ -71,7 +71,7 @@ Legend:
 
 1. DDpdf uses `pdfium-render 0.8.37` and requires a matching 64-bit PDFium API 7543 DLL at runtime.
 2. Tabs are presented in the UI, but the worker keeps one active PDFium document open. Switching tabs reloads that tab's PDFium document rather than keeping all documents resident. Per-document page state and a small path-keyed texture cache are retained to make returning to a recent tab faster without increasing the number of open PDFium documents.
-3. Print is a system integration path, not a native DDpdf print dialog.
+3. Print has no booklet layout, custom margins or driver settings (tray, quality).
 4. `Fit Content` is not content-bound trimming yet.
 5. Page dimensions are resolved lazily as pages are rendered. Unvisited pages initially use the first-page dimensions for virtual-scroll estimates; newly rendered pages update geometry and may be re-rendered for Auto-Rotate.
 6. Rectangular selection extracts text within a region; complex multi-column layouts may return text in PDF object order rather than visual reading order.
