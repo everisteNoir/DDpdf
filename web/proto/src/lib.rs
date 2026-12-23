@@ -10,7 +10,7 @@ mod shared;
 use shared::{math, pdf};
 
 use color::{ColorMode, ColorOptions, transform_rgba};
-use hayro::hayro_interpret::hayro_syntax::Pdf;
+use hayro::hayro_interpret::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 use hayro::hayro_interpret::hayro_syntax::page::Page;
 use hayro::hayro_interpret::util::TransformExt;
 use hayro::hayro_interpret::InterpreterSettings;
@@ -64,16 +64,32 @@ pub unsafe extern "C" fn free_buf(ptr: *mut u8, len: usize) {
     drop(unsafe { Vec::from_raw_parts(ptr, 0, len) });
 }
 
-/// Opens a PDF held at `ptr..ptr+len` (taken over); returns the page count or
-/// -1 on failure.
+/// Opens a PDF held at `ptr..ptr+len` (taken over); returns the page count,
+/// -1 on failure, or -2 when it needs a password (or the one given is wrong).
+/// The password is `password_len` bytes of UTF-8 at `password` (none for the
+/// empty one) and stays in this page's memory only.
 ///
 /// # Safety
-/// `ptr` and `len` must come from `alloc` with the same length and be filled.
+/// `ptr` and `len` must come from `alloc` with the same length and be filled;
+/// so must `password` and `password_len`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn open(ptr: *mut u8, len: usize) -> i32 {
+pub unsafe extern "C" fn open(
+    ptr: *mut u8,
+    len: usize,
+    password: *mut u8,
+    password_len: usize,
+) -> i32 {
     let bytes = unsafe { Vec::from_raw_parts(ptr, len, len) };
-    let Ok(pdf) = Pdf::new(Arc::new(bytes)) else {
-        return -1;
+    let password = if password_len == 0 {
+        String::new()
+    } else {
+        let given = unsafe { Vec::from_raw_parts(password, password_len, password_len) };
+        String::from_utf8_lossy(&given).into_owned()
+    };
+    let pdf = match Pdf::new_with_password(Arc::new(bytes), &password) {
+        Ok(pdf) => pdf,
+        Err(LoadPdfError::Decryption(DecryptionError::PasswordProtected)) => return -2,
+        Err(_) => return -1,
     };
     let pdf: &'static Pdf = Box::leak(Box::new(pdf));
     let pages = pdf.pages().len() as i32;

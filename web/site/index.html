@@ -36,11 +36,11 @@
   header a.icon:hover { background: var(--bar-hover); }
   header svg.fill { fill: currentColor; stroke: none; }
   #searchbtn { display: none; }
-  #linkbox { position: absolute; z-index: 6; top: var(--top); left: 8px; width: min(560px, calc(100vw - 16px)); background: var(--bar); color: var(--bar-text); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 4px 14px #000a; padding: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
-  #linkbox[hidden] { display: none; }
-  #linkbox input { flex: 1 1 14em; min-width: 0; font: inherit; color: inherit; background: #0E0E10; border: 1px solid var(--line); border-radius: 8px; padding: 0 10px; height: 34px; }
-  #linkbox button { font: inherit; color: inherit; background: var(--bar-hover); border: 0; border-radius: 8px; height: 34px; padding: 0 14px; cursor: pointer; }
-  #linkbox button.primary { background: var(--accent); font-weight: 600; }
+  #linkbox, #passbox { position: absolute; z-index: 6; top: var(--top); left: 8px; width: min(560px, calc(100vw - 16px)); background: var(--bar); color: var(--bar-text); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 4px 14px #000a; padding: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+  #linkbox[hidden], #passbox[hidden] { display: none; }
+  #linkbox input, #passbox input { flex: 1 1 14em; min-width: 0; font: inherit; color: inherit; background: #0E0E10; border: 1px solid var(--line); border-radius: 8px; padding: 0 10px; height: 34px; }
+  #linkbox button, #passbox button { font: inherit; color: inherit; background: var(--bar-hover); border: 0; border-radius: 8px; height: 34px; padding: 0 14px; cursor: pointer; }
+  #linkbox button.primary, #passbox button.primary { background: var(--accent); font-weight: 600; }
   #linkmsg { flex: 1 1 100%; margin: 0; font-size: 12px; color: var(--muted); }
   #linkmsg:empty { display: none; }
   #welcome button.alt { margin-top: 2px; font: inherit; color: inherit; background: none; border: 1px solid currentColor; border-radius: 8px; padding: 7px 14px; cursor: pointer; opacity: .85; }
@@ -151,6 +151,12 @@
   <button class="primary" type="submit">Open</button>
   <button type="button" id="linkcancel">Cancel</button>
   <p id="linkmsg"></p>
+</form>
+<form id="passbox" hidden>
+  <p id="passmsg" style="flex: 1 1 100%; margin: 0"></p>
+  <input id="passinput" type="password" placeholder="Password" autocomplete="off" spellcheck="false">
+  <button class="primary" type="submit">Open</button>
+  <button type="button" id="passcancel">Cancel</button>
 </form>
 <main>
   <div id="scroll">

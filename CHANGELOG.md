@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Web reader: password-protected PDFs.** A file that needs a password shows a box (masked field, Open / Cancel; a wrong password says so and asks again). The password is typed into the page and handed to the engine in the same page; it is not sent anywhere, not stored, and not remembered after the file is closed. "Save a copy" still saves the file as it was (with its password).
 - A link that LaTeX left at the foot of the page before what it names (a statement or section that begins a page) now leads to the head of that page.
 - References are found more often and point at the whole statement: a tall symbol no longer glues two lines of text together, a label with a list such as "e1, . . . , en" on its line is no longer taken for a contents entry, a statement goes on past a formula with a condition beside it, italic is recognised in TeX's Type 1 fonts, and the number of a wide equation may stand below it.
 - **A Print dialog** (Ctrl+P) instead of handing the file to whatever program the system has for PDFs: printer, paper, pages (all, the current one, or a list such as "1-5, 8"; odd or even only; last page first), copies, two-sided, colour or black and white, 1 to 9 pages per sheet, size (fit, actual or a percentage) and orientation, with progress and Cancel. The preview shows each side of paper as it will come out. It prints in the file's own colours, whatever colour mode you read in. On Windows the pages are rendered at 300 DPI, so "Microsoft Print to PDF" gives pictures of the pages, not text; Linux and macOS send the PDF to `lp`.
