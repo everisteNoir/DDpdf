@@ -33,6 +33,19 @@ const MAX_SIZE_PROBE_BYTES: usize = 4 << 20;
 const MAX_FORM_FIELDS: usize = 20_000;
 const MAX_CACHED_LINK_PAGES: usize = 2_000;
 
+/// A link that names a height from here down may be one left behind at a page
+/// break (see `past_the_break`); shares of the page from the top.
+const ANCHOR_FROM: f32 = 0.5;
+/// A page number stands below this and has this many characters at most.
+const FOOT_FROM: f32 = 0.85;
+const FOOT_CHARS: usize = 8;
+/// A page with less text than this above the height may be a scan or a plate.
+const TEXT_ABOVE: usize = 40;
+
+/// The top of every character of a page (a share of its height), and whether
+/// it could be part of a page number.
+type GlyphTops = Vec<(f32, bool)>;
+
 impl<'p> HayroDocument<'p> {
     fn catalog(&self) -> Option<Dict<'p>> {
         let xref = self.pdf.xref();
@@ -179,6 +192,8 @@ impl<'p> HayroDocument<'p> {
         let [width, height] = Self::page_size(page);
         let to_displayed = page.initial_transform(true).to_kurbo();
         let mut links = Vec::new();
+        // The text of the pages linked to, read once for all links of this one.
+        let mut texts = HashMap::new();
         for (position, annotation) in annotations.iter::<Dict<'p>>().enumerate() {
             let subtype = annotation.get::<Name<'_>>(b"Subtype");
             let is_link = subtype
@@ -213,7 +228,12 @@ impl<'p> HayroDocument<'p> {
                 (displayed.y1 as f32 / height).clamp(0.0, 1.0),
             ];
             if bounds[2] > bounds[0] && bounds[3] > bounds[1] {
-                let top = self.link_top(&annotation);
+                let mut target = target;
+                let mut top = self.link_top(&annotation);
+                if let (PdfLinkTarget::InternalPage(page), Some(at)) = (&target, top) {
+                    let (page, at) = self.past_the_break(*page, at, &mut texts);
+                    (target, top) = (PdfLinkTarget::InternalPage(page), Some(at));
+                }
                 links.push(PdfLinkArea {
                     bounds,
                     target,
@@ -223,6 +243,66 @@ impl<'p> HayroDocument<'p> {
             }
         }
         links
+    }
+
+    /// Where a link that names `top` on `page` really lands. LaTeX can leave
+    /// the anchor of what begins a page at the foot of the page before
+    /// ("Proposition 2.2", or a theorem moved over whole): when nothing but
+    /// the page number stands below the height named, the link means the head
+    /// of the next page.
+    fn past_the_break(
+        &self,
+        page: usize,
+        top: f32,
+        texts: &mut HashMap<usize, GlyphTops>,
+    ) -> (usize, f32) {
+        if top < ANCHOR_FROM || page + 1 >= self.pdf.pages().len() {
+            return (page, top);
+        }
+        let here = texts.entry(page).or_insert_with(|| self.glyph_tops(page));
+        let (mut above, mut below) = (0_usize, 0_usize);
+        for (at, numeral) in here.iter() {
+            if *at < top - 0.005 {
+                above += 1;
+            } else if *at >= FOOT_FROM && *numeral {
+                below += 1;
+            } else {
+                return (page, top);
+            }
+        }
+        if above < TEXT_ABOVE || below > FOOT_CHARS {
+            return (page, top);
+        }
+        let next = texts
+            .entry(page + 1)
+            .or_insert_with(|| self.glyph_tops(page + 1));
+        // The very first text, a running head included: what is looked up
+        // there reaches a little further down.
+        let head = next.iter().map(|(at, _)| *at).fold(f32::MAX, f32::min);
+        if head < ANCHOR_FROM {
+            (page + 1, head)
+        } else {
+            (page, top)
+        }
+    }
+
+    fn glyph_tops(&self, page_index: usize) -> GlyphTops {
+        let Some(page) = self.pdf.pages().get(page_index) else {
+            return Vec::new();
+        };
+        let [_, height] = Self::page_size(page);
+        self.page_glyphs(page)
+            .unwrap_or_default()
+            .iter()
+            .filter(|glyph| !glyph.text.is_blank())
+            .map(|glyph| {
+                let numeral = glyph
+                    .text
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '-' | '–' | '—'));
+                (glyph.bounds[1] / height.max(1.0), numeral)
+            })
+            .collect()
     }
 
     // ----- outline -------------------------------------------------------

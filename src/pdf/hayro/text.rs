@@ -11,6 +11,7 @@ use crate::math::{FontInfo, GlyphText, RawGlyph};
 use crate::pdf::doc_types::normalized_rect_to_absolute;
 use hayro::hayro_interpret::font::{Glyph, GlyphRun, PositionedGlyph};
 use hayro::hayro_interpret::hayro_cmap::BfString;
+use hayro::hayro_interpret::hayro_syntax::object::{Array, Dict, Name};
 use hayro::hayro_interpret::hayro_syntax::page::Page;
 use hayro::hayro_interpret::util::TransformExt;
 use hayro::hayro_interpret::{
@@ -159,16 +160,84 @@ struct RichCollector {
     glyphs: Vec<RawGlyph>,
     fonts: Vec<FontInfo>,
     font_index: HashMap<u128, u16>,
+    /// Fonts the engine does not describe (Type 1, as TeX embeds them): their
+    /// place in `fonts`, and the width of every character code seen.
+    undescribed: HashMap<u128, (u16, HashMap<u32, f32>)>,
+}
+
+/// What a page's resources say of one of its fonts.
+struct DeclaredFont {
+    name: Option<String>,
+    italic: bool,
+    first_code: u32,
+    widths: Vec<f32>,
+}
+
+impl DeclaredFont {
+    /// Whether every character seen has the width this font gives it.
+    fn draws(&self, seen: &HashMap<u32, f32>) -> bool {
+        seen.iter().all(|(code, width)| {
+            code.checked_sub(self.first_code)
+                .and_then(|at| self.widths.get(at as usize))
+                .is_some_and(|declared| (declared - width).abs() < 0.5)
+        })
+    }
+}
+
+fn declared_fonts(page: &Page<'_>) -> Vec<DeclaredFont> {
+    let fonts = &page.resources().fonts;
+    fonts
+        .keys()
+        .filter_map(|key| {
+            let font = fonts.get::<Dict<'_>>(key.as_ref())?;
+            let name = font
+                .get::<Name>(&b"BaseFont"[..])
+                .map(|name| String::from_utf8_lossy(name.as_ref()).into_owned());
+            let angle = font
+                .get::<Dict<'_>>(&b"FontDescriptor"[..])
+                .and_then(|descriptor| descriptor.get::<f32>(&b"ItalicAngle"[..]))
+                .unwrap_or(0.0);
+            Some(DeclaredFont {
+                name,
+                italic: angle != 0.0,
+                first_code: font.get::<u32>(&b"FirstChar"[..])?,
+                widths: font
+                    .get::<Array<'_>>(&b"Widths"[..])?
+                    .iter::<f32>()
+                    .collect(),
+            })
+        })
+        .collect()
 }
 
 impl RichCollector {
-    /// The page-wide index of the font of a run. Fonts the engine can not
-    /// describe (Type 1, Type 3) have none.
-    fn font_of(&mut self, glyph: &PositionedGlyph<'_>) -> Option<u16> {
-        let Glyph::Outline(outline) = &**glyph else {
+    /// The page-wide index of the font of a run. Type 3 fonts have none; one
+    /// the engine does not describe is named later (see `name_fonts`).
+    fn font_of(&mut self, run: &[PositionedGlyph<'_>]) -> Option<u16> {
+        let Glyph::Outline(outline) = &**run.first()? else {
             return None;
         };
-        let data = outline.font_data()?;
+        let Some(data) = outline.font_data() else {
+            let key = outline.identifier().font_key();
+            if !self.undescribed.contains_key(&key) {
+                let index = u16::try_from(self.fonts.len()).ok()?;
+                self.fonts.push(FontInfo {
+                    name: None,
+                    weight: None,
+                    italic: false,
+                });
+                self.undescribed.insert(key, (index, HashMap::new()));
+            }
+            let (index, seen) = self.undescribed.get_mut(&key)?;
+            for glyph in run {
+                if let Glyph::Outline(outline) = &**glyph {
+                    if let Some(width) = outline.advance_width() {
+                        seen.insert(outline.char_code(), width);
+                    }
+                }
+            }
+            return Some(*index);
+        };
         if let Some(index) = self.font_index.get(&data.cache_key) {
             return Some(*index);
         }
@@ -180,6 +249,33 @@ impl RichCollector {
         });
         self.font_index.insert(data.cache_key, index);
         Some(index)
+    }
+
+    /// Finds which of the page's fonts each undescribed font is, by the widths
+    /// of its characters. What fits no font, or both upright and italic ones,
+    /// stays unknown.
+    fn name_fonts(&mut self, declared: &[DeclaredFont]) {
+        for (index, seen) in self.undescribed.values() {
+            let mut fitting = declared
+                .iter()
+                .filter(|font| !seen.is_empty() && font.draws(seen));
+            let first = fitting.next();
+            match first {
+                Some(first) if fitting.all(|other| other.italic == first.italic) => {
+                    if let Some(info) = self.fonts.get_mut(usize::from(*index)) {
+                        info.name = first.name.clone();
+                        info.italic = first.italic;
+                    }
+                }
+                _ => {
+                    for glyph in &mut self.glyphs {
+                        if glyph.font == Some(*index) {
+                            glyph.font = None;
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -200,7 +296,7 @@ impl<'a> Device<'a> for RichCollector {
     fn pop_transparency_group(&mut self) {}
 
     fn draw_glyph_run(&mut self, run: &GlyphRun<'_, 'a>, props: DrawProps<'a>, mode: &DrawMode) {
-        let font = run.glyphs().first().and_then(|glyph| self.font_of(glyph));
+        let font = self.font_of(run.glyphs());
         let glyphs: Vec<RawGlyph> = run
             .glyphs()
             .iter()
@@ -270,6 +366,7 @@ impl<'p> HayroDocument<'p> {
             );
             let mut collector = RichCollector::default();
             interpret_page(page, &mut context, &mut collector);
+            collector.name_fonts(&declared_fonts(page));
             (collector.glyphs, collector.fonts)
         }))
         .ok()
@@ -642,5 +739,33 @@ mod tests {
         let glyphs = [glyph("a", 0.0, 0.0, 10.0), glyph("b", 50.0, 0.0, 10.0)];
         let selected = page_text(&glyphs, Some([0.0, 0.0, 0.2, 1.0]), 100.0, 100.0);
         assert_eq!(selected, "a");
+    }
+
+    #[test]
+    fn a_font_the_engine_does_not_describe_is_known_by_its_widths() {
+        let declared = |name: &str, italic, widths: &[f32]| DeclaredFont {
+            name: Some(name.into()),
+            italic,
+            first_code: 65,
+            widths: widths.to_vec(),
+        };
+        let fonts = [
+            declared("Roman", false, &[750.0, 708.0]),
+            declared("Italic", true, &[743.0, 704.0]),
+        ];
+        let unnamed = FontInfo {
+            name: None,
+            weight: None,
+            italic: false,
+        };
+        let mut collector = RichCollector {
+            fonts: vec![unnamed],
+            ..RichCollector::default()
+        };
+        let seen = HashMap::from([(65, 743.0), (66, 704.0)]);
+        collector.undescribed.insert(1, (0, seen));
+        collector.name_fonts(&fonts);
+        assert_eq!(collector.fonts[0].name.as_deref(), Some("Italic"));
+        assert!(collector.fonts[0].italic);
     }
 }

@@ -127,27 +127,33 @@ fn centre_y(glyph: &RawGlyph) -> f32 {
 
 /// Groups glyph indices into lines: sweeping from the top, a glyph joins the
 /// current line when it overlaps it vertically by half of the shorter of the
-/// two.
+/// two. The line's band is the average of its glyphs, the taller ones counting
+/// for more, and not all that they cover: a big operator or a tall bracket
+/// reaches into the next line and would pull that line in with it.
 fn cluster_lines(glyphs: &[RawGlyph]) -> Vec<Vec<usize>> {
     let mut order: Vec<usize> = (0..glyphs.len()).collect();
     order.sort_by(|a, b| centre_y(&glyphs[*a]).total_cmp(&centre_y(&glyphs[*b])));
     let mut lines: Vec<Vec<usize>> = Vec::new();
-    let (mut top, mut bottom) = (0.0_f32, 0.0_f32);
+    // Sums over the current line, weighted by height: tops, bottoms, weights.
+    let (mut tops, mut bottoms, mut weights) = (0.0_f64, 0.0_f64, 0.0_f64);
     for index in order {
         let [_, y0, _, y1] = glyphs[index].bounds;
         let joins = !lines.is_empty() && {
+            let top = (tops / weights) as f32;
+            let bottom = (bottoms / weights) as f32;
             let overlap = y1.min(bottom) - y0.max(top);
             overlap >= 0.5 * (y1 - y0).min(bottom - top)
         };
-        if joins {
-            top = top.min(y0);
-            bottom = bottom.max(y1);
-            if let Some(line) = lines.last_mut() {
-                line.push(index);
-            }
-        } else {
-            lines.push(vec![index]);
-            (top, bottom) = (y0, y1);
+        if !joins {
+            lines.push(Vec::new());
+            (tops, bottoms, weights) = (0.0, 0.0, 0.0);
+        }
+        let weight = f64::from(y1 - y0).powi(2);
+        tops += weight * f64::from(y0);
+        bottoms += weight * f64::from(y1);
+        weights += weight;
+        if let Some(line) = lines.last_mut() {
+            line.push(index);
         }
     }
     lines
@@ -491,5 +497,18 @@ mod tests {
             .edges
             .windows(2)
             .all(|pair| pair[0][1] <= pair[1][1] + 1e-3));
+    }
+
+    #[test]
+    fn a_tall_symbol_between_two_lines_does_not_join_them() {
+        let mut glyphs = line("aaaa", 50.0, 100.0, 10.0, None);
+        glyphs.extend(line("bbbb", 50.0, 112.0, 10.0, None));
+        glyphs.push(RawGlyph {
+            text: GlyphText::Char('∑'),
+            bounds: [72.0, 105.0, 82.0, 119.0],
+            size: 10.0,
+            font: None,
+        });
+        assert_eq!(texts(&page(glyphs)), ["aaaa∑\nbbbb"]);
     }
 }

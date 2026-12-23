@@ -741,3 +741,49 @@ fn only_a_missing_or_wrong_password_asks_for_one() {
         assert!(matches!(open_error(error), OpenError::Failed(_)));
     }
 }
+
+#[test]
+fn a_link_left_at_the_foot_of_a_page_lands_at_the_head_of_the_next() {
+    // Page 1: two lines of text, a page number, and two links. Page 2 starts
+    // with the text the first link means; the second names the middle of the
+    // text of page 1 and stays there.
+    let stream = |content: &str| {
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        )
+        .into_bytes()
+    };
+    let first = stream(
+        "BT /F1 10 Tf 20 700 Td (A line of text that fills the upper part of this page.) Tj \
+         0 -600 Td (And the last line of the text, a good way down the page.) Tj \
+         180 -60 Td (1) Tj ET",
+    );
+    let second = stream("BT /F1 10 Tf 20 700 Td (Proposition 2.2. The next page.) Tj ET");
+    let page = |content: u8, annotations: &str| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 800] /Contents {content} 0 R \
+             /Resources << /Font << /F1 5 0 R >> >> {annotations} >>"
+        )
+        .into_bytes()
+    };
+    let (one, two) = (page(6, "/Annots [8 0 R 9 0 R]"), page(7, ""));
+    let objects: Vec<&[u8]> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        &one,
+        &two,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        &first,
+        &second,
+        b"<< /Type /Annot /Subtype /Link /Rect [20 700 60 710] /Dest [3 0 R /XYZ 0 80 0] >>",
+        b"<< /Type /Annot /Subtype /Link /Rect [80 700 120 710] /Dest [3 0 R /XYZ 0 400 0] >>",
+    ];
+    with_pdf(build_pdf(&objects, ""), |document| {
+        let links = rendered(document, request(0, 100)).links;
+        assert!(matches!(links[0].target, PdfLinkTarget::InternalPage(1)));
+        let top = links[0].top.expect("a height");
+        assert!((0.1..0.15).contains(&top), "{top}");
+        assert!(matches!(links[1].target, PdfLinkTarget::InternalPage(0)));
+    });
+}
