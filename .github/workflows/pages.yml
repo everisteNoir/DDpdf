@@ -11,7 +11,7 @@ on:
     paths:
       - 'web/**'
       - 'src/color.rs'
-      - 'src/math/model.rs'
+      - 'src/math/**'
       - 'src/pdf/doc_types.rs'
       - 'src/pdf/document.rs'
       - 'src/pdf/hayro/objects.rs'
@@ -23,7 +23,7 @@ on:
     paths:
       - 'web/**'
       - 'src/color.rs'
-      - 'src/math/model.rs'
+      - 'src/math/**'
       - 'src/pdf/doc_types.rs'
       - 'src/pdf/document.rs'
       - 'src/pdf/hayro/objects.rs'

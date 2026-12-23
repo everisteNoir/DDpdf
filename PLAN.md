@@ -57,8 +57,7 @@ Out of scope for this reader project: the former infinite canvas, snipping-to-ca
 - [x] Restore tabs and per-document page/scroll position from prior session, including a normalized continuous-row anchor.
 - [x] Reload active PDF.
 - [x] Save As copy of the source PDF (no annotations are currently editable).
-- [x] Dispatch Print to the system's PDF print action.
-- [ ] Built-in print dialog/preview, page range, copies, orientation and printer selection.
+- [x] Built-in print dialog/preview, page range, copies, orientation and printer selection.
 - [x] Close a non-active tab without terminating the application (regression fix).
 - [x] Keep the remaining active tab valid after removing a tab from the middle or beginning of the tab list (regression fix; continue testing under rapid tab operations).
 - [ ] Define and test the expected behavior when the final tab is closed (keep an empty reader window, show a start page, or exit only by explicit user action).

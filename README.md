@@ -53,7 +53,7 @@ It is a reduced edition and not a replacement for the application: it has none o
 - Rectangular text-area selection and text extraction.
 - Full-document UTF-8 text export to `.txt`.
 - List and export document-level embedded attachments, individually or in bulk.
-- Save As (copies the source PDF unchanged), Reload, New Window, and print dispatch to the operating system's PDF print handler.
+- Save As (copies the source PDF unchanged), Reload, New Window, and a Print dialog with a preview of each side of paper, paper size, page list, two-sided, pages per sheet, scale and black and white.
 - Command Palette for commands, tabs, history, favorites, outline, pages, quick settings, and combined search.
 - Metadata-only inspection of PDF signatures.
 
@@ -84,7 +84,7 @@ The following behavior is intentional or not yet implemented. Menu entries shoul
 
 - **Fit Content** currently behaves as Fit Page; content-bound trimming is not implemented.
 - **Save As** copies the original PDF unchanged. Annotation editing and saving are not implemented.
-- **Print** delegates to the operating system's associated PDF print action; DDpdf does not provide its own print preview/dialog.
+- **Print** has no booklet layout, custom margins or printer-specific settings such as tray and quality (set those in the system's printer preferences). On Windows the sheets are sent as 300 DPI pictures.
 - Text selection is rectangular area-based, not glyph- or word-aware.
 - Custom application icons change the in-app window/taskbar icon; the icon embedded in the Windows executable and installer is selected at build time.
 - PDF layers, interactive form filling, annotation editing/saving, page-level attachment annotations/open-in-tab, and cryptographic signature validation are not complete.
@@ -218,7 +218,7 @@ The following table lists the default shortcuts. Supported actions can be reassi
 | `Ctrl+W` / `Ctrl+F4` / `Q` | Close current tab |
 | `Ctrl+Q` | Quit window |
 | `Ctrl+S` | Save a copy (Save As) |
-| `Ctrl+P` | Send PDF to the system print handler |
+| `Ctrl+P` | Print |
 | `R` | Reload current document |
 | `Ctrl+F` | Find text |
 | `F3` / `Shift+F3` | Next / previous match |

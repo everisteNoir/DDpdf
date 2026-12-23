@@ -197,6 +197,8 @@ struct Columns {
 
 /// A column holds at least this many lines before the page is taken as two.
 const COLUMN_LINES: usize = 8;
+/// ... this many of them at least this wide (a share of the page).
+const COLUMN_LINE_WIDTH: f32 = 0.2;
 
 impl Columns {
     fn of(page: &ExtractedPage, lines: &[&TextLine]) -> Self {
@@ -213,6 +215,17 @@ impl Columns {
             let across = boxes.len() - left - right;
             // A few wide lines (title, abstract, wide equations) cross the gap.
             if left < COLUMN_LINES || right < COLUMN_LINES || across * 6 > boxes.len() {
+                continue;
+            }
+            // The pieces of formulas and their numbers are many and short; a
+            // column has lines of text.
+            let text = |keep: &dyn Fn(&[f32; 4]) -> bool| {
+                boxes
+                    .iter()
+                    .filter(|b| keep(b) && b[2] - b[0] >= COLUMN_LINE_WIDTH)
+                    .count()
+            };
+            if text(&|b| b[2] <= at) < COLUMN_LINES || text(&|b| b[0] >= at) < COLUMN_LINES {
                 continue;
             }
             if best.is_none_or(|(least, _)| across < least) {
@@ -1856,7 +1869,8 @@ fn equation_label(
         left_equation_label(page, column, all_lines, line, number, out);
         return;
     }
-    // The equation: the nearest line to its left on the same baseline.
+    // The equation: the nearest line to its left on the same baseline, or,
+    // when the equation is too wide to share it, the display just above.
     let height = (line.bounds[3] - line.bounds[1]).max(1.0);
     let middle = 0.5 * (line.bounds[1] + line.bounds[3]);
     let Some(equation) = all_lines
@@ -1871,6 +1885,17 @@ fn equation_label(
                 && other.text().chars().any(|c| !c.is_whitespace())
         })
         .max_by(|a, b| a.bounds[2].total_cmp(&b.bounds[2]))
+        .or_else(|| {
+            all_lines.iter().find(|other| {
+                let gap = line.bounds[1] - other.bounds[3];
+                let text = other.text();
+                (0.0..2.0 * height).contains(&gap)
+                    && normalise(other.bounds, page)[0] >= column[0] - 0.01
+                    && other.bounds[0] < line.bounds[0]
+                    && text.contains('=')
+                    && !reads_like_a_sentence(&text)
+            })
+        })
     else {
         return;
     };
@@ -1959,6 +1984,7 @@ fn leading_equation_label(
         || rest.is_empty()
         || !chars.get(close + 1).is_some_and(|c| c.is_whitespace())
         || reads_like_a_sentence(rest)
+        || prose_length(rest)
         || (has_long_word(rest) && !has_math_sign(rest))
         || !at_left_margin(page, column, all_lines, line)
     {
@@ -1993,6 +2019,16 @@ fn reads_like_a_sentence(text: &str) -> bool {
         .take(2)
         .count()
         >= 2
+}
+
+/// Four words or more in small letters: a sentence, whatever signs it holds
+/// ("gives x ∈ R under quite mild extra assumptions").
+fn prose_length(text: &str) -> bool {
+    text.split_whitespace()
+        .map(|word| word.trim_end_matches(['.', ',', ';', ':']))
+        .filter(|word| word.len() >= 4 && word.chars().all(|c| c.is_ascii_lowercase()))
+        .count()
+        >= 4
 }
 
 /// What a display looks like, as opposed to prose: a sign of mathematics and
@@ -3023,5 +3059,29 @@ mod tests {
             .map(|m| m.text.as_str())
             .collect();
         assert_eq!(texts, vec!["Lemma 5"]);
+    }
+
+    #[test]
+    fn the_number_of_a_wide_equation_may_stand_below_it() {
+        let refs = found(&[
+            (
+                "A = b1 + b2 + b3 + b4 + b5 + b6 + b7 + b8 + b9 + c,",
+                80.0,
+                200.0,
+            ),
+            ("(4.2)", 500.0, 215.0),
+        ]);
+        let numbers: Vec<&str> = refs.equations.iter().map(|e| e.number.as_str()).collect();
+        assert_eq!(numbers, vec!["4.2"]);
+    }
+
+    #[test]
+    fn a_sentence_that_begins_with_a_number_does_not_label_an_equation() {
+        let refs = found(&[(
+            "(5.1) gives x ∈ R under quite mild extra assumptions.",
+            50.0,
+            200.0,
+        )]);
+        assert!(refs.equations.is_empty());
     }
 }
